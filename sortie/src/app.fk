@@ -1,2 +1,923 @@
-task sortie_run(root: word) -> void { say root }
-task sortie_open_root(root: word) -> void { say root }
+-- sortie::app: the Sortie window. Explorer on the left, tabs on top, the
+-- Shiranui editor in the middle, status bar at the bottom. Everything is
+-- painted with sumi; cockpit-sumi runs the window, events and damage repaint.
+
+use cockpit::{Cockpit, cockpit_theme_dark}
+use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
+use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
+use self::iro::{iro_tokens}
+use self::tree::{tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
+
+-- ── layout ──────────────────────────────────────────────────────────────
+
+fixed pilot LH = 20
+fixed pilot FS = 13
+fixed pilot MONO = 3
+fixed pilot TAB_H = 36
+fixed pilot STATUS_H = 24
+fixed pilot ACT_W = 48
+fixed pilot ROW_H = 24
+fixed pilot TREE_Y = 64
+
+-- ── colours (Sortie "Alternative" dark) ─────────────────────────────────
+
+fixed pilot C_ACT = 0x0B0C12
+fixed pilot C_SIDE = 0x101118
+fixed pilot C_EDITOR = 0x15161E
+fixed pilot C_LINE = 0x1B1C28
+fixed pilot C_SEL = 0x3A2E5C
+fixed pilot C_BORDER = 0x22243A
+fixed pilot C_ACCENT = 0xFF64C8
+fixed pilot C_TEXT = 0xD7DAE8
+fixed pilot C_DIM = 0x7A7F9A
+fixed pilot C_FAINT = 0x4A4E66
+fixed pilot C_HOVER = 0x1A1B27
+fixed pilot C_PICK = 0x26283E
+fixed pilot C_GUIDE = 0x23253A
+
+task iro_color(kind: int) -> int {
+    if kind == 1 { give back 0xFF79C6 }
+    if kind == 2 { give back 0x7DCFFF }
+    if kind == 3 { give back 0xA6E3A1 }
+    if kind == 4 { give back 0xF9C97C }
+    if kind == 5 { give back 0x5C6380 }
+    if kind == 6 { give back 0x82AAFF }
+    if kind == 7 { give back 0xFF9E64 }
+    if kind == 8 { give back 0xE0AF68 }
+    if kind == 9 { give back 0x9AA0BD }
+    if kind == 10 { give back 0xC099FF }
+    if kind == 11 { give back 0x89DDFF }
+    if kind == 12 { give back 0xFF9E64 }
+    give back C_TEXT
+}
+
+-- ── state ───────────────────────────────────────────────────────────────
+
+-- [0 frame, 1 active tab (-1 none), 2 sidebar width, 3 tree scroll px,
+--  4 editor scroll y px, 5 editor scroll x px, 6 drag (0 none, 1 text,
+--  2 sidebar edge), 7 last click ms, 8 last click line, 9 click count,
+--  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree),
+--  13 status message until ms, 14 cell width px, 15 reveal caret,
+--  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
+--  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
+--  second close click, 23 timings on, 24 window w, 25 window h]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800]
+-- [clipboard, status message]
+pilot mut ap_w: List<word> = ["", ""]
+
+-- open tabs
+pilot mut tb_path: List<word> = []
+pilot mut tb_name: List<word> = []
+pilot mut tb_text: List<word> = []
+pilot mut tb_id: List<int> = []
+pilot mut tb_line: List<int> = []
+pilot mut tb_col: List<int> = []
+pilot mut tb_scroll: List<int> = []
+pilot mut tb_dirty: List<int> = []
+pilot mut tb_crlf: List<int> = []
+-- where each tab was painted last frame: x0, x1 per tab
+pilot mut tb_x: List<int> = []
+
+fixed pilot K_ENTER = 37
+fixed pilot K_ESCAPE = 38
+fixed pilot K_TAB = 40
+fixed pilot K_BACKSPACE = 41
+fixed pilot K_DELETE = 42
+fixed pilot K_UP = 43
+fixed pilot K_DOWN = 44
+fixed pilot K_LEFT = 45
+fixed pilot K_RIGHT = 46
+fixed pilot K_SHIFT = 47
+fixed pilot K_CTRL = 48
+fixed pilot K_ALT = 49
+-- Home/End/PageUp/PageDown: new codes in Sortie's runtime patch
+fixed pilot K_HOME = 62
+fixed pilot K_END = 63
+fixed pilot K_PAGE_UP = 64
+fixed pilot K_PAGE_DOWN = 65
+
+-- ── geometry ────────────────────────────────────────────────────────────
+
+task side_w() -> int {
+    if ap[16] == 1 { give back ap[2] }
+    give back 0
+}
+task ed_x() -> int { give back ACT_W + side_w() }
+task ed_y() -> int { give back TAB_H }
+task ed_w() -> int { give back ap[24] - ed_x() }
+task ed_h() -> int { give back ap[25] - TAB_H - STATUS_H }
+task cell_w() -> int { give back ap[14] }
+
+task digits(n: int) -> int {
+    pilot mut d = 1
+    pilot mut v = n
+    repeat while v >= 10 {
+        v = v / 10
+        d += 1
+    }
+    give back d
+}
+
+task gutter_w() -> int {
+    pilot mut d = digits(sh_line_count())
+    if d < 3 { d = 3 }
+    give back d * cell_w() + 36
+}
+task text_x() -> int { give back ed_x() + gutter_w() }
+task text_w() -> int { give back ed_w() - gutter_w() - 14 }
+task page_lines() -> int {
+    pilot n = ed_h() / LH - 1
+    if n < 1 { give back 1 }
+    give back n
+}
+
+task now() -> int { give back time::now_ms() }
+
+task status(msg: word) -> void {
+    ap_w[1] = msg
+    ap[13] = now() + 4000
+}
+
+-- ── list helpers (V3.5 lists have no remove) ────────────────────────────
+
+task drop_w(xs: List<word>, i: int) -> void {
+    pilot n = xs.length()
+    for each j in i..n - 1 { xs[j] = xs[j + 1] }
+    pilot gone = xs.pop()
+}
+
+task drop_i(xs: List<int>, i: int) -> void {
+    pilot n = xs.length()
+    for each j in i..n - 1 { xs[j] = xs[j + 1] }
+    pilot gone = xs.pop()
+}
+
+-- ── tabs ────────────────────────────────────────────────────────────────
+
+-- Copies the live buffer back into its tab.
+task stash() -> void {
+    pilot a = ap[1]
+    if a < 0 { give back }
+    tb_text[a] = sh_text()
+    tb_line[a] = sh_cursor_line()
+    tb_col[a] = sh_cursor_col()
+    tb_scroll[a] = ap[4]
+    if sh_dirty() { tb_dirty[a] = 1 } else { tb_dirty[a] = 0 }
+}
+
+task activate(i: int) -> void {
+    if i == ap[1] { give back }
+    stash()
+    ap[1] = i
+    ap[22] = 0 - 1
+    if i < 0 {
+        sh_fill("", 0)
+        ap[4] = 0
+        ap[5] = 0
+        give back
+    }
+    sh_adopt(tb_text[i], tb_id[i], tb_line[i], tb_col[i], tb_dirty[i])
+    -- the buffer holds the text while the tab is active
+    tb_text[i] = ""
+    ap[4] = tb_scroll[i]
+    ap[5] = 0
+    ap[11] = now()
+    ap[15] = 1
+}
+
+task tab_of(path: word) -> int {
+    for each i in 0..tb_path.length() {
+        pilot have: word = tb_path[i]
+        if have == path { give back i }
+    }
+    give back 0 - 1
+}
+
+task sortie_open_file(path: word) -> bool {
+    pilot open = tab_of(path)
+    if open >= 0 {
+        activate(open)
+        give back true
+    }
+    pilot t = fs::read_ticket(path)
+    if not fs::result_ok(t) {
+        status("Couldn't open " + path + ": " + fs::result_error(t))
+        fs::result_release(t)
+        give back false
+    }
+    pilot text = fs::result_word(t)
+    fs::result_release(t)
+    stash()
+    pilot id = ap[17]
+    ap[17] = id + 1
+    tb_path.push(path)
+    tb_name.push(tree_base(path))
+    tb_text.push("")
+    tb_id.push(id)
+    tb_line.push(0)
+    tb_col.push(0)
+    tb_scroll.push(0)
+    tb_dirty.push(0)
+    if text.contains("\r\n") { tb_crlf.push(1) } else { tb_crlf.push(0) }
+    sh_load(text, id)
+    ap[1] = tb_path.length() - 1
+    ap[4] = 0
+    ap[5] = 0
+    ap[11] = now()
+    ap[12] = 0
+    give back true
+}
+
+task save_active() -> void {
+    pilot a = ap[1]
+    if a < 0 { give back }
+    pilot mut text = sh_text()
+    if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
+    pilot path: word = tb_path[a]
+    pilot t = fs::write_checked(path, text)
+    if fs::result_ok(t) {
+        sh_mark_saved()
+        tb_dirty[a] = 0
+        status("Saved " + tb_name[a])
+    } else {
+        status("Couldn't save " + path + ": " + fs::result_error(t))
+    }
+    fs::result_release(t)
+    sh_break_group()
+}
+
+-- Closes a tab; a tab with unsaved changes needs a second click (or Ctrl+W).
+task close_tab(i: int) -> void {
+    if i < 0 or i >= tb_path.length() { give back }
+    pilot mut dirty = tb_dirty[i] == 1
+    if i == ap[1] { dirty = sh_dirty() }
+    if dirty and ap[22] != tb_id[i] {
+        ap[22] = tb_id[i]
+        status(tb_name[i] + " has unsaved changes. Ctrl+S saves it; close again to throw them away.")
+        give back
+    }
+    ap[22] = 0 - 1
+    pilot was_active = i == ap[1]
+    if was_active { ap[1] = 0 - 1 }
+    sh_forget(tb_id[i])
+    drop_w(tb_path, i)
+    drop_w(tb_name, i)
+    drop_w(tb_text, i)
+    drop_i(tb_id, i)
+    drop_i(tb_line, i)
+    drop_i(tb_col, i)
+    drop_i(tb_scroll, i)
+    drop_i(tb_dirty, i)
+    drop_i(tb_crlf, i)
+    if was_active {
+        pilot mut next = i
+        if next >= tb_path.length() { next = tb_path.length() - 1 }
+        if next >= 0 {
+            activate(next)
+        } else {
+            sh_fill("", 0)
+            ap[4] = 0
+        }
+    } else if ap[1] > i {
+        ap[1] = ap[1] - 1
+    }
+}
+
+-- ── clipboard (inside Sortie for now; the OS clipboard comes next) ──────
+
+task clip_set(text: word) -> void { ap_w[0] = text }
+task clip_get() -> word { give back ap_w[0] }
+
+-- ── input ───────────────────────────────────────────────────────────────
+
+task ctrl() -> bool { give back ap[18] % 2 == 1 }
+task shift() -> bool { give back (ap[18] / 2) % 2 == 1 }
+task alt() -> bool { give back (ap[18] / 4) % 2 == 1 }
+
+task set_mod(bit: int, down: bool) -> void {
+    pilot has = (ap[18] / bit) % 2 == 1
+    if down and not has { ap[18] = ap[18] + bit }
+    if not down and has { ap[18] = ap[18] - bit }
+}
+
+task touched() -> void {
+    ap[11] = now()
+    ap[15] = 1
+}
+
+-- Buffer position under a window point: [line, col].
+task pos_at(x: int, y: int) -> List<int> {
+    pilot mut line = (y - ed_y() + ap[4]) / LH
+    if y < ed_y() { line = (ap[4] - 1) / LH }
+    if line < 0 { line = 0 }
+    if line >= sh_line_count() { line = sh_line_count() - 1 }
+    pilot cw = cell_w()
+    pilot mut rel = x - text_x() + ap[5]
+    if rel < 0 { rel = 0 }
+    pilot cells = (rel + cw / 2) / cw
+    give back [line, sh_col_at(sh_line(line), cells)]
+}
+
+task key_editor(key: int) -> void {
+    if ap[1] < 0 { give back }
+    pilot c = ctrl()
+    pilot s = shift()
+    if key == K_LEFT {
+        if c { sh_move(9, 1, s) } else { sh_move(1, 1, s) }
+    } else if key == K_RIGHT {
+        if c { sh_move(10, 1, s) } else { sh_move(2, 1, s) }
+    } else if key == K_UP {
+        if c {
+            ap[4] = ap[4] - LH
+            give back
+        }
+        sh_move(3, 1, s)
+    } else if key == K_DOWN {
+        if c {
+            ap[4] = ap[4] + LH
+            give back
+        }
+        sh_move(4, 1, s)
+    } else if key == K_HOME {
+        if c { sh_move(7, 1, s) } else { sh_move(5, 1, s) }
+    } else if key == K_END {
+        if c { sh_move(8, 1, s) } else { sh_move(6, 1, s) }
+    } else if key == K_PAGE_UP {
+        sh_move(3, page_lines(), s)
+        ap[4] = ap[4] - page_lines() * LH
+    } else if key == K_PAGE_DOWN {
+        sh_move(4, page_lines(), s)
+        ap[4] = ap[4] + page_lines() * LH
+    } else if key == K_ENTER {
+        sh_newline()
+    } else if key == K_TAB {
+        if c { give back }
+        sh_indent(s)
+    } else if key == K_BACKSPACE {
+        sh_backspace(c)
+    } else if key == K_DELETE {
+        sh_delete_forward(c)
+    } else if key == K_ESCAPE {
+        if sh_has_selection() { sh_set_cursor(sh_cursor_line(), sh_cursor_col(), false) }
+    } else {
+        give back
+    }
+    if key != K_BACKSPACE and key != K_DELETE { sh_break_group() }
+    touched()
+}
+
+-- Ctrl shortcuts. Letters are 1..26.
+task key_command(key: int) -> bool {
+    pilot s = shift()
+    if key == 19 {
+        save_active()
+        give back true
+    }
+    if key == 23 {
+        close_tab(ap[1])
+        give back true
+    }
+    if key == 2 {
+        if ap[16] == 1 { ap[16] = 0 } else { ap[16] = 1 }
+        give back true
+    }
+    if key == K_TAB {
+        pilot n = tb_path.length()
+        if n > 1 {
+            if s { activate((ap[1] + n - 1) % n) } else { activate((ap[1] + 1) % n) }
+        }
+        give back true
+    }
+    if ap[1] < 0 { give back false }
+    if key == 1 {
+        sh_select_all()
+    } else if key == 3 {
+        if sh_has_selection() { clip_set(sh_selected_text()) }
+        else { clip_set(sh_line(sh_cursor_line()) + "\n") }
+    } else if key == 24 {
+        if sh_has_selection() {
+            clip_set(sh_selected_text())
+            sh_backspace(false)
+        } else {
+            pilot l = sh_cursor_line()
+            clip_set(sh_line(l) + "\n")
+            sh_break_group()
+            if l + 1 < sh_line_count() { sh_raw_delete(l, 0, l + 1, 0) }
+            else if l > 0 { sh_raw_delete(l - 1, sh_line(l - 1).length(), l, sh_line(l).length()) }
+            else { sh_raw_delete(l, 0, l, sh_line(l).length()) }
+            sh_break_group()
+        }
+    } else if key == 22 {
+        pilot text = clip_get()
+        if text != "" {
+            sh_break_group()
+            sh_insert_text(text)
+            sh_break_group()
+        }
+    } else if key == 26 {
+        if s { pilot r = sh_redo() } else { pilot u = sh_undo() }
+    } else if key == 25 {
+        pilot r2 = sh_redo()
+    } else if key == 4 {
+        sh_duplicate_line()
+    } else {
+        give back false
+    }
+    touched()
+    give back true
+}
+
+task click_editor(x: int, y: int) -> void {
+    if ap[1] < 0 { give back }
+    ap[12] = 0
+    pilot p = pos_at(x, y)
+    pilot t = now()
+    if p[0] == ap[8] and t - ap[7] < 450 { ap[9] = ap[9] + 1 } else { ap[9] = 1 }
+    ap[7] = t
+    ap[8] = p[0]
+    sh_break_group()
+    if x < text_x() or ap[9] >= 3 {
+        -- gutter click or triple click: the whole line
+        sh_set_cursor(p[0], 0, false)
+        if p[0] + 1 < sh_line_count() { sh_set_cursor(p[0] + 1, 0, true) } else { sh_move(6, 1, true) }
+    } else if ap[9] == 2 {
+        sh_select_word(p[0], p[1])
+    } else {
+        sh_set_cursor(p[0], p[1], shift())
+    }
+    ap[6] = 1
+    touched()
+}
+
+task click_tree(y: int) -> void {
+    ap[12] = 1
+    if y < TREE_Y { give back }
+    pilot row = (y - TREE_Y + ap[3]) / ROW_H
+    if row < 0 or row >= tree_count() { give back }
+    ap[10] = row
+    if tree_is_dir(row) { tree_toggle(row) }
+    else { pilot opened = sortie_open_file(tree_path(row)) }
+}
+
+task click_tabs(x: int) -> void {
+    for each i in 0..tb_path.length() {
+        if i * 2 + 1 >= tb_x.length() { break }
+        pilot x0 = tb_x[i * 2]
+        pilot x1 = tb_x[i * 2 + 1]
+        if x >= x0 and x < x1 {
+            if x >= x1 - 26 { close_tab(i) } else { activate(i) }
+            ap[12] = 0
+            give back
+        }
+    }
+}
+
+task press(x: int, y: int) -> void {
+    if y >= ap[25] - STATUS_H { give back }
+    if x < ACT_W {
+        if y >= 48 and y < 96 {
+            if ap[16] == 1 { ap[16] = 0 } else { ap[16] = 1 }
+        }
+        give back
+    }
+    if ap[16] == 1 and x < ed_x() {
+        if x >= ed_x() - 4 {
+            ap[6] = 2
+            give back
+        }
+        click_tree(y)
+        give back
+    }
+    if y < TAB_H {
+        click_tabs(x)
+        give back
+    }
+    click_editor(x, y)
+}
+
+task drag(x: int, y: int) -> void {
+    if ap[6] == 2 {
+        pilot mut w = x - ACT_W
+        if w < 160 { w = 160 }
+        if w > ap[24] / 2 { w = ap[24] / 2 }
+        ap[2] = w
+        sumi_redraw()
+    } else if ap[6] == 1 and ap[1] >= 0 {
+        pilot p = pos_at(x, y)
+        sh_set_cursor(p[0], p[1], true)
+        ap[15] = 1
+    }
+}
+
+task wheel(dy: int) -> void {
+    if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
+        ap[3] = ap[3] - dy * ROW_H * 3
+    } else if shift() {
+        ap[5] = ap[5] - dy * cell_w() * 8
+    } else {
+        ap[4] = ap[4] - dy * LH * 3
+    }
+}
+
+task handle_events() -> void {
+    for each i in 0..sumi_event_count() {
+        pilot kind = sumi_event_field(i, 0)
+        pilot key = sumi_event_field(i, 1)
+        pilot ch = sumi_event_field(i, 2)
+        pilot button = sumi_event_field(i, 3)
+        pilot pressed = sumi_event_field(i, 4)
+        pilot x = sumi_event_field(i, 5)
+        pilot y = sumi_event_field(i, 6)
+        if kind == 2 {
+            if key == K_CTRL { set_mod(1, pressed != 0) }
+            else if key == K_SHIFT { set_mod(2, pressed != 0) }
+            else if key == K_ALT { set_mod(4, pressed != 0) }
+            else if pressed != 0 {
+                if ctrl() and not alt() {
+                    pilot handled = key_command(key)
+                    if not handled { key_editor(key) }
+                } else {
+                    key_editor(key)
+                }
+            }
+        } else if kind == 3 {
+            -- typed text; Ctrl chords are commands, AltGr (Ctrl+Alt) still types
+            if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
+                ap[12] = 0
+                sh_insert_text(char_to_word(ch))
+                touched()
+            }
+        } else if kind == 4 {
+            ap[20] = x
+            ap[21] = y
+            if button == 1 and pressed != 0 {
+                if ap[19] == 0 { press(x, y) }
+                ap[19] = 1
+            } else if button == 1 {
+                ap[19] = 0
+                ap[6] = 0
+            } else if ap[19] == 1 {
+                drag(x, y)
+            }
+        } else if kind == 5 {
+            wheel(sumi_event_field(i, 7))
+        } else if kind == 7 and pressed == 0 {
+            ap[18] = 0
+            ap[19] = 0
+            ap[6] = 0
+        }
+    }
+    -- dragging past the top or bottom keeps scrolling
+    if ap[6] == 1 and ap[19] == 1 {
+        if ap[21] < ed_y() {
+            ap[4] = ap[4] - LH
+            drag(ap[20], ap[21])
+        } else if ap[21] > ed_y() + ed_h() {
+            ap[4] = ap[4] + LH
+            drag(ap[20], ap[21])
+        }
+    }
+}
+
+-- Keeps the scroll inside the document and the caret in view.
+task settle_scroll() -> void {
+    if ap[15] == 1 and ap[1] >= 0 {
+        pilot cy = sh_cursor_line() * LH
+        if cy < ap[4] { ap[4] = cy }
+        if cy + LH > ap[4] + ed_h() { ap[4] = cy + LH - ed_h() }
+        pilot cx = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) * cell_w()
+        pilot tw = text_w()
+        if cx < ap[5] { ap[5] = cx - 8 * cell_w() }
+        if cx > ap[5] + tw { ap[5] = cx - tw + 8 * cell_w() }
+    }
+    ap[15] = 0
+    pilot max_y = (sh_line_count() - 1) * LH
+    if ap[4] > max_y { ap[4] = max_y }
+    if ap[4] < 0 { ap[4] = 0 }
+    if ap[5] < 0 { ap[5] = 0 }
+    pilot max_tree = tree_count() * ROW_H - (ap[25] - STATUS_H - TREE_Y) + ROW_H
+    if ap[3] > max_tree { ap[3] = max_tree }
+    if ap[3] < 0 { ap[3] = 0 }
+}
+
+-- ── painting ────────────────────────────────────────────────────────────
+
+-- A line between pixel centres, width in 1/16 px (sumi_line_fine units).
+task ln(x1: int, y1: int, x2: int, y2: int, w16: int, color: int) -> void {
+    sumi_line_fine(x1 * 16 + 8, y1 * 16 + 8, x2 * 16 + 8, y2 * 16 + 8, w16, color, 255)
+}
+
+task paint_activity() -> void {
+    pilot h = ap[25] - STATUS_H
+    sumi_rect(0, 0, ACT_W, h, 0, C_ACT, 255)
+    sumi_rect(ACT_W - 1, 0, 1, h, 0, C_BORDER, 255)
+    -- Sortie mark: a diamond flight marker
+    ln(24, 10, 34, 20, 26, C_ACCENT)
+    ln(34, 20, 24, 30, 26, C_ACCENT)
+    ln(24, 30, 14, 20, 26, C_ACCENT)
+    ln(14, 20, 24, 10, 26, C_ACCENT)
+    sumi_rect(22, 18, 5, 5, 1, C_ACCENT, 255)
+    -- explorer
+    pilot mut ec = C_DIM
+    if ap[16] == 1 {
+        ec = C_TEXT
+        sumi_rect(0, 54, 2, 32, 0, C_ACCENT, 255)
+    }
+    sumi_stroke(14, 59, 14, 18, 2, 2, ec, 255)
+    sumi_stroke(19, 63, 14, 18, 2, 2, ec, 255)
+    -- search (S1)
+    sumi_arc_fine(22 * 16, 113 * 16, 6 * 16, 0, 360, 26, C_FAINT, 255)
+    ln(26, 117, 31, 122, 26, C_FAINT)
+    -- BETA radar / problems (S1)
+    ln(15, 166, 33, 166, 26, C_FAINT)
+    ln(24, 150, 33, 166, 26, C_FAINT)
+    ln(24, 150, 15, 166, 26, C_FAINT)
+    -- wingman (S3)
+    ln(14, 214, 24, 198, 26, C_FAINT)
+    ln(24, 198, 34, 214, 26, C_FAINT)
+    ln(19, 208, 29, 208, 26, C_FAINT)
+}
+
+task file_color(name: word) -> int {
+    if name.ends_with(".fk") { give back C_ACCENT }
+    if name.ends_with(".koma") { give back 0xC099FF }
+    if name.ends_with(".md") { give back 0x82AAFF }
+    if name.ends_with(".toml") or name.ends_with(".lock") { give back 0xF9C97C }
+    if name.ends_with(".json") { give back 0xE0AF68 }
+    if name.ends_with(".c") or name.ends_with(".h") { give back 0x7DCFFF }
+    if name.ends_with(".py") { give back 0xA6E3A1 }
+    give back C_FAINT
+}
+
+task paint_sidebar() -> void {
+    pilot sw = side_w()
+    if sw == 0 { give back }
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_rect(x0, 0, sw, h, 0, C_SIDE, 255)
+    sumi_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
+    sumi_text_snapped(x0 + 16, 23, "EXPLORER", 11, 2, C_DIM, 255)
+    sumi_text_snapped(x0 + 16, 51, tree_root_name().to_upper(), 12, 1, C_TEXT, 255)
+    sumi_clip(x0, TREE_Y, sw - 1, h - TREE_Y)
+    pilot mut row = ap[3] / ROW_H
+    repeat while row < tree_count() {
+        pilot y = TREE_Y + row * ROW_H - ap[3]
+        if y > h { break }
+        if row == ap[10] {
+            pilot mut pick = C_PICK
+            if ap[12] != 1 { pick = C_HOVER }
+            sumi_rect(x0, y, sw - 1, ROW_H, 0, pick, 255)
+        } else if ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y {
+            sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
+        }
+        pilot ix = x0 + 14 + tree_depth(row) * 14
+        pilot cy = y + ROW_H / 2
+        pilot name = tree_name(row)
+        if tree_is_dir(row) {
+            if tree_is_open(row) {
+                ln(ix, cy - 2, ix + 4, cy + 2, 20, C_DIM)
+                ln(ix + 4, cy + 2, ix + 8, cy - 2, 20, C_DIM)
+            } else {
+                ln(ix + 2, cy - 4, ix + 6, cy, 20, C_DIM)
+                ln(ix + 6, cy, ix + 2, cy + 4, 20, C_DIM)
+            }
+            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, C_TEXT, 255)
+        } else {
+            sumi_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
+            pilot mut tc = 0xBFC3D9
+            if ap[1] >= 0 and tab_of(tree_path(row)) == ap[1] { tc = 0xFFFFFF }
+            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, tc, 255)
+        }
+        row += 1
+    }
+    sumi_unclip()
+}
+
+task paint_tabs() -> void {
+    pilot x0 = ed_x()
+    pilot w = ed_w()
+    sumi_rect(x0, 0, w, TAB_H, 0, C_SIDE, 255)
+    sumi_rect(x0, TAB_H - 1, w, 1, 0, C_BORDER, 255)
+    tb_x.clear()
+    pilot mut x = x0
+    for each i in 0..tb_path.length() {
+        pilot name: word = tb_name[i]
+        pilot tw = sumi_text_width(name, 13, 0) + 56
+        pilot active = i == ap[1]
+        pilot mut dirty = tb_dirty[i] == 1
+        if active { dirty = sh_dirty() }
+        if active {
+            sumi_rect(x, 0, tw, TAB_H, 0, C_EDITOR, 255)
+            sumi_rect(x, 0, tw, 2, 0, C_ACCENT, 255)
+        }
+        sumi_rect(x + 14, 15, 6, 6, 2, file_color(name), 255)
+        pilot mut tc = C_DIM
+        if active { tc = C_TEXT }
+        sumi_text_snapped(x + 26, 23, name, 13, 0, tc, 255)
+        -- close mark, or a dot for unsaved changes
+        pilot cx = x + tw - 18
+        pilot hover = ap[20] >= x + tw - 26 and ap[20] < x + tw and ap[21] < TAB_H
+        if dirty and not hover {
+            sumi_rect(cx - 4, 14, 8, 8, 4, C_TEXT, 220)
+        } else if active or hover {
+            ln(cx - 4, 14, cx + 4, 22, 20, C_DIM)
+            ln(cx + 4, 14, cx - 4, 22, 20, C_DIM)
+        }
+        sumi_rect(x + tw - 1, 8, 1, TAB_H - 16, 0, C_BORDER, 255)
+        tb_x.push(x)
+        tb_x.push(x + tw)
+        x += tw
+    }
+}
+
+-- One line of code: indent guides, then the coloured tokens.
+task paint_code_line(line: word, x: int, baseline: int) -> void {
+    pilot cw = cell_w()
+    pilot lead = sh_cells(line, sh_leading_ws(line).length())
+    pilot mut g = 4
+    repeat while g < lead {
+        sumi_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
+        g += 4
+    }
+    pilot toks = iro_tokens(line)
+    pilot mut k = 0
+    repeat while k < toks.length() {
+        pilot a = toks[k]
+        pilot b = toks[k + 1]
+        pilot kind = toks[k + 2]
+        pilot cells = sh_cells(line, a)
+        pilot mut piece = line.substring(a, b - a)
+        if piece.contains("\t") { piece = piece.replace("\t", "    ") }
+        pilot mut weight = MONO
+        if kind == 1 { weight = 4 }
+        sumi_text_snapped(x + cells * cw, baseline, piece, FS, weight, iro_color(kind), 255)
+        k += 3
+    }
+}
+
+task paint_editor() -> void {
+    pilot x0 = ed_x()
+    pilot y0 = ed_y()
+    pilot w = ed_w()
+    pilot h = ed_h()
+    sumi_rect(x0, y0, w, h, 0, C_EDITOR, 255)
+    if ap[1] < 0 {
+        paint_welcome(x0, y0, w, h)
+        give back
+    }
+    sumi_scroll_layer(x0, y0, w, h, ap[4])
+    sumi_clip(x0, y0, w, h)
+    pilot cw = cell_w()
+    pilot gw = gutter_w()
+    pilot tx = x0 + gw - ap[5]
+    pilot first = ap[4] / LH
+    pilot last = (ap[4] + h) / LH + 1
+    pilot cl = sh_cursor_line()
+    pilot has_sel = sh_has_selection()
+    pilot sel = sh_selection()
+    pilot mut i = first
+    repeat while i <= last and i < sh_line_count() {
+        pilot y = y0 + i * LH - ap[4]
+        pilot line = sh_line(i)
+        if i == cl and not has_sel { sumi_rect(x0, y, w, LH, 0, C_LINE, 255) }
+        if has_sel and i >= sel[0] and i <= sel[2] {
+            pilot mut a = 0
+            if i == sel[0] { a = sh_cells(line, sel[1]) }
+            pilot mut b = sh_cells(line, line.length()) + 1
+            if i == sel[2] { b = sh_cells(line, sel[3]) }
+            if b > a {
+                sumi_clip(x0 + gw, y0, w - gw, h)
+                sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255)
+                sumi_clip(x0, y0, w, h)
+            }
+        }
+        -- line number
+        pilot num = word_from_int(i + 1)
+        pilot nx = x0 + gw - 20 - num.length() * cw
+        pilot mut nc = C_FAINT
+        if i == cl { nc = C_TEXT }
+        sumi_text_snapped(nx, y + 15, num, FS, MONO, nc, 255)
+        if line != "" {
+            sumi_clip(x0 + gw, y0, w - gw, h)
+            paint_code_line(line, tx, y + 15)
+            sumi_clip(x0, y0, w, h)
+        }
+        i += 1
+    }
+    -- caret
+    pilot blink = ((now() - ap[11]) / 530) % 2 == 0
+    if blink and ap[12] == 0 {
+        pilot cx = tx + sh_cells(sh_line(cl), sh_cursor_col()) * cw
+        pilot cy = y0 + cl * LH - ap[4]
+        if cx >= x0 + gw - 1 { sumi_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
+    }
+    -- scroll thumb
+    pilot total = sh_line_count() * LH + h - LH
+    if total > h {
+        pilot th = h * h / total + 16
+        pilot ty = y0 + (h - th) * ap[4] / (total - h)
+        sumi_rect(x0 + w - 10, ty, 6, th, 3, 0x2C2E45, 255)
+    }
+    sumi_unclip()
+}
+
+task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
+    pilot cx = x0 + w / 2
+    pilot cy = y0 + h / 2 - 60
+    pilot title = "SORTIE"
+    sumi_text_snapped(cx - sumi_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
+    pilot sub = "FREAK IDE  -  S0 Hangar day"
+    sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
+    pilot mut y = cy + 72
+    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y"]
+    pilot mut i = 0
+    repeat while i < rows.length() {
+        pilot label: word = rows[i]
+        pilot keys: word = rows[i + 1]
+        sumi_text_snapped(cx - 12 - sumi_text_width(label, 13, 0), y, label, 13, 0, C_DIM, 255)
+        sumi_text_snapped(cx + 12, y, keys, 13, MONO, C_TEXT, 255)
+        y += 24
+        i += 2
+    }
+}
+
+task paint_status() -> void {
+    pilot w = ap[24]
+    pilot y = ap[25] - STATUS_H
+    sumi_rect(0, y, w, STATUS_H, 0, C_ACT, 255)
+    sumi_rect(0, y, w, 1, 0, C_BORDER, 255)
+    sumi_rect(0, y, 78, STATUS_H, 0, C_ACCENT, 255)
+    sumi_text_snapped(14, y + 16, "SORTIE", 11, 1, 0x15161E, 255)
+    pilot mut left = ""
+    if ap[1] >= 0 {
+        left = tb_path[ap[1]]
+        if sh_dirty() { left = left + "  (unsaved)" }
+    }
+    if now() < ap[13] { left = ap_w[1] }
+    sumi_text_snapped(94, y + 16, left, 12, 0, C_DIM, 255)
+    if ap[1] < 0 { give back }
+    pilot l = sh_cursor_line() + 1
+    pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
+    pilot mut right = "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
+    if sh_has_selection() { right = right + " (" + word_from_int(sh_selected_text().length()) + " selected)" }
+    pilot mut eol = "LF"
+    if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
+    right = right + "     Spaces: 4     UTF-8     " + eol + "     FREAK"
+    sumi_text_snapped(w - 16 - sumi_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
+}
+
+-- ── the window ──────────────────────────────────────────────────────────
+
+task sortie_open_root(root: word) -> void {
+    tree_set_root(root)
+}
+
+task sortie_frame(p: Cockpit) -> bool {
+    if sumi_landed(p) { give back false }
+    pilot t0 = time::monotonic_ns()
+    pilot window = sumi_window()
+    ap[24] = ui::get_width(window)
+    ap[25] = ui::get_height(window)
+    ap[0] = ap[0] + 1
+    handle_events()
+    settle_scroll()
+    pilot t1 = time::monotonic_ns()
+    sumi_ink_begin()
+    paint_activity()
+    paint_sidebar()
+    paint_tabs()
+    paint_editor()
+    paint_status()
+    sumi_ink_cockpit(false)
+    pilot t2 = time::monotonic_ns()
+    sumi_over()
+    if ap[23] == 1 and sumi_plan_rows() > 0 {
+        pilot t3 = time::monotonic_ns()
+        pilot a = (t1 - t0) / 1000
+        pilot b = (t2 - t1) / 1000
+        pilot c = (t3 - t2) / 1000
+        pilot rows = sumi_plan_rows()
+        say "sortie frame: input {a} us, record {b} us, paint {c} us, {rows} rows"
+    }
+    give back true
+}
+
+-- Opens Sortie on a folder (or on a file and its folder).
+task sortie_run(target: word) -> void {
+    pilot mut root = target
+    pilot mut file = ""
+    if tree_kind_of(target) == 1 {
+        file = target
+        root = target.substring(0, target.length() - tree_base(target).length())
+        if root == "" { root = "." }
+    }
+    if process::env("SORTIE_TIMINGS") == "1" { ap[23] = 1 }
+    pilot p = sortie_sumi("Sortie", 1280, 800, cockpit_theme_dark())
+    ap[14] = sumi_glyph_advance(77, FS, MONO)
+    if ap[14] < 1 { ap[14] = 8 }
+    tree_set_root(root)
+    if file != "" { pilot opened = sortie_open_file(file) }
+    repeat while sortie_frame(p) { }
+    sumi_land(p)
+}

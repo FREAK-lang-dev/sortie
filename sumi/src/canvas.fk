@@ -321,6 +321,10 @@ task sumi_slot(cp: int) -> int {
     if cp == 8216 or cp == 8217 { give back 7 }
     if cp == 8220 or cp == 8221 or cp == 171 or cp == 187 { give back 2 }
     if cp == 8230 { give back 14 }
+    -- box drawing (code comments use rules like this one)
+    if cp == 9472 or cp == 9473 or cp == 9548 or cp == 9549 { give back 13 }
+    if cp == 9474 or cp == 9475 { give back 92 }
+    if cp == 9552 { give back 29 }
     if cp == 215 { give back 88 }
     if cp == 8592 { give back 28 }
     if cp == 8594 { give back 30 }

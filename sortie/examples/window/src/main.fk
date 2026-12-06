@@ -1,0 +1,9 @@
+-- Sortie in a window. Pass a folder (or a file) to open; default is the
+-- current folder.
+use sortie::{sortie_run}
+
+task main() {
+    pilot mut target = "."
+    if process::args_count() > 1 { target = process::arg(1) }
+    sortie_run(target)
+}

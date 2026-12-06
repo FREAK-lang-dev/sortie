@@ -1,1 +1,188 @@
-task tree_stub() -> int { give back 0 }
+-- sortie::tree: the project folder as a list of visible rows.
+--
+-- Rows are kept flat (path, name, depth, kind, open) in display order; opening
+-- a folder splices its children in under it, closing it takes them out.
+
+pilot mut tr_path: List<word> = []
+pilot mut tr_name: List<word> = []
+pilot mut tr_depth: List<int> = []
+-- 1 file, 2 folder
+pilot mut tr_kind: List<int> = []
+pilot mut tr_open: List<int> = []
+-- [root path, root name]
+pilot mut tr_root: List<word> = ["", ""]
+
+task tree_count() -> int { give back tr_path.length() }
+task tree_path(i: int) -> word { give back tr_path[i] }
+task tree_name(i: int) -> word { give back tr_name[i] }
+task tree_depth(i: int) -> int { give back tr_depth[i] }
+task tree_is_dir(i: int) -> bool { give back tr_kind[i] == 2 }
+task tree_is_open(i: int) -> bool { give back tr_open[i] == 1 }
+task tree_root() -> word { give back tr_root[0] }
+task tree_root_name() -> word { give back tr_root[1] }
+
+task tree_join(dir: word, name: word) -> word {
+    if dir == "" or dir == "." { give back name }
+    if dir.ends_with("/") or dir.ends_with("\\") { give back dir + name }
+    give back dir + "/" + name
+}
+
+-- Last path part ("C:\a\b" -> "b").
+task tree_base(p: word) -> word {
+    pilot mut end = p.length()
+    repeat while end > 1 and (p.byte_at(end - 1) == 47 or p.byte_at(end - 1) == 92) { end -= 1 }
+    pilot mut i = end
+    repeat while i > 0 and p.byte_at(i - 1) != 47 and p.byte_at(i - 1) != 92 { i -= 1 }
+    give back p.substring(i, end - i)
+}
+
+task tree_kind_of(p: word) -> int {
+    pilot t = fs::stat_checked(p)
+    pilot mut kind = 0
+    if fs::result_ok(t) { kind = fs::result_kind(t) }
+    fs::result_release(t)
+    give back kind
+}
+
+-- Byte order with ASCII letters folded to lower case.
+task tree_before(a: word, b: word) -> bool {
+    pilot n = a.length()
+    pilot m = b.length()
+    pilot mut i = 0
+    repeat while i < n and i < m {
+        pilot mut x = a.byte_at(i)
+        pilot mut y = b.byte_at(i)
+        if x >= 65 and x <= 90 { x += 32 }
+        if y >= 65 and y <= 90 { y += 32 }
+        if x != y { give back x < y }
+        i += 1
+    }
+    give back n < m
+}
+
+task tree_hidden(name: word) -> bool {
+    give back name == ".git" or name == ".freak" or name == ".DS_Store" or name == "Thumbs.db"
+}
+
+-- Children of a folder: folders first, then files, each by name.
+-- Gives back names; kinds go in the out list.
+task tree_children(dir: word, kinds: List<int>) -> List<word> {
+    pilot mut names: List<word> = []
+    kinds.clear()
+    pilot t = fs::list_dir_checked(dir)
+    if fs::result_ok(t) {
+        pilot n = fs::result_count(t)
+        for each i in 0..n {
+            pilot name = fs::result_entry(t, i)
+            if tree_hidden(name) { continue }
+            pilot mut kind = tree_kind_of(tree_join(dir, name))
+            if kind != 2 { kind = 1 }
+            -- insertion sort: folders first, then by name
+            names.push(name)
+            kinds.push(kind)
+            pilot mut j = names.length() - 1
+            repeat while j > 0 {
+                pilot pk = kinds[j - 1]
+                pilot pn: word = names[j - 1]
+                pilot swap = (kind == 2 and pk != 2) or (kind == pk and tree_before(name, pn))
+                if not swap { break }
+                names[j] = pn
+                kinds[j] = pk
+                j -= 1
+            }
+            names[j] = name
+            kinds[j] = kind
+        }
+    }
+    fs::result_release(t)
+    give back names
+}
+
+task tree_set_root(root: word) -> void {
+    tr_path.clear()
+    tr_name.clear()
+    tr_depth.clear()
+    tr_kind.clear()
+    tr_open.clear()
+    tr_root[0] = root
+    pilot c = fs::canonical_path(root)
+    if fs::result_ok(c) { tr_root[1] = tree_base(fs::result_word(c)) } else { tr_root[1] = tree_base(root) }
+    fs::result_release(c)
+    pilot mut kinds: List<int> = []
+    pilot names = tree_children(root, kinds)
+    for each i in 0..names.length() {
+        tr_path.push(tree_join(root, names[i]))
+        tr_name.push(names[i])
+        tr_depth.push(0)
+        tr_kind.push(kinds[i])
+        tr_open.push(0)
+    }
+}
+
+-- How many rows under row i belong to it (its open descendants).
+task tree_span(i: int) -> int {
+    pilot d = tr_depth[i]
+    pilot mut j = i + 1
+    repeat while j < tr_depth.length() and tr_depth[j] > d { j += 1 }
+    give back j - i - 1
+}
+
+-- Opens or closes a folder row.
+task tree_toggle(i: int) -> void {
+    if i < 0 or i >= tr_path.length() or tr_kind[i] != 2 { give back }
+    pilot mut np: List<word> = []
+    pilot mut nn: List<word> = []
+    pilot mut nd: List<int> = []
+    pilot mut nk: List<int> = []
+    pilot mut nopen: List<int> = []
+    pilot opening = tr_open[i] == 0
+    pilot skip = tree_span(i)
+    pilot mut kinds: List<int> = []
+    pilot mut names: List<word> = []
+    if opening { names = tree_children(tr_path[i], kinds) }
+    pilot total = tr_path.length()
+    pilot mut j = 0
+    repeat while j < total {
+        np.push(tr_path[j])
+        nn.push(tr_name[j])
+        nd.push(tr_depth[j])
+        nk.push(tr_kind[j])
+        if j == i {
+            if opening { nopen.push(1) } else { nopen.push(0) }
+            if opening {
+                for each c in 0..names.length() {
+                    np.push(tree_join(tr_path[i], names[c]))
+                    nn.push(names[c])
+                    nd.push(tr_depth[i] + 1)
+                    nk.push(kinds[c])
+                    nopen.push(0)
+                }
+            }
+            j = j + 1 + skip
+        } else {
+            nopen.push(tr_open[j])
+            j += 1
+        }
+    }
+    tr_path.clear()
+    tr_name.clear()
+    tr_depth.clear()
+    tr_kind.clear()
+    tr_open.clear()
+    for each k in 0..np.length() {
+        tr_path.push(np[k])
+        tr_name.push(nn[k])
+        tr_depth.push(nd[k])
+        tr_kind.push(nk[k])
+        tr_open.push(nopen[k])
+    }
+}
+
+-- Row index of a path, or -1.
+task tree_find(p: word) -> int {
+    for each i in 0..tr_path.length() {
+        pilot have: word = tr_path[i]
+        if have == p { give back i }
+    }
+    give back 0 - 1
+}
