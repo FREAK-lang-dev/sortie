@@ -7,7 +7,8 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
-use self::tree::{tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
+use self::hq::{hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows}
+use self::tree::{tree_root, tree_join, tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
 
@@ -65,8 +66,10 @@ task iro_color(kind: int) -> int {
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
 --  second close click, 23 timings on, 24 window w, 25 window h,
 --  26 copy waiting for the host, 27 host owns the clipboard,
---  28 paste waiting for the host, 29 print events]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0]
+--  28 paste waiting for the host, 29 print events, 30 panel shown,
+--  31 panel height px, 32 panel tab (0 output, 1 problems), 33 panel first
+--  row, 34 panel follows new output]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1]
 -- [clipboard, status message, text waiting for the system clipboard]
 pilot mut ap_w: List<word> = ["", "", ""]
 -- the window, kept between sortie_step calls
@@ -82,6 +85,8 @@ pilot mut tb_col: List<int> = []
 pilot mut tb_scroll: List<int> = []
 pilot mut tb_dirty: List<int> = []
 pilot mut tb_crlf: List<int> = []
+-- canonical paths, to match freak's file names
+pilot mut tb_canon: List<word> = []
 -- where each tab was painted last frame: x0, x1 per tab
 pilot mut tb_x: List<int> = []
 
@@ -112,7 +117,12 @@ task side_w() -> int {
 task ed_x() -> int { give back ACT_W + side_w() }
 task ed_y() -> int { give back TAB_H }
 task ed_w() -> int { give back ap[24] - ed_x() }
-task ed_h() -> int { give back ap[25] - TAB_H - STATUS_H }
+task ed_h() -> int { give back ap[25] - TAB_H - STATUS_H - panel_h() }
+task panel_h() -> int {
+    if ap[30] == 1 { give back ap[31] }
+    give back 0
+}
+task panel_y() -> int { give back ap[25] - STATUS_H - panel_h() }
 task cell_w() -> int { give back ap[14] }
 
 task digits(n: int) -> int {
@@ -193,9 +203,10 @@ task activate(i: int) -> void {
 }
 
 task tab_of(path: word) -> int {
+    pilot c = canon(path)
     for each i in 0..tb_path.length() {
         pilot have: word = tb_path[i]
-        if have == path { give back i }
+        if have == path or same_path(tb_canon[i], c) { give back i }
     }
     give back 0 - 1
 }
@@ -226,12 +237,14 @@ task sortie_open_file(path: word) -> bool {
     tb_scroll.push(0)
     tb_dirty.push(0)
     if text.contains("\r\n") { tb_crlf.push(1) } else { tb_crlf.push(0) }
+    tb_canon.push(canon(path))
     sh_load(text, id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
     ap[5] = 0
     ap[11] = now()
     ap[12] = 0
+    check_file(path)
     give back true
 }
 
@@ -246,6 +259,7 @@ task save_active() -> void {
         sh_mark_saved()
         tb_dirty[a] = 0
         status("Saved " + tb_name[a])
+        check_file(path)
     } else {
         status("Couldn't save " + path + ": " + fs::result_error(t))
     }
@@ -276,6 +290,7 @@ task close_tab(i: int) -> void {
     drop_i(tb_scroll, i)
     drop_i(tb_dirty, i)
     drop_i(tb_crlf, i)
+    drop_w(tb_canon, i)
     if was_active {
         pilot mut next = i
         if next >= tb_path.length() { next = tb_path.length() - 1 }
@@ -520,6 +535,10 @@ task click_tabs(x: int) -> void {
 
 task press(x: int, y: int) -> void {
     if y >= ap[25] - STATUS_H { give back }
+    if ap[30] == 1 and x >= ed_x() and y >= panel_y() {
+        press_panel(x, y)
+        give back
+    }
     if x < ACT_W {
         if y >= 48 and y < 96 {
             if ap[16] == 1 { ap[16] = 0 } else { ap[16] = 1 }
@@ -548,6 +567,10 @@ task drag(x: int, y: int) -> void {
         if w > ap[24] / 2 { w = ap[24] / 2 }
         ap[2] = w
         sumi_redraw()
+    } else if ap[6] == 3 {
+        ap[31] = ap[25] - STATUS_H - y
+        settle_panel()
+        sumi_redraw()
     } else if ap[6] == 1 and ap[1] >= 0 {
         pilot p = pos_at(x, y)
         sh_set_cursor(p[0], p[1], true)
@@ -556,7 +579,11 @@ task drag(x: int, y: int) -> void {
 }
 
 task wheel(dy: int) -> void {
-    if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
+    if ap[30] == 1 and ap[20] >= ed_x() and ap[21] >= panel_y() {
+        ap[33] = ap[33] - dy * 3
+        ap[34] = 0
+        settle_panel()
+    } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if shift() {
         ap[5] = ap[5] - dy * cell_w() * 8
@@ -579,7 +606,8 @@ task handle_events() -> void {
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
             else if key == K_ALT { set_mod(4, pressed != 0) }
-            else if pressed != 0 {
+            else if pressed != 0 and key_global(key) {
+            } else if pressed != 0 {
                 if ctrl() and not alt() {
                     pilot handled = key_command(key)
                     if not handled { key_editor(key) }
@@ -985,6 +1013,7 @@ task paint_editor() -> void {
     pilot freak = tab_is_freak()
     find_bracket_match(freak)
     pilot here_word = word_at_cursor()
+    pilot marks = active_problems()
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -1007,7 +1036,18 @@ task paint_editor() -> void {
         paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
+        pilot sev = problem_sev_at(marks, i)
+        if sev > 0 {
+            pilot mut sc = C_ERR
+            if sev == 2 { sc = C_WARN }
+            pilot lead = sh_cells(line, sh_leading_ws(line).length())
+            pilot mut cells = sh_cells(line, line.length())
+            if cells <= lead { cells = lead + 2 }
+            squiggle(tx + lead * cw, tx + cells * cw, y + LH - 4, sc)
+        }
         if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
+        if sev == 1 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
+        if sev == 2 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
@@ -1041,7 +1081,7 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot sub = "FREAK IDE  -  S0 Hangar day"
     sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
     pilot mut y = cy + 72
-    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y"]
+    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
     pilot mut i = 0
     repeat while i < rows.length() {
         pilot label: word = rows[i]
@@ -1065,8 +1105,19 @@ task paint_status() -> void {
         left = tb_path[ap[1]]
         if sh_dirty() { left = left + "  (unsaved)" }
     }
-    if now() < ap[13] { left = ap_w[1] }
-    sumi_text_snapped(94, y + 16, left, 12, 0, C_DIM, 255)
+    pilot mut lc = C_DIM
+    if ap[1] >= 0 {
+        pilot pm = problem_msg_at(sh_cursor_line())
+        if pm != "" {
+            left = pm
+            lc = C_ERR
+        }
+    }
+    if now() < ap[13] {
+        left = ap_w[1]
+        lc = C_DIM
+    }
+    sumi_text_snapped(94, y + 16, left, 12, 0, lc, 255)
     if ap[1] < 0 { give back }
     pilot l = sh_cursor_line() + 1
     pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
@@ -1076,6 +1127,343 @@ task paint_status() -> void {
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
     right = right + "     Spaces: 4     UTF-8     " + eol + "     " + lang_of(tb_path[ap[1]])
     sumi_text_snapped(w - 16 - sumi_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
+}
+
+-- ── freak jobs and the output panel ─────────────────────────────────────
+
+fixed pilot PANEL_HEAD = 30
+fixed pilot OUT_LH = 19
+fixed pilot PROB_H = 24
+fixed pilot K_F5 = 54
+fixed pilot K_F7 = 56
+fixed pilot C_ERR = 0xFF5F7A
+fixed pilot C_WARN = 0xF9C97C
+fixed pilot C_OK = 0x7FD99A
+
+task canon(p: word) -> word {
+    pilot t = fs::canonical_path(p)
+    pilot mut out = p
+    if fs::result_ok(t) { out = fs::result_word(t) }
+    fs::result_release(t)
+    if out.starts_with("\\\\?\\") { out = out.substring(4, out.length() - 4) }
+    give back out
+}
+
+task same_path(a: word, b: word) -> bool {
+    pilot x = a.replace("\\", "/")
+    pilot y = b.replace("\\", "/")
+    if hq_windows() { give back x.to_lower() == y.to_lower() }
+    give back x == y
+}
+
+-- The folder part of a path ("." when there is none).
+task dir_of(p: word) -> word {
+    pilot base = tree_base(p)
+    pilot mut d = p.substring(0, p.length() - base.length())
+    repeat while d.length() > 1 and (d.ends_with("/") or d.ends_with("\\")) and not d.ends_with(":\\") { d = d.substring(0, d.length() - 1) }
+    if d == "" { give back "." }
+    give back d
+}
+
+-- The closest folder at or above path that has a hangar.toml ("" if none).
+task project_of(path: word) -> word {
+    pilot mut dir = canon(path)
+    if tree_kind_of(dir) == 1 { dir = dir_of(dir) }
+    repeat 40 times {
+        if hq_is_file(tree_join(dir, "hangar.toml")) { give back dir }
+        pilot up = dir_of(dir)
+        if up == dir or up == "." { give back "" }
+        dir = up
+    }
+    give back ""
+}
+
+-- Writes every tab with unsaved changes.
+task save_all() -> void {
+    for each i in 0..tb_path.length() {
+        if i == ap[1] {
+            if sh_dirty() { save_active() }
+        } else if tb_dirty[i] == 1 {
+            pilot mut text: word = tb_text[i]
+            if tb_crlf[i] == 1 { text = text.replace("\n", "\r\n") }
+            pilot t = fs::write_checked(tb_path[i], text)
+            if fs::result_ok(t) { tb_dirty[i] = 0 }
+            fs::result_release(t)
+        }
+    }
+}
+
+-- Runs freak in the panel: 2 build, 3 run, 4 test. The project is the
+-- hangar.toml folder above the active file (or the explorer's folder); a
+-- lone .fk file runs on its own.
+task start_job(kind: int) -> void {
+    save_all()
+    pilot mut target = tree_root()
+    if ap[1] >= 0 { target = tb_path[ap[1]] }
+    pilot proj = project_of(target)
+    pilot mut verb = "run"
+    if kind == 2 { verb = "build" }
+    if kind == 4 { verb = "test" }
+    pilot mut args: List<word> = [verb]
+    pilot mut cwd = proj
+    if proj == "" {
+        if ap[1] < 0 or not tab_is_freak() or kind == 4 {
+            status("Open a .fk file, or a folder with a hangar.toml, to " + verb + " it.")
+            give back
+        }
+        pilot file = canon(tb_path[ap[1]])
+        cwd = dir_of(file)
+        args.push(tree_base(file))
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    pilot started = hq_start(0, kind, args, cwd)
+}
+
+-- Checks a .fk file in the background; its errors become problems.
+task check_file(path: word) -> void {
+    if not path.ends_with(".fk") { give back }
+    pilot file = canon(path)
+    pilot proj = project_of(file)
+    pilot mut cwd = proj
+    if cwd == "" { cwd = dir_of(file) }
+    pilot args: List<word> = ["check", file]
+    pilot started = hq_start(1, 1, args, cwd)
+}
+
+-- F5 run, Shift+F5 stop, F7 or Ctrl+Shift+B build, Ctrl+Shift+T test,
+-- Ctrl+J panel, Ctrl+Shift+M problems.
+task key_global(key: int) -> bool {
+    pilot c = ctrl()
+    pilot s = shift()
+    if key == K_F5 {
+        if s { hq_stop(0) } else { start_job(3) }
+        give back true
+    }
+    if key == K_F7 or (c and s and key == 2) {
+        start_job(2)
+        give back true
+    }
+    if c and s and key == 20 {
+        start_job(4)
+        give back true
+    }
+    if c and s and key == 13 {
+        ap[30] = 1
+        ap[32] = 1
+        ap[33] = 0
+        sumi_redraw()
+        give back true
+    }
+    if c and not s and key == 10 {
+        if ap[30] == 1 { ap[30] = 0 } else { ap[30] = 1 }
+        sumi_redraw()
+        give back true
+    }
+    give back false
+}
+
+task secs(ms: int) -> word {
+    if ms < 1000 { give back word_from_int(ms) + " ms" }
+    pilot tenths = ms / 100
+    give back word_from_int(tenths / 10) + "." + word_from_int(tenths % 10) + " s"
+}
+
+task panel_rows() -> int {
+    pilot mut step = OUT_LH
+    if ap[32] == 1 { step = PROB_H }
+    pilot n = (panel_h() - PANEL_HEAD - 6) / step
+    if n < 1 { give back 1 }
+    give back n
+}
+
+task panel_total() -> int {
+    if ap[32] == 1 { give back hq_problem_count() }
+    give back hq_line_count()
+}
+
+task settle_panel() -> void {
+    pilot mut most = panel_total() - panel_rows()
+    if most < 0 { most = 0 }
+    if ap[34] == 1 and ap[32] == 0 { ap[33] = most }
+    if ap[33] > most { ap[33] = most }
+    if ap[33] < 0 { ap[33] = 0 }
+    if ap[33] == most { ap[34] = 1 }
+    pilot mut tallest = ap[25] - STATUS_H - TAB_H - 120
+    if tallest < 100 { tallest = 100 }
+    if ap[31] > tallest { ap[31] = tallest }
+    if ap[31] < 90 { ap[31] = 90 }
+}
+
+task paint_panel_tab(x: int, y: int, label: word, on: bool) -> int {
+    pilot w = sumi_text_width(label, 11, 1)
+    pilot mut color = C_DIM
+    if on {
+        color = C_TEXT
+        sumi_rect(x, y + PANEL_HEAD - 2, w, 2, 0, C_ACCENT, 255)
+    }
+    sumi_text_snapped(x, y + 19, label, 11, 1, color, 255)
+    give back w
+}
+
+task job_summary() -> word {
+    if hq_busy(0) { give back hq_label_of(0) + "   " + secs(hq_elapsed(0)) }
+    if hq_kind_of(0) == 0 { give back "F5 runs the project" }
+    pilot st = hq_status_of(0)
+    if st == 2 and hq_exit_of(0) == 0 { give back "Done in " + secs(hq_elapsed(0)) }
+    if st == 2 { give back "Exit code " + word_from_int(hq_exit_of(0)) + " after " + secs(hq_elapsed(0)) }
+    if st == 7 { give back "Stopped" }
+    if st == 3 { give back "Couldn't start freak" }
+    give back "Ended (" + word_from_int(st) + ")"
+}
+
+task out_color(line: word) -> int {
+    if line.starts_with("> ") { give back C_ACCENT }
+    if line.contains("error") or line.contains("FAILED") or line.starts_with("  x ") { give back C_ERR }
+    if line.contains("warning") { give back C_WARN }
+    if line.starts_with("  ok ") or line.contains("SUCCESSFUL") or line.contains("PASSED") or line.contains("DONE") { give back C_OK }
+    give back C_TEXT
+}
+
+task paint_panel() -> void {
+    if ap[30] != 1 { give back }
+    settle_panel()
+    pilot x0 = ed_x()
+    pilot y0 = panel_y()
+    pilot w = ap[24] - x0
+    pilot h = panel_h()
+    sumi_rect(x0, y0, w, h, 0, C_SIDE, 255)
+    sumi_rect(x0, y0, w, 1, 0, C_BORDER, 255)
+    pilot n = hq_problem_count()
+    pilot mut plabel = "PROBLEMS"
+    if n > 0 { plabel = "PROBLEMS  " + word_from_int(n) }
+    pilot w1 = paint_panel_tab(x0 + 16, y0, "OUTPUT", ap[32] == 0)
+    pilot w2 = paint_panel_tab(x0 + 40 + w1, y0, plabel, ap[32] == 1)
+    pilot mut right = job_summary()
+    pilot mut rc = C_DIM
+    if hq_busy(0) { rc = C_ACCENT }
+    else if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { rc = C_OK }
+    else if hq_kind_of(0) > 0 { rc = C_ERR }
+    if hq_busy(1) { right = "checking...     " + right }
+    sumi_text_snapped(x0 + w - 16 - sumi_text_width(right, 12, 0), y0 + 19, right, 12, 0, rc, 255)
+    sumi_rect(x0, y0 + PANEL_HEAD, w, 1, 0, C_BORDER, 255)
+    pilot by = y0 + PANEL_HEAD + 4
+    sumi_clip(x0, by, w, h - PANEL_HEAD - 4)
+    pilot rows = panel_rows()
+    pilot cw = cell_w()
+    if ap[32] == 0 {
+        pilot mut i = ap[33]
+        repeat while i < hq_line_count() and i < ap[33] + rows + 1 {
+            pilot line = hq_line(i)
+            pilot y = by + (i - ap[33]) * OUT_LH
+            if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
+            i += 1
+        }
+    } else {
+        if n == 0 {
+            sumi_text_snapped(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
+        }
+        pilot mut i = ap[33]
+        repeat while i < n and i < ap[33] + rows + 1 {
+            pilot y = by + (i - ap[33]) * PROB_H
+            pilot mut color = C_ERR
+            if hq_problem_sev(i) == 2 { color = C_WARN }
+            if ap[21] >= y and ap[21] < y + PROB_H and ap[20] >= x0 and ap[25] > 0 { sumi_rect(x0, y, w, PROB_H, 0, C_HOVER, 255) }
+            sumi_rect(x0 + 18, y + 8, 8, 8, 4, color, 255)
+            pilot path = hq_problem_path(i)
+            pilot mut where_at = ""
+            if path != "" { where_at = tree_base(path) + ":" + word_from_int(hq_problem_line(i)) }
+            pilot ww = sumi_text_width(where_at, 12, 0)
+            sumi_text_snapped(x0 + 36, y + 16, where_at, 12, 0, C_DIM, 255)
+            sumi_text_snapped(x0 + 48 + ww, y + 16, hq_problem_msg(i), 12, 0, C_TEXT, 255)
+            i += 1
+        }
+    }
+    sumi_unclip()
+}
+
+-- Opens the file of problem i at its line.
+task goto_problem(i: int) -> void {
+    if i < 0 or i >= hq_problem_count() { give back }
+    pilot path = hq_problem_path(i)
+    if path == "" { give back }
+    if not sortie_open_file(path) { give back }
+    pilot mut line = hq_problem_line(i) - 1
+    if line >= sh_line_count() { line = sh_line_count() - 1 }
+    if line < 0 { line = 0 }
+    sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
+    ap[12] = 0
+    touched()
+}
+
+task press_panel(x: int, y: int) -> void {
+    pilot y0 = panel_y()
+    if y < y0 + 5 {
+        ap[6] = 3
+        give back
+    }
+    if y < y0 + PANEL_HEAD {
+        pilot w1 = sumi_text_width("OUTPUT", 11, 1)
+        pilot mut tab = 1
+        if x < ed_x() + 28 + w1 { tab = 0 }
+        if tab != ap[32] {
+            ap[32] = tab
+            ap[33] = 0
+            ap[34] = 1
+        }
+        give back
+    }
+    if ap[32] == 1 {
+        pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]
+        goto_problem(row)
+    }
+}
+
+-- Rows (0-based buffer lines) of the active file that have problems, with
+-- the worst severity: [line, sev, line, sev, ...].
+task active_problems() -> List<int> {
+    pilot mut out: List<int> = []
+    if ap[1] < 0 { give back out }
+    pilot mine: word = tb_canon[ap[1]]
+    for each i in 0..hq_problem_count() {
+        if hq_problem_path(i) != "" and same_path(hq_problem_path(i), mine) {
+            out.push(hq_problem_line(i) - 1)
+            out.push(hq_problem_sev(i))
+        }
+    }
+    give back out
+}
+
+task problem_sev_at(marks: List<int>, line: int) -> int {
+    pilot mut sev = 0
+    pilot mut k = 0
+    repeat while k < marks.length() {
+        if marks[k] == line and (sev == 0 or marks[k + 1] < sev) { sev = marks[k + 1] }
+        k += 2
+    }
+    give back sev
+}
+
+-- The first problem message for a line of the active file ("" if none).
+task problem_msg_at(line: int) -> word {
+    if ap[1] < 0 { give back "" }
+    pilot mine: word = tb_canon[ap[1]]
+    for each i in 0..hq_problem_count() {
+        if hq_problem_line(i) - 1 == line and same_path(hq_problem_path(i), mine) { give back hq_problem_msg(i) }
+    }
+    give back ""
+}
+
+-- A wavy underline from x1 to x2 (pixel x) under a text row.
+task squiggle(x1: int, x2: int, y: int, color: int) -> void {
+    pilot mut x = x1
+    pilot mut up = true
+    repeat while x < x2 {
+        if up { ln(x, y + 2, x + 3, y, 20, color) } else { ln(x, y, x + 3, y + 2, 20, color) }
+        up = not up
+        x += 3
+    }
 }
 
 -- ── the window ──────────────────────────────────────────────────────────
@@ -1091,6 +1479,7 @@ task sortie_frame(p: Cockpit) -> bool {
     ap[24] = ui::get_width(window)
     ap[25] = ui::get_height(window)
     ap[0] = ap[0] + 1
+    pilot moved = hq_poll()
     handle_events()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
@@ -1099,6 +1488,7 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_sidebar()
     paint_tabs()
     paint_editor()
+    paint_panel()
     paint_status()
     sumi_ink_cockpit(false)
     pilot t2 = time::monotonic_ns()
