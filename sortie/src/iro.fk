@@ -189,3 +189,26 @@ task iro_tokens(line: word) -> List<int> {
     }
     give back out
 }
+
+-- Bracket bytes of a line that are code, not inside strings or comments:
+-- pairs (byte offset, bracket byte) for ( ) [ ] { }.
+task iro_brackets(line: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot toks = iro_tokens(line)
+    pilot mut k = 0
+    repeat while k < toks.length() {
+        if toks[k + 2] == IRO_PUNCT {
+            pilot mut i = toks[k]
+            repeat while i < toks[k + 1] {
+                pilot b = line.byte_at(i)
+                if b == 40 or b == 41 or b == 91 or b == 93 or b == 123 or b == 125 {
+                    out.push(i)
+                    out.push(b)
+                }
+                i += 1
+            }
+        }
+        k += 3
+    }
+    give back out
+}

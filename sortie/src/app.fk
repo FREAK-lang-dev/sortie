@@ -5,8 +5,8 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
-use self::iro::{iro_tokens}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
+use self::iro::{iro_tokens, iro_brackets}
 use self::tree::{tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -35,6 +35,8 @@ fixed pilot C_FAINT = 0x4A4E66
 fixed pilot C_HOVER = 0x1A1B27
 fixed pilot C_PICK = 0x26283E
 fixed pilot C_GUIDE = 0x23253A
+fixed pilot C_MATCH = 0x34375A
+fixed pilot C_WORD = 0x262940
 
 task iro_color(kind: int) -> int {
     if kind == 1 { give back 0xFF79C6 }
@@ -61,10 +63,14 @@ task iro_color(kind: int) -> int {
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
---  second close click, 23 timings on, 24 window w, 25 window h]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800]
--- [clipboard, status message]
-pilot mut ap_w: List<word> = ["", ""]
+--  second close click, 23 timings on, 24 window w, 25 window h,
+--  26 copy waiting for the host, 27 host owns the clipboard,
+--  28 paste waiting for the host, 29 print events]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0]
+-- [clipboard, status message, text waiting for the system clipboard]
+pilot mut ap_w: List<word> = ["", "", ""]
+-- the window, kept between sortie_step calls
+pilot mut ap_cockpit: List<Cockpit> = []
 
 -- open tabs
 pilot mut tb_path: List<word> = []
@@ -286,8 +292,52 @@ task close_tab(i: int) -> void {
 
 -- ── clipboard (inside Sortie for now; the OS clipboard comes next) ──────
 
-task clip_set(text: word) -> void { ap_w[0] = text }
+-- The clipboard. Sortie keeps its own copy; a host that can reach the
+-- system clipboard (sortie_clip_host) picks up copies with
+-- sortie_clip_outbox and answers pastes with sortie_clip_paste.
+task clip_set(text: word) -> void {
+    ap_w[0] = text
+    if ap[27] == 1 {
+        ap_w[2] = text
+        ap[26] = 1
+    }
+}
 task clip_get() -> word { give back ap_w[0] }
+
+task paste_text(text: word) -> void {
+    if text == "" { give back }
+    sh_break_group()
+    sh_insert_text(text)
+    sh_break_group()
+}
+
+-- The host reads and writes the system clipboard from now on.
+task sortie_clip_host(on: bool) -> void {
+    if on { ap[27] = 1 } else { ap[27] = 0 }
+}
+
+-- Text copied or cut since the last call, for the system clipboard
+-- ("" when nothing was copied).
+task sortie_clip_outbox() -> word {
+    if ap[26] == 0 { give back "" }
+    ap[26] = 0
+    give back ap_w[2]
+}
+
+-- True after Ctrl+V while the host owns the clipboard.
+task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
+
+-- Pastes the system clipboard's text (Windows line ends become \n). An
+-- empty answer falls back to Sortie's own clipboard.
+task sortie_clip_paste(text: word) -> void {
+    ap[28] = 0
+    if ap[1] < 0 { give back }
+    pilot mut t = text
+    if t.contains("\r") { t = t.replace("\r\n", "\n").replace("\r", "\n") }
+    if t == "" { t = clip_get() }
+    paste_text(t)
+    touched()
+}
 
 -- ── input ───────────────────────────────────────────────────────────────
 
@@ -409,12 +459,7 @@ task key_command(key: int) -> bool {
             sh_break_group()
         }
     } else if key == 22 {
-        pilot text = clip_get()
-        if text != "" {
-            sh_break_group()
-            sh_insert_text(text)
-            sh_break_group()
-        }
+        if ap[27] == 1 { ap[28] = 1 } else { paste_text(clip_get()) }
     } else if key == 26 {
         if s { pilot r = sh_redo() } else { pilot u = sh_undo() }
     } else if key == 25 {
@@ -529,6 +574,7 @@ task handle_events() -> void {
         pilot pressed = sumi_event_field(i, 4)
         pilot x = sumi_event_field(i, 5)
         pilot y = sumi_event_field(i, 6)
+        if ap[29] == 1 { say "event kind {kind} key {key} char {ch} button {button} pressed {pressed} at {x},{y}" }
         if kind == 2 {
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
@@ -664,13 +710,16 @@ task paint_sidebar() -> void {
     repeat while row < tree_count() {
         pilot y = TREE_Y + row * ROW_H - ap[3]
         if y > h { break }
+        pilot active = not tree_is_dir(row) and ap[1] >= 0 and tab_of(tree_path(row)) == ap[1]
         if row == ap[10] {
             pilot mut pick = C_PICK
             if ap[12] != 1 { pick = C_HOVER }
             sumi_rect(x0, y, sw - 1, ROW_H, 0, pick, 255)
-        } else if ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y {
+        } else if active or (ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y) {
             sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
         }
+        -- the file in the editor gets an accent edge
+        if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
         pilot ix = x0 + 14 + tree_depth(row) * 14
         pilot cy = y + ROW_H / 2
         pilot name = tree_name(row)
@@ -686,7 +735,7 @@ task paint_sidebar() -> void {
         } else {
             sumi_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
             pilot mut tc = 0xBFC3D9
-            if ap[1] >= 0 and tab_of(tree_path(row)) == ap[1] { tc = 0xFFFFFF }
+            if active { tc = 0xFFFFFF }
             sumi_text_snapped(ix + 16, y + 16, name, 13, 0, tc, 255)
         }
         row += 1
@@ -731,14 +780,167 @@ task paint_tabs() -> void {
     }
 }
 
--- One line of code: indent guides, then the coloured tokens.
-task paint_code_line(line: word, x: int, baseline: int) -> void {
+-- The language shown in the status bar, from the file name.
+task lang_of(path: word) -> word {
+    if path.ends_with(".fk") { give back "FREAK" }
+    if path.ends_with(".koma") { give back "Koma" }
+    if path.ends_with(".md") { give back "Markdown" }
+    if path.ends_with(".toml") { give back "TOML" }
+    if path.ends_with(".json") { give back "JSON" }
+    if path.ends_with(".c") or path.ends_with(".h") { give back "C" }
+    give back "Plain Text"
+}
+
+-- Only FREAK source gets FREAK colours; everything else is plain text.
+task tab_is_freak() -> bool {
+    if ap[1] < 0 { give back false }
+    pilot path: word = tb_path[ap[1]]
+    give back path.ends_with(".fk")
+}
+
+-- ── bracket matching ────────────────────────────────────────────────────
+
+-- [tab, line, col, changes] the match was found for, then the match:
+-- [line a, col a, line b, col b] (-1 when the cursor isn't at a bracket)
+pilot mut bm: List<int> = [0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0]
+fixed pilot BM_REACH = 3000
+
+-- Bracket bytes of a line as (offset, byte) pairs.
+task line_brackets(line: word, freak: bool) -> List<int> {
+    if freak { give back iro_brackets(line) }
+    pilot mut out: List<int> = []
+    for each i in 0..line.length() {
+        pilot b = line.byte_at(i)
+        if b == 40 or b == 41 or b == 91 or b == 93 or b == 123 or b == 125 {
+            out.push(i)
+            out.push(b)
+        }
+    }
+    give back out
+}
+
+task bracket_partner(b: int) -> int {
+    if b == 40 { give back 41 }
+    if b == 41 { give back 40 }
+    if b == 91 { give back 93 }
+    if b == 93 { give back 91 }
+    if b == 123 { give back 125 }
+    give back 123
+}
+
+-- Finds the bracket next to the cursor (just before it, else just after)
+-- and its partner, scanning at most BM_REACH lines away.
+task find_bracket_match(freak: bool) -> void {
+    pilot l = sh_cursor_line()
+    pilot c = sh_cursor_col()
+    if bm[0] == ap[1] and bm[1] == l and bm[2] == c and bm[3] == sh_changes() { give back }
+    bm[0] = ap[1]
+    bm[1] = l
+    bm[2] = c
+    bm[3] = sh_changes()
+    bm[4] = 0 - 1
+    pilot here = line_brackets(sh_line(l), freak)
+    pilot mut at = 0 - 1
+    pilot mut k = 0
+    repeat while k < here.length() {
+        if here[k] == c - 1 { at = k }
+        if here[k] == c and at < 0 { at = k }
+        k += 2
+    }
+    if at < 0 { give back }
+    pilot b = here[at + 1]
+    pilot want = bracket_partner(b)
+    pilot forward = b == 40 or b == 91 or b == 123
+    pilot mut depth = 0
+    pilot mut line = l
+    pilot mut list = here
+    pilot mut idx = at
+    repeat while true {
+        if forward { idx += 2 } else { idx -= 2 }
+        repeat while idx < 0 or idx >= list.length() {
+            if forward { line += 1 } else { line -= 1 }
+            if line < 0 or line >= sh_line_count() or line > l + BM_REACH or line < l - BM_REACH { give back }
+            list = line_brackets(sh_line(line), freak)
+            if forward { idx = 0 } else { idx = list.length() - 2 }
+        }
+        pilot x = list[idx + 1]
+        if x == b { depth += 1 }
+        if x == want {
+            if depth == 0 {
+                bm[4] = l
+                bm[5] = here[at]
+                bm[6] = line
+                bm[7] = list[idx]
+                give back
+            }
+            depth -= 1
+        }
+    }
+}
+
+-- A soft box behind a matched bracket on line i.
+task paint_bracket_box(i: int, line: word, tx: int, y: int) -> void {
+    if bm[4] < 0 { give back }
+    pilot cw = cell_w()
+    if i == bm[4] { sumi_rect(tx + sh_cells(line, bm[5]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+    if i == bm[6] { sumi_rect(tx + sh_cells(line, bm[7]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+}
+
+-- ── occurrences of the word under the cursor ───────────────────────────
+
+task ident_byte(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+-- The identifier the cursor touches ("" when none, or a selection is up).
+task word_at_cursor() -> word {
+    if sh_has_selection() { give back "" }
+    pilot line = sh_line(sh_cursor_line())
+    pilot c = sh_cursor_col()
+    pilot mut a = c
+    repeat while a > 0 and ident_byte(line.byte_at(a - 1)) { a -= 1 }
+    pilot mut b = c
+    repeat while b < line.length() and ident_byte(line.byte_at(b)) { b += 1 }
+    if b - a < 2 { give back "" }
+    give back line.substring(a, b - a)
+}
+
+-- Soft boxes behind every whole-word copy of w on a line.
+task paint_word_boxes(line: word, w: word, tx: int, y: int) -> void {
+    pilot n = w.length()
+    if n == 0 or line.length() < n or not line.contains(w) { give back }
+    pilot cw = cell_w()
+    pilot first = w.byte_at(0)
+    pilot mut i = 0
+    repeat while i + n <= line.length() {
+        pilot mut hit = line.byte_at(i) == first
+        if hit and i > 0 and ident_byte(line.byte_at(i - 1)) { hit = false }
+        if hit and i + n < line.length() and ident_byte(line.byte_at(i + n)) { hit = false }
+        if hit { hit = line.substring(i, n) == w }
+        if hit {
+            sumi_rect(tx + sh_cells(line, i) * cw, y + 2, n * cw, LH - 4, 3, C_WORD, 255)
+            i += n
+        } else {
+            i += 1
+        }
+    }
+}
+
+-- One line of code: indent guides, then the coloured tokens (FREAK files)
+-- or the whole line as plain text.
+task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     pilot cw = cell_w()
     pilot lead = sh_cells(line, sh_leading_ws(line).length())
     pilot mut g = 4
     repeat while g < lead {
         sumi_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
         g += 4
+    }
+    if not freak {
+        pilot mut plain = line
+        if plain.contains("\t") { plain = plain.replace("\t", "    ") }
+        sumi_text_snapped(x, baseline, plain, FS, MONO, C_TEXT, 255)
+        give back
     }
     pilot toks = iro_tokens(line)
     pilot mut k = 0
@@ -780,6 +982,9 @@ task paint_editor() -> void {
     pilot cl = sh_cursor_line()
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
+    pilot freak = tab_is_freak()
+    find_bracket_match(freak)
+    pilot here_word = word_at_cursor()
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -799,7 +1004,9 @@ task paint_editor() -> void {
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
-        if line != "" { paint_code_line(line, tx, y + 15) }
+        paint_word_boxes(line, here_word, tx, y)
+        paint_bracket_box(i, line, tx, y)
+        if line != "" { paint_code_line(line, tx, y + 15, freak) }
         if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
         -- line number
         pilot num = word_from_int(i + 1)
@@ -867,7 +1074,7 @@ task paint_status() -> void {
     if sh_has_selection() { right = right + " (" + word_from_int(sh_selected_text().length()) + " selected)" }
     pilot mut eol = "LF"
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
-    right = right + "     Spaces: 4     UTF-8     " + eol + "     FREAK"
+    right = right + "     Spaces: 4     UTF-8     " + eol + "     " + lang_of(tb_path[ap[1]])
     sumi_text_snapped(w - 16 - sumi_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
 }
 
@@ -907,8 +1114,22 @@ task sortie_frame(p: Cockpit) -> bool {
     give back true
 }
 
--- Opens Sortie on a folder (or on a file and its folder).
+-- Opens Sortie on a folder (or on a file and its folder) and runs it
+-- until the window closes.
 task sortie_run(target: word) -> void {
+    sortie_begin(target)
+    repeat while sortie_step() { }
+    sortie_end()
+}
+
+-- The same in steps, for a host that does work between frames (the
+-- system clipboard): sortie_begin, then sortie_step until it says false,
+-- then sortie_end.
+task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
+
+task sortie_end() -> void { sumi_land(ap_cockpit[0]) }
+
+task sortie_begin(target: word) -> void {
     pilot mut root = target
     pilot mut file = ""
     if tree_kind_of(target) == 1 {
@@ -917,11 +1138,12 @@ task sortie_run(target: word) -> void {
         if root == "" { root = "." }
     }
     if process::env("SORTIE_TIMINGS") == "1" { ap[23] = 1 }
+    -- SORTIE_EVENTS=1 prints every window event (Sortie-console.exe on Windows)
+    if process::env("SORTIE_EVENTS") == "1" { ap[29] = 1 }
     pilot p = sortie_sumi("Sortie", 1280, 800, cockpit_theme_dark())
     ap[14] = sumi_glyph_advance(77, FS, MONO)
     if ap[14] < 1 { ap[14] = 8 }
     tree_set_root(root)
     if file != "" { pilot opened = sortie_open_file(file) }
-    repeat while sortie_frame(p) { }
-    sumi_land(p)
+    ap_cockpit.push(p)
 }

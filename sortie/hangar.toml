@@ -13,6 +13,13 @@ app = "src/app.fk"
 
 [exports]
 sortie_run = "app::sortie_run"
+sortie_begin = "app::sortie_begin"
+sortie_step = "app::sortie_step"
+sortie_end = "app::sortie_end"
+sortie_clip_host = "app::sortie_clip_host"
+sortie_clip_outbox = "app::sortie_clip_outbox"
+sortie_clip_paste_wanted = "app::sortie_clip_paste_wanted"
+sortie_clip_paste = "app::sortie_clip_paste"
 sortie_open_root = "app::sortie_open_root"
 sh_load = "shiranui::sh_load"
 sh_text = "shiranui::sh_text"
@@ -34,6 +41,7 @@ sh_indent = "shiranui::sh_indent"
 sh_break_group = "shiranui::sh_break_group"
 iro_tokens = "iro::iro_tokens"
 iro_kind_name = "iro::iro_kind_name"
+iro_brackets = "iro::iro_brackets"
 
 [dependencies]
 cockpit = { path = "../../Freak-lang/packages/cockpit" }
