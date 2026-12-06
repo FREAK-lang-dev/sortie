@@ -18,5 +18,6 @@ cc -shared -fPIC -O2 -I"$FREAK_HOME/runtime" "$here/tools/linux/ui_x11.c" -lX11 
 rm -f "$app/sortie.c"
 strip "$app/sortie" "$app/libfreakui_x11.so"
 cp "$here/tools/linux-README.txt" "$app/README.txt"
+cp "$here/docs/quick-start.md" "$app/QUICKSTART.md"
 tar -C "$stage" -czf "$out/sortie-linux-x64-preview.tar.gz" sortie
 sha256sum "$out/sortie-linux-x64-preview.tar.gz"

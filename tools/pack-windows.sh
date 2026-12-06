@@ -19,10 +19,11 @@ struct.pack_into('<H', b, opt + 68, 2)
 open(p, 'wb').write(b)
 PY
 cp "$here/tools/windows-README.txt" "$stage/Sortie/README.txt"
+cp "$here/docs/quick-start.md" "$stage/Sortie/QUICKSTART.md"
 (cd "$stage" && python3 -c "
 import zipfile
 z = zipfile.ZipFile('sortie-windows-x64-preview.zip', 'w', zipfile.ZIP_DEFLATED)
-for f in ['Sortie.exe', 'Sortie-console.exe', 'README.txt']: z.write('Sortie/' + f)
+for f in ['Sortie.exe', 'Sortie-console.exe', 'README.txt', 'QUICKSTART.md']: z.write('Sortie/' + f)
 z.close()")
 cp "$stage/sortie-windows-x64-preview.zip" "$out/"
 sha256sum "$out/sortie-windows-x64-preview.zip"
