@@ -41,6 +41,7 @@ sh_indent = "shiranui::sh_indent"
 sh_break_group = "shiranui::sh_break_group"
 iro_tokens = "iro::iro_tokens"
 iro_kind_name = "iro::iro_kind_name"
+iro_brackets = "iro::iro_brackets"
 
 [dependencies]
 cockpit = { path = "../../Freak-lang/packages/cockpit" }

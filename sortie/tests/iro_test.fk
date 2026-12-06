@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::iro::{iro_tokens, iro_kind_name}
+use self::iro::{iro_tokens, iro_kind_name, iro_brackets}
 
 task kinds(line: word) -> word {
     pilot t = iro_tokens(line)
@@ -39,10 +39,25 @@ task t5() -> void {
     test_assert_word("ranges are not decimals", "for=keyword each=keyword i=plain in=keyword 0=number ..=punct 10=number", kinds("for each i in 0..10"))
 }
 
+-- brackets in code count, brackets in strings and comments don't
+task t6() -> void {
+    pilot lb = char_to_word(123)
+    pilot line = "if f(a[1]) " + lb + " say \"(" + lb + "\" -- )"
+    pilot b = iro_brackets(line)
+    pilot mut found: List<word> = []
+    pilot mut i = 0
+    repeat while i < b.length() {
+        found.push(word_from_int(b[i]) + ":" + char_to_word(b[i + 1]))
+        i += 2
+    }
+    test_assert_word("brackets outside strings and comments", "4:( 6:[ 8:] 9:) 11:" + lb, found.join(" "))
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
     t5()
+    t6()
 }
