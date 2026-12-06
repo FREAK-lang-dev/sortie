@@ -1,0 +1,44 @@
+# Sortie
+
+The FREAK IDE, written in FREAK. Native window, FREAK-aware editor, and
+(later) an agentic side: "wingman" agents that plan, edit, build and test
+under your eye.
+
+Plan: https://claude.ai/artifact/BpVEdawPsNrYamioZzkNgY
+
+## Status: S0 "Hangar day"
+
+- Window painted by **sumi** (antialiased, JetBrains Mono + Inter baked in),
+  shown through cockpit's window with damage repaint: a scroll moves the
+  pixels already on screen and paints only the new strip.
+- Explorer (folder tree), tabs with unsaved dots, status bar.
+- **shiranui** editor core: multi-line buffer, cursor and selection, word
+  jumps, undo/redo groups, indent/outdent, duplicate line, CRLF kept on save.
+- **iro** FREAK highlighter: keywords, types, strings with `{interpolation}`,
+  numbers, comments, annotations, module paths.
+
+Next milestones: S1 language server client (freak-lsp), S2 build/run/test,
+S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
+
+## Layout
+
+| Folder | What |
+|---|---|
+| `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/app.fk` (the app) |
+| `sortie/examples/window/` | the executable (`src/main.fk`), headless scripts `tour.txt` / `big.txt` |
+| `sumi/` | the painter, forked from Mado's sumi with monospace atlases |
+| `cockpit-sumi/` | cockpit window + sumi ink, with raw key/mouse events for the editor |
+| `patches/` | runtime patches the toolchain needs (see BUILD.md) |
+
+## Try it
+
+Windows preview: grab the zip from the latest thread post (or build it,
+BUILD.md). `Sortie.exe C:\path\to\project`.
+
+Tests: `cd sortie && freak test`.
+
+## Fonts
+
+sumi bakes glyph atlases from Inter and JetBrains Mono, both under the SIL
+Open Font License 1.1 (https://openfontlicense.org). The atlases in
+`sumi/src/glyphs.fk` are derived from those fonts and stay under the OFL.

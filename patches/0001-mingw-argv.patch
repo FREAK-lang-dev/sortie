@@ -1,0 +1,18 @@
+--- a/freak_runtime.c	2026-12-05 22:01:33.000000000 +0000
++++ b/freak_runtime.c	2026-12-06 12:52:27.143533678 +0000
+@@ -95,10 +95,15 @@
+ static BOOL CALLBACK freak_args_windows_initialize(PINIT_ONCE once, PVOID parameter,
+                                                    PVOID *context) {
+     (void)once; (void)parameter; (void)context;
++#if defined(__MINGW32__)
++    int count = 0;
++    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
++#else
+     if (_configure_wide_argv(_crt_argv_unexpanded_arguments) != 0)
+         freak_args_windows_fail(NULL, 0, "could not decode Unicode argument vector");
+     int count = __argc;
+     wchar_t **wide = __wargv;
++#endif
+     if (count < 1 || !wide || (size_t)count > SIZE_MAX / sizeof(char *) - 1)
+         freak_args_windows_fail(NULL, 0, "invalid Unicode argument vector");
+     char **staged = calloc((size_t)count + 1, sizeof(char *));

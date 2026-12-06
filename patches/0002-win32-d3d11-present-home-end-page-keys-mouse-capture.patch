@@ -1,0 +1,352 @@
+--- a/ui/win32_backend.c	2026-12-05 22:01:33.000000000 +0000
++++ b/ui/win32_backend.c	2026-12-06 12:52:43.119478494 +0000
+@@ -6,13 +6,17 @@
+ /*    - DIBSection pixel buffer for shapes/rects                       */
+ /*    - GDI for text rendering (TextOut with system fonts)             */
+ /*    - Win32 message loop for keyboard/mouse/resize events            */
++/*    - Direct3D 11 present path (GPU), GDI BitBlt as the fallback     */
+ /* ================================================================== */
+ 
+ #include "freak_ui_platform.h"
+ 
+ #ifdef _WIN32
+ 
++#define COBJMACROS
+ #include <windows.h>
++#include <d3d11.h>
++#include <dxgi.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -88,6 +92,8 @@
+         g_win->mem_dc, r.left, r.top, r.right, r.bottom) != ERROR;
+ }
+ 
++static void gpu_resize(int width, int height);
++
+ static bool resize_buffer(HWND hwnd, int width, int height) {
+     if (width <= 0 || height <= 0 ||
+         (size_t)width > SIZE_MAX / sizeof(uint32_t) / (size_t)height) return false;
+@@ -120,6 +126,212 @@
+     g_win->width = width;
+     g_win->height = height;
+     apply_clip();
++    gpu_resize(width, height);
++    return true;
++}
++
++/* ------------------------------------------------------------------ */
++/*  GPU present: Direct3D 11                                           */
++/*                                                                     */
++/*  The pixel buffer stays the drawing surface. The GPU keeps a copy   */
++/*  of it (canvas); each frame only the rows drawn since the last      */
++/*  frame go up, move_pixels moves pixels on the GPU instead of        */
++/*  re-uploading them, and a flip-model swap chain presents on vsync   */
++/*  (no full-window BitBlt, no fixed 16 ms sleep). d3d11.dll loads at  */
++/*  run time, so nothing new is linked; when it is missing or fails,   */
++/*  or FREAK_UI_GPU=0, the GDI path runs. FREAK_UI_GPU_TRACE=1 says    */
++/*  which path runs on stderr.                                         */
++/* ------------------------------------------------------------------ */
++
++typedef HRESULT (WINAPI *fk_d3d11_create_fn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
++    const D3D_FEATURE_LEVEL*, UINT, UINT, const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**,
++    ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
++
++/* IID_ID3D11Texture2D, spelled out so no dxguid import library is needed */
++static const GUID fk_iid_texture2d =
++    {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
++/* IID_IDXGIFactory */
++static const GUID fk_iid_dxgi_factory =
++    {0x7b7166ec, 0x21c7, 0x44ae, {0xb2, 0x1a, 0xc9, 0xae, 0x32, 0x1a, 0xe3, 0x69}};
++
++static struct {
++    int state;                  /* 0 not tried yet, 1 on, -1 off */
++    ID3D11Device* dev;
++    ID3D11DeviceContext* ctx;
++    IDXGISwapChain* chain;
++    ID3D11Texture2D* canvas;    /* what the window shows */
++    ID3D11Texture2D* scratch;   /* staging for overlapping moves */
++    RECT dirty;                 /* drawn since the last upload */
++    bool any_dirty;
++    bool changed;               /* anything to present */
++} g_gpu;
++
++static bool gpu_trace(void) {
++    const char* v = getenv("FREAK_UI_GPU_TRACE");
++    return v && v[0] && v[0] != '0';
++}
++
++static void gpu_release_textures(void) {
++    if (g_gpu.canvas) { ID3D11Texture2D_Release(g_gpu.canvas); g_gpu.canvas = NULL; }
++    if (g_gpu.scratch) { ID3D11Texture2D_Release(g_gpu.scratch); g_gpu.scratch = NULL; }
++}
++
++static void gpu_stop(void) {
++    gpu_release_textures();
++    if (g_gpu.chain) { IDXGISwapChain_Release(g_gpu.chain); g_gpu.chain = NULL; }
++    if (g_gpu.ctx) { ID3D11DeviceContext_Release(g_gpu.ctx); g_gpu.ctx = NULL; }
++    if (g_gpu.dev) { ID3D11Device_Release(g_gpu.dev); g_gpu.dev = NULL; }
++    g_gpu.any_dirty = false;
++    g_gpu.changed = false;
++}
++
++/* The GPU gave up (device lost, resize failed): GDI from here on. */
++static void gpu_fail(const char* why, HRESULT hr) {
++    if (gpu_trace()) fprintf(stderr, "freak ui: GPU present off (%s, 0x%08lx), using GDI\n", why, (unsigned long)hr);
++    gpu_stop();
++    g_gpu.state = -1;
++}
++
++static void gpu_mark(RECT r) {
++    if (g_gpu.state != 1 || r.left >= r.right || r.top >= r.bottom) return;
++    if (!g_gpu.any_dirty) {
++        g_gpu.dirty = r;
++        g_gpu.any_dirty = true;
++    } else {
++        RECT u;
++        UnionRect(&u, &g_gpu.dirty, &r);
++        g_gpu.dirty = u;
++    }
++    g_gpu.changed = true;
++}
++
++static void gpu_mark_all(void) {
++    if (!g_win) return;
++    RECT all = {0, 0, g_win->width, g_win->height};
++    gpu_mark(all);
++}
++
++static bool gpu_make_textures(int width, int height) {
++    D3D11_TEXTURE2D_DESC desc;
++    memset(&desc, 0, sizeof(desc));
++    desc.Width = (UINT)width;
++    desc.Height = (UINT)height;
++    desc.MipLevels = 1;
++    desc.ArraySize = 1;
++    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    desc.SampleDesc.Count = 1;
++    desc.Usage = D3D11_USAGE_DEFAULT;
++    if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &desc, NULL, &g_gpu.canvas))) return false;
++    if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &desc, NULL, &g_gpu.scratch))) return false;
++    return true;
++}
++
++static void gpu_start(void) {
++    g_gpu.state = -1;
++    const char* want = getenv("FREAK_UI_GPU");
++    if (want && want[0] == '0') {
++        if (gpu_trace()) fprintf(stderr, "freak ui: GPU present off (FREAK_UI_GPU=0), using GDI\n");
++        return;
++    }
++    HMODULE lib = LoadLibraryA("d3d11.dll");
++    fk_d3d11_create_fn create = lib ? (fk_d3d11_create_fn)(void*)GetProcAddress(lib, "D3D11CreateDeviceAndSwapChain") : NULL;
++    if (!create) {
++        if (gpu_trace()) fprintf(stderr, "freak ui: no d3d11.dll, using GDI\n");
++        return;
++    }
++    DXGI_SWAP_CHAIN_DESC sd;
++    memset(&sd, 0, sizeof(sd));
++    sd.BufferDesc.Width = (UINT)g_win->width;
++    sd.BufferDesc.Height = (UINT)g_win->height;
++    sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    sd.SampleDesc.Count = 1;
++    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
++    sd.BufferCount = 2;
++    sd.OutputWindow = g_win->hwnd;
++    sd.Windowed = TRUE;
++    /* flip-discard (Windows 10), then flip-sequential (Windows 8) */
++    const DXGI_SWAP_EFFECT effects[2] = {(DXGI_SWAP_EFFECT)4, (DXGI_SWAP_EFFECT)3};
++    HRESULT hr = E_FAIL;
++    for (int i = 0; i < 2; i++) {
++        sd.SwapEffect = effects[i];
++        D3D_FEATURE_LEVEL got;
++        hr = create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
++                    NULL, 0, D3D11_SDK_VERSION, &sd, &g_gpu.chain, &g_gpu.dev, &got, &g_gpu.ctx);
++        if (SUCCEEDED(hr)) break;
++        gpu_stop();
++    }
++    if (FAILED(hr)) {
++        if (gpu_trace()) fprintf(stderr, "freak ui: no hardware Direct3D 11 (0x%08lx), using GDI\n", (unsigned long)hr);
++        return;
++    }
++    if (!gpu_make_textures(g_win->width, g_win->height)) {
++        gpu_fail("textures", E_FAIL);
++        return;
++    }
++    /* Alt+Enter would make a fullscreen mode switch nobody asked for */
++    IDXGIFactory* factory = NULL;
++    if (SUCCEEDED(IDXGISwapChain_GetParent(g_gpu.chain, &fk_iid_dxgi_factory, (void**)&factory)) && factory) {
++        IDXGIFactory_MakeWindowAssociation(factory, g_win->hwnd, DXGI_MWA_NO_ALT_ENTER);
++        IDXGIFactory_Release(factory);
++    }
++    g_gpu.state = 1;
++    gpu_mark_all();
++    if (gpu_trace()) fprintf(stderr, "freak ui: GPU present on (Direct3D 11, %s)\n", sd.SwapEffect == (DXGI_SWAP_EFFECT)4 ? "flip-discard" : "flip-sequential");
++}
++
++/* The drawn rows go up to the canvas. */
++static void gpu_upload(void) {
++    if (g_gpu.state != 1 || !g_gpu.any_dirty || !g_win->pixels) return;
++    RECT all = {0, 0, g_win->width, g_win->height}, r;
++    g_gpu.any_dirty = false;
++    if (!IntersectRect(&r, &g_gpu.dirty, &all)) return;
++    GdiFlush();
++    D3D11_BOX box = {(UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1};
++    const uint32_t* src = g_win->pixels + (size_t)r.top * g_win->width + r.left;
++    ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource*)g_gpu.canvas, 0, &box,
++                                          src, (UINT)g_win->width * 4u, 0);
++}
++
++/* move_pixels on the GPU: dest is where the pixels land, (dx, dy) how far. */
++static void gpu_move(RECT dest, int dx, int dy) {
++    if (g_gpu.state != 1) return;
++    gpu_upload();   /* the source must hold what was drawn before the move */
++    D3D11_BOX src = {(UINT)(dest.left - dx), (UINT)(dest.top - dy), 0,
++                     (UINT)(dest.right - dx), (UINT)(dest.bottom - dy), 1};
++    ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource*)g_gpu.scratch, 0,
++        src.left, src.top, 0, (ID3D11Resource*)g_gpu.canvas, 0, &src);
++    ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource*)g_gpu.canvas, 0,
++        (UINT)dest.left, (UINT)dest.top, 0, (ID3D11Resource*)g_gpu.scratch, 0, &src);
++    g_gpu.changed = true;
++}
++
++static void gpu_resize(int width, int height) {
++    if (g_gpu.state != 1) return;
++    gpu_release_textures();
++    ID3D11DeviceContext_ClearState(g_gpu.ctx);
++    HRESULT hr = IDXGISwapChain_ResizeBuffers(g_gpu.chain, 0, (UINT)width, (UINT)height, DXGI_FORMAT_UNKNOWN, 0);
++    if (FAILED(hr)) { gpu_fail("resize", hr); return; }
++    if (!gpu_make_textures(width, height)) { gpu_fail("resize textures", E_FAIL); return; }
++    gpu_mark_all();
++}
++
++/* Shows the canvas. False when the GPU path isn't (or is no longer) on. */
++static bool gpu_present(void) {
++    if (g_gpu.state == 0) gpu_start();
++    if (g_gpu.state != 1) return false;
++    if (!g_gpu.changed) {
++        Sleep(4);   /* nothing new: the last frame stays up */
++        return true;
++    }
++    gpu_upload();
++    ID3D11Texture2D* back = NULL;
++    HRESULT hr = IDXGISwapChain_GetBuffer(g_gpu.chain, 0, &fk_iid_texture2d, (void**)&back);
++    if (FAILED(hr) || !back) { gpu_fail("back buffer", hr); return false; }
++    ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource*)back, (ID3D11Resource*)g_gpu.canvas);
++    ID3D11Texture2D_Release(back);
++    hr = IDXGISwapChain_Present(g_gpu.chain, 1, 0);   /* waits for vsync */
++    if (FAILED(hr)) { gpu_fail("present", hr); return false; }
++    g_gpu.changed = false;
+     return true;
+ }
+ 
+@@ -148,6 +360,10 @@
+         case VK_DOWN:      return FREAK_KEY_DOWN;
+         case VK_LEFT:      return FREAK_KEY_LEFT;
+         case VK_RIGHT:     return FREAK_KEY_RIGHT;
++        case VK_HOME:      return 62;  /* Sortie: Home */
++        case VK_END:       return 63;  /* Sortie: End */
++        case VK_PRIOR:     return 64;  /* Sortie: Page Up */
++        case VK_NEXT:      return 65;  /* Sortie: Page Down */
+         case VK_SHIFT:
+         case VK_LSHIFT:
+         case VK_RSHIFT:    return FREAK_KEY_SHIFT;
+@@ -212,9 +428,11 @@
+ 
+         case WM_LBUTTONDOWN:
+         case WM_LBUTTONUP:
++            /* Sortie: keep getting moves while a drag leaves the window */
++            if (msg == WM_LBUTTONDOWN) SetCapture(hwnd); else ReleaseCapture();
+             ev.kind = FREAK_UI_EVENT_MOUSE;
+-            ev.mouse_x = (int64_t)LOWORD(lParam);
+-            ev.mouse_y = (int64_t)HIWORD(lParam);
++            ev.mouse_x = (int64_t)(short)LOWORD(lParam);
++            ev.mouse_y = (int64_t)(short)HIWORD(lParam);
+             ev.button = FREAK_MOUSE_LEFT;
+             ev.pressed = (msg == WM_LBUTTONDOWN) ? 1 : 0;
+             push_event(g_win, ev);
+@@ -242,8 +460,8 @@
+ 
+         case WM_MOUSEMOVE:
+             ev.kind = FREAK_UI_EVENT_MOUSE;
+-            ev.mouse_x = (int64_t)LOWORD(lParam);
+-            ev.mouse_y = (int64_t)HIWORD(lParam);
++            ev.mouse_x = (int64_t)(short)LOWORD(lParam);
++            ev.mouse_y = (int64_t)(short)HIWORD(lParam);
+             ev.button = FREAK_MOUSE_NONE;
+             ev.pressed = 0;
+             push_event(g_win, ev);
+@@ -364,6 +582,8 @@
+ 
+ void freak_ui_destroy_window(int64_t handle) {
+     if (!valid_window(handle)) return;
++    gpu_stop();
++    g_gpu.state = 0;
+     GdiFlush();
+     if (g_win->mem_dc) DeleteDC(g_win->mem_dc);
+     if (g_win->hbm) DeleteObject(g_win->hbm);
+@@ -483,6 +703,8 @@
+ 
+ void freak_ui_end_frame(int64_t handle) {
+     if (!valid_window(handle) || !g_win->mem_dc) return;
++    if (gpu_present()) return;
++    /* GDI: if the GPU path just went off, show everything once */
+ 
+     HDC hdc = GetDC(g_win->hwnd);
+     BitBlt(hdc, 0, 0, g_win->width, g_win->height, g_win->mem_dc, 0, 0, SRCCOPY);
+@@ -541,6 +763,7 @@
+             p[(size_t)row * g_win->width + col] = color;
+         }
+     }
++    gpu_mark(visible);
+ }
+ 
+ void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+@@ -562,6 +785,7 @@
+             src += 4;
+         }
+     }
++    gpu_mark(visible);
+ }
+ 
+ void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+@@ -576,6 +800,7 @@
+     moved.top = source.top + (LONG)dy; moved.bottom = source.bottom + (LONG)dy;
+     if (!IntersectRect(&visible, &moved, &g_win->clip)) return;
+     GdiFlush();
++    gpu_move(visible, (int)dx, (int)dy);
+ 
+     uint32_t* p = g_win->pixels;
+     size_t count = (size_t)(visible.right - visible.left) * sizeof(uint32_t);
+@@ -614,6 +839,8 @@
+ 
+     int rad = (int)radius;
+     uint32_t color = make_bgr(r, g, b);
++    RECT box = client_rect(cx - rad, cy - rad, 2 * (int64_t)rad + 1, 2 * (int64_t)rad + 1), shown;
++    if (IntersectRect(&shown, &box, &g_win->clip)) gpu_mark(shown);
+     int rad_sq = rad * rad;
+ 
+     for (int dy = -rad; dy <= rad; dy++) {
+@@ -636,6 +863,12 @@
+     int t = (int)thickness;
+     if (t < 1) t = 1;
+     int half_t = t / 2;
++    {
++        int64_t lx = x1 < x2 ? x1 : x2, ly = y1 < y2 ? y1 : y2;
++        int64_t hx = x1 < x2 ? x2 : x1, hy = y1 < y2 ? y2 : y1;
++        RECT box = client_rect(lx - half_t, ly - half_t, hx - lx + 2 * half_t + 1, hy - ly + 2 * half_t + 1), shown;
++        if (IntersectRect(&shown, &box, &g_win->clip)) gpu_mark(shown);
++    }
+ 
+     int dx = abs(ix2 - ix1);
+     int dy = -abs(iy2 - iy1);
+@@ -696,6 +929,9 @@
+         y >= INT_MIN && y <= INT_MAX) {
+         TextOutA(g_win->mem_dc, (int)x, (int)y, text, len);
+         GdiFlush();
++        /* a little slack for glyphs that overhang their advance */
++        RECT box = client_rect(x - 2, y - 2, (int64_t)sz.cx + 6, (int64_t)sz.cy + 4), shown;
++        if (IntersectRect(&shown, &box, &g_win->clip)) gpu_mark(shown);
+     }
+ 
+     SelectObject(g_win->mem_dc, old_font);

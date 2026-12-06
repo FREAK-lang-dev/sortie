@@ -36,7 +36,7 @@ iro_tokens = "iro::iro_tokens"
 iro_kind_name = "iro::iro_kind_name"
 
 [dependencies]
-cockpit = { path = "/home/user/Freak-lang/packages/cockpit" }
+cockpit = { path = "../../Freak-lang/packages/cockpit" }
 sumi = { path = "../sumi" }
 cockpit-sumi = { path = "../cockpit-sumi" }
 

@@ -1,0 +1,347 @@
+From 5470e69b1ba6e7372d3b3639f232d53b3579adfd Mon Sep 17 00:00:00 2001
+From: TeRiRi <noreply@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:01:59 +0000
+Subject: [PATCH] Add ui::move_pixels to scroll what a window already shows
+
+- moves a rectangle of the frame by (dx, dy): source cut to the window,
+  destination to the window and the clip, overlap-safe
+- Canvas.move_pixels in std::ui; V3.5 checker, C and LLVM lowering
+- tests/v3_ui_pixels.py: lowering, diagnostics, unavailable without a
+  backend, Win32 probe (up, down, sideways, overlap, clip, edges, no-ops)
+---
+ changelog.d/ui-move-pixels.md         |  7 ++++
+ freakc/runtime/freak_llvm_runtime.c   |  3 ++
+ freakc/runtime/freak_runtime.h        |  5 +++
+ freakc/runtime/ui/freak_ui_platform.h | 10 ++++++
+ freakc/runtime/ui/win32_backend.c     | 26 ++++++++++++++
+ src/compiler/v3/checker.fk            |  3 +-
+ src/compiler/v3/emit_c.fk             |  1 +
+ src/compiler/v3/emit_llvm.fk          |  6 ++--
+ std/ui/window.fk                      | 10 ++++++
+ tests/v3_ui_pixels.py                 | 51 ++++++++++++++++++++++++---
+ 10 files changed, 114 insertions(+), 8 deletions(-)
+ create mode 100644 changelog.d/ui-move-pixels.md
+
+diff --git a/changelog.d/ui-move-pixels.md b/changelog.d/ui-move-pixels.md
+new file mode 100644
+index 0000000..f247b83
+--- /dev/null
++++ b/changelog.d/ui-move-pixels.md
+@@ -0,0 +1,7 @@
++category: apis
++---
++`ui::move_pixels(window, x, y, width, height, dx, dy)` (and `Canvas.move_pixels`)
++moves what the window already shows in a rectangle. The frame keeps its pixels
++between frames, so a scrolled view can move its content and repaint only the
++strip that scrolled in. Overlap-safe, clipped like every other draw call.
++V3.5, Windows backend.
+diff --git a/freakc/runtime/freak_llvm_runtime.c b/freakc/runtime/freak_llvm_runtime.c
+index 22e3d47..0752a86 100644
+--- a/freakc/runtime/freak_llvm_runtime.c
++++ b/freakc/runtime/freak_llvm_runtime.c
+@@ -633,6 +633,9 @@ int64_t freak_llvm_ui_measure_text(int64_t text, int64_t size, int64_t bold, int
+ void freak_llvm_ui_draw_pixels(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t pixels) {
+     freak_ui_draw_pixels_buffer(h, x, y, w, hh, pixels);
+ }
++void freak_llvm_ui_move_pixels(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t dx, int64_t dy) {
++    freak_ui_move_pixels(h, x, y, w, hh, dx, dy);
++}
+ #else /* !FREAK_HAS_UI — no-op stubs so non-UI builds still link */
+ int64_t freak_llvm_ui_create_native(int64_t t, int64_t w, int64_t h) { return 0; }
+ int64_t freak_llvm_ui_poll_events(int64_t h)  { return 0; }
+diff --git a/freakc/runtime/freak_runtime.h b/freakc/runtime/freak_runtime.h
+index 2e6c634..5d09ba4 100644
+--- a/freakc/runtime/freak_runtime.h
++++ b/freakc/runtime/freak_runtime.h
+@@ -1084,6 +1084,11 @@ void freak_ui_draw_pixels_buffer(int64_t handle, int64_t x, int64_t y, int64_t w
+                                  int64_t pixels);
+ void freak_llvm_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                                int64_t pixels);
++/* ui::move_pixels(window, x, y, width, height, dx, dy) */
++void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
++                          int64_t dx, int64_t dy);
++void freak_llvm_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
++                               int64_t dx, int64_t dy);
+ /* Borrow a ByteBuffer's bytes (valid until the buffer is next written or
+    released). Exits like every other ByteBuffer call on a stale handle. */
+ const uint8_t* freak_byte_buffer_view(int64_t handle, int64_t* length);
+diff --git a/freakc/runtime/ui/freak_ui_platform.h b/freakc/runtime/ui/freak_ui_platform.h
+index 77a60c0..05738a8 100644
+--- a/freakc/runtime/ui/freak_ui_platform.h
++++ b/freakc/runtime/ui/freak_ui_platform.h
+@@ -203,6 +203,16 @@ void freak_ui_draw_line(int64_t handle, int64_t x1, int64_t y1, int64_t x2, int6
+ void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                           const uint8_t* rgba, int64_t length);
+ 
++/* Move the pixels of the rectangle (x, y, width, height) by (dx, dy) inside
++   the frame. The frame keeps its pixels from one frame to the next, so a
++   scrolled view can move what it already shows and repaint only the strip
++   that scrolled in. The source is cut to the window; the destination to the
++   window and the active clip rectangle. Pixels the move uncovers keep their
++   old values. Source and destination may overlap. Backends must keep frame
++   pixels between frames for this to mean anything. */
++void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
++                          int64_t dx, int64_t dy);
++
+ /* ------------------------------------------------------------------ */
+ /*  Drawing — GDI text rendering (Windows)                             */
+ /* ------------------------------------------------------------------ */
+diff --git a/freakc/runtime/ui/win32_backend.c b/freakc/runtime/ui/win32_backend.c
+index fc320da..3d8d0fa 100644
+--- a/freakc/runtime/ui/win32_backend.c
++++ b/freakc/runtime/ui/win32_backend.c
+@@ -564,6 +564,32 @@ void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, i
+     }
+ }
+ 
++void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
++                          int64_t dx, int64_t dy) {
++    if (!valid_window(handle) || !g_win->pixels) return;
++    /* A move of a whole window or more shows nothing of the source. */
++    if (dx <= -(int64_t)g_win->width || dx >= g_win->width ||
++        dy <= -(int64_t)g_win->height || dy >= g_win->height) return;
++    RECT source = client_rect(x, y, width, height), moved, visible;
++    if (IsRectEmpty(&source)) return;
++    moved.left = source.left + (LONG)dx; moved.right = source.right + (LONG)dx;
++    moved.top = source.top + (LONG)dy; moved.bottom = source.bottom + (LONG)dy;
++    if (!IntersectRect(&visible, &moved, &g_win->clip)) return;
++    GdiFlush();
++
++    uint32_t* p = g_win->pixels;
++    size_t count = (size_t)(visible.right - visible.left) * sizeof(uint32_t);
++    /* Walk rows away from the destination so overlapping rows are read
++       before they are written; memmove handles overlap within a row. */
++    int rows = visible.bottom - visible.top;
++    for (int i = 0; i < rows; i++) {
++        int row = dy > 0 ? visible.bottom - 1 - i : visible.top + i;
++        uint32_t* dst = p + (size_t)row * g_win->width + visible.left;
++        const uint32_t* src = p + (size_t)(row - dy) * g_win->width + (visible.left - dx);
++        memmove(dst, src, count);
++    }
++}
++
+ void freak_ui_stroke_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h,
+                           int64_t r, int64_t g, int64_t b, int64_t a, int64_t thickness) {
+     if (!valid_window(handle) || w <= 0 || h <= 0) return;
+diff --git a/src/compiler/v3/checker.fk b/src/compiler/v3/checker.fk
+index db9c4a3..97e7158 100644
+--- a/src/compiler/v3/checker.fk
++++ b/src/compiler/v3/checker.fk
+@@ -1462,7 +1462,7 @@ task tc_builtin_call_type(name: word) -> word {
+     if name == "tcp::socket_set_timeout" or name == "tcp::socket_close" { give back "void" }
+     if name == "ui::destroy_window" or name == "ui::begin_frame" or name == "ui::end_frame" or name == "ui::clear" { give back "void" }
+     if name == "ui::fill_rect" or name == "ui::stroke_rect" or name == "ui::fill_circle" or name == "ui::draw_line" { give back "void" }
+-    if name == "ui::set_clip" or name == "ui::reset_clip" or name == "ui::draw_pixels" { give back "void" }
++    if name == "ui::set_clip" or name == "ui::reset_clip" or name == "ui::draw_pixels" or name == "ui::move_pixels" { give back "void" }
+     give back ""
+ }
+ 
+@@ -1701,6 +1701,7 @@ task tc_builtin_call_params(name: word) -> word {
+     if name == "ui::set_clip" { give back "int,int,int,int,int" }
+     if name == "ui::reset_clip" { give back "int" }
+     if name == "ui::draw_pixels" { give back "int,int,int,int,int,ByteBuffer" }
++    if name == "ui::move_pixels" { give back "int,int,int,int,int,int,int" }
+     -- Raw UI runtime geometry is pixel-addressed i64. Higher-level num-based
+     -- Rect/Vec2 wrappers must convert explicitly before crossing this ABI.
+     if name == "ui::fill_rect" { give back "int,int,int,int,int,int,int,int,int" }
+diff --git a/src/compiler/v3/emit_c.fk b/src/compiler/v3/emit_c.fk
+index 193ee93..c3d5b65 100644
+--- a/src/compiler/v3/emit_c.fk
++++ b/src/compiler/v3/emit_c.fk
+@@ -909,6 +909,7 @@ task c_map_call(val: word) -> word {
+     if val == "ui::set_clip" { give back "freak_ui_set_clip" }
+     if val == "ui::reset_clip" { give back "freak_ui_reset_clip" }
+     if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
++    if val == "ui::move_pixels" { give back "freak_ui_move_pixels" }
+     if val == "ui::end_frame" { give back "freak_ui_end_frame" }
+     if val == "ui::poll_events" { give back "freak_ui_poll_events" }
+     if val == "ui::clear" { give back "freak_ui_clear" }
+diff --git a/src/compiler/v3/emit_llvm.fk b/src/compiler/v3/emit_llvm.fk
+index aeeeb2b..52aaa70 100644
+--- a/src/compiler/v3/emit_llvm.fk
++++ b/src/compiler/v3/emit_llvm.fk
+@@ -1197,6 +1197,7 @@ task llvm_map_call_name(val: word) -> word {
+     if val == "ui::set_clip" { give back "@freak_llvm_ui_set_clip" }
+     if val == "ui::reset_clip" { give back "@freak_llvm_ui_reset_clip" }
+     if val == "ui::draw_pixels" { give back "@freak_llvm_ui_draw_pixels" }
++    if val == "ui::move_pixels" { give back "@freak_llvm_ui_move_pixels" }
+     if val == "ui::end_frame" { give back "@freak_llvm_ui_end_frame" }
+     if val == "ui::event_kind" { give back "@freak_llvm_ui_event_kind" }
+     if val == "ui::event_key" { give back "@freak_llvm_ui_event_key" }
+@@ -1297,7 +1298,7 @@ task llvm_is_void_call(val: word) -> bool {
+     if val == "tcp::close" or val == "tcp_close" { give back true }
+     if val == "tcp::socket_set_timeout" or val == "tcp::socket_close" { give back true }
+     if val == "ui::destroy_window" or val == "ui::begin_frame" or val == "ui::end_frame" { give back true }
+-    if val == "ui::set_clip" or val == "ui::reset_clip" or val == "ui::draw_pixels" { give back true }
++    if val == "ui::set_clip" or val == "ui::reset_clip" or val == "ui::draw_pixels" or val == "ui::move_pixels" { give back true }
+     if val == "ui::clear" or val == "ui::fill_rect" or val == "ui::stroke_rect" { give back true }
+     if val == "ui::fill_circle" or val == "ui::draw_line" { give back true }
+     give back false
+@@ -4197,6 +4198,7 @@ task llvm_emit_runtime_decls() -> void {
+     ir_declare("void", "@freak_llvm_ui_set_clip", 5)
+     ir_declare("void", "@freak_llvm_ui_reset_clip", 1)
+     ir_declare("void", "@freak_llvm_ui_draw_pixels", 6)
++    ir_declare("void", "@freak_llvm_ui_move_pixels", 7)
+     ir_declare("void", "@freak_llvm_ui_end_frame", 1)
+     ir_declare("i64", "@freak_llvm_ui_event_kind", 1)
+     ir_declare("i64", "@freak_llvm_ui_event_key", 1)
+@@ -4368,7 +4370,7 @@ task llvm_emit_runtime_decls() -> void {
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_word_repeated|freak_llvm_word_join|freak_llvm_word_join_owned|freak_llvm_word_append_owned|freak_llvm_word_builder_new|freak_llvm_word_builder_with_capacity|freak_llvm_word_builder_reserve|freak_llvm_word_builder_capacity|freak_llvm_word_builder_length|freak_llvm_word_builder_clear|freak_llvm_word_builder_append|freak_llvm_word_builder_append_char|freak_llvm_word_builder_append_int|freak_llvm_word_builder_finish|freak_llvm_word_builder_discard|freak_llvm_array_push_owned|freak_llvm_array_set_owned|freak_llvm_array_release_owned|freak_llvm_fs_list_dir|freak_llvm_fs_make_dir|freak_llvm_process_env|freak_llvm_process_set_env|freak_llvm_process_pid|freak_llvm_process_input|freak_llvm_time_monotonic_ns|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_byte_buffer_new|freak_llvm_byte_buffer_with_capacity|freak_llvm_byte_buffer_release|freak_llvm_byte_buffer_status|freak_llvm_byte_buffer_clear_status|freak_llvm_byte_buffer_reserve|freak_llvm_byte_buffer_capacity|freak_llvm_byte_buffer_length|freak_llvm_byte_buffer_position|freak_llvm_byte_buffer_remaining|freak_llvm_byte_buffer_clear|freak_llvm_byte_buffer_truncate|freak_llvm_byte_buffer_seek|freak_llvm_byte_buffer_write_byte|freak_llvm_byte_buffer_write_int|freak_llvm_byte_buffer_write_int_be|freak_llvm_byte_buffer_write_word|freak_llvm_byte_buffer_read_byte|freak_llvm_byte_buffer_read_int|freak_llvm_byte_buffer_read_int_be|freak_llvm_byte_buffer_read_word|freak_llvm_byte_buffer_slice|freak_llvm_byte_buffer_to_word|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_tcp_socket_connect|freak_llvm_tcp_socket_listen|freak_llvm_tcp_socket_accept|freak_llvm_tcp_socket_status|freak_llvm_tcp_socket_eof|freak_llvm_tcp_socket_local_port|freak_llvm_tcp_socket_send|freak_llvm_tcp_socket_send_all|freak_llvm_tcp_socket_receive|freak_llvm_tcp_socket_set_timeout|freak_llvm_tcp_socket_close|"
+-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_ui_set_clip|freak_llvm_ui_reset_clip|freak_llvm_ui_draw_pixels|"
++    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_ui_set_clip|freak_llvm_ui_reset_clip|freak_llvm_ui_draw_pixels|freak_llvm_ui_move_pixels|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_oni_summon|freak_llvm_oni_resume|freak_llvm_oni_next_ready|freak_llvm_oni_suspend|freak_llvm_oni_suspend_for|freak_llvm_oni_wake|freak_llvm_oni_cancel|freak_llvm_oni_cancelled|freak_llvm_oni_timed_out|freak_llvm_oni_current|freak_llvm_oni_state|freak_llvm_oni_returned|freak_llvm_oni_release|freak_llvm_oni_curfew|freak_llvm_oni_stack_kib|freak_llvm_oni_live|freak_llvm_oni_waiting|freak_llvm_oni_ready_count|freak_llvm_oni_poll|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_word_snapshot_lines|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_read_ticket|freak_llvm_fs_read_bytes_ticket|freak_llvm_fs_read_source_ticket|freak_llvm_fs_write_checked|freak_llvm_fs_write_bytes_checked|freak_llvm_fs_append_checked|freak_llvm_fs_rename_checked|freak_llvm_fs_rename_new_checked|freak_llvm_fs_mkdir_checked|freak_llvm_fs_remove_checked|freak_llvm_fs_rmdir_checked|freak_llvm_fs_exclusive_create|freak_llvm_fs_temp_dir|freak_llvm_fs_canonical_path|freak_llvm_fs_stat_checked|freak_llvm_fs_list_dir_checked|freak_llvm_fs_result_ok|freak_llvm_fs_result_word|freak_llvm_fs_result_error|freak_llvm_fs_result_bytes|freak_llvm_fs_result_kind|freak_llvm_fs_result_size|freak_llvm_fs_result_mode|freak_llvm_fs_result_modified_ms|freak_llvm_fs_result_count|freak_llvm_fs_result_entry|freak_llvm_fs_result_release|freak_llvm_fs_sha256_bytes|freak_llvm_process_command_poll|"
+diff --git a/std/ui/window.fk b/std/ui/window.fk
+index 7b4856e..efa1b2f 100644
+--- a/std/ui/window.fk
++++ b/std/ui/window.fk
+@@ -239,6 +239,10 @@ impl Event {
+ --   freak_ui_draw_pixels(handle, x, y, width, height, pixels: ByteBuffer)
+ --     copies width*height RGBA pixels (alpha ignored, top row first); a
+ --     buffer shorter than width*height*4 bytes draws nothing
++--   freak_ui_move_pixels(handle, x, y, width, height, dx, dy)
++--     moves what the frame shows in a rectangle by (dx, dy); the frame
++--     keeps its pixels between frames, so scrolling repaints only the strip
++--     that scrolled in
+ --   freak_ui_draw_text(handle, text, x, y, r, g, b, font_size, bold, italic) -> width
+ --   freak_ui_measure_text(text, font_size, bold, italic) -> width
+ --   freak_ui_get_width(handle) -> int
+@@ -313,6 +317,12 @@ impl Canvas {
+         ui::draw_pixels(self.handle, x, y, width, height, pixels)
+     }
+ 
++    -- Move what the window shows in a rectangle by (dx, dy), for scrolling
++    -- without repainting. Uncovered pixels keep their old values.
++    task move_pixels(self, x: int, y: int, width: int, height: int, dx: int, dy: int) -> void {
++        ui::move_pixels(self.handle, x, y, width, height, dx, dy)
++    }
++
+     task draw_text(self, text: word, x: int, y: int, font: Font, color: Color) -> int {
+         give back ui::draw_text(self.handle, text, x, y, color.r, color.g, color.b, font.size, font.bold, font.italic)
+     }
+diff --git a/tests/v3_ui_pixels.py b/tests/v3_ui_pixels.py
+index 2ab8649..32bbefe 100644
+--- a/tests/v3_ui_pixels.py
++++ b/tests/v3_ui_pixels.py
+@@ -1,10 +1,15 @@
+ #!/usr/bin/env python3
+-"""Verify ui::draw_pixels: V3 lowering, argument checks and Win32 pixels.
++"""Verify ui::draw_pixels and ui::move_pixels: V3 lowering, argument checks
++and Win32 pixels.
+ 
+ ui::draw_pixels(window, x, y, width, height, pixels: ByteBuffer) copies a
+ block of RGBA bytes (alpha ignored) into the window's frame, clipped to the
+ window and the active clip rectangle. Software painters use it to hand over a
+ frame they drew themselves, in bands if they want to stay small.
++
++ui::move_pixels(window, x, y, width, height, dx, dy) moves what the frame
++shows in a rectangle, so a scrolled view repaints only the strip that
++scrolled in. The frame keeps its pixels between frames.
+ """
+ from __future__ import annotations
+ 
+@@ -28,6 +33,7 @@ PROGRAM = '''task main() {
+         pixels.write_byte(255)
+     }
+     ui::draw_pixels(handle, 1, 2, 2, 2, pixels)
++    ui::move_pixels(handle, 0, 0, 8, 8, 1, -1)
+     pixels.release()
+     ui::destroy_window(handle)
+     say "pixels-ok"
+@@ -80,6 +86,10 @@ static int ink(void) {
+     for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) if (pixel(x, y)) ++count;
+     return count;
+ }
++static void move(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy) {
++    if (bridge) freak_llvm_ui_move_pixels(handle, x, y, w, h, dx, dy);
++    else freak_ui_move_pixels(handle, x, y, w, h, dx, dy);
++}
+ static void draw(int64_t x, int64_t y, int64_t w, int64_t h) {
+     if (bridge) freak_llvm_ui_draw_pixels(handle, x, y, w, h, block);
+     else freak_ui_draw_pixels_buffer(handle, x, y, w, h, block);
+@@ -119,9 +129,34 @@ int main(int argc, char** argv) {
+     freak_ui_draw_pixels(handle, 0, 0, 1, 1, bytes, -1);
+     expect(ink() == 0, "empty, huge or invalid blocks draw nothing");
+ 
++    /* move: the block at (3, 4) goes up two rows, down three, sideways */
++    black(); draw(3, 4, 2, 2); move(0, 0, 64, 64, 0, -2);
++    expect(pixel(3, 2) == 0xff0000 && pixel(4, 3) == 0xffffff, "move up keeps the block");
++    expect(pixel(3, 4) == 0 && pixel(4, 5) == 0 && ink() == 4, "rows the block left are refilled from below");
++    black(); draw(3, 4, 2, 2); move(0, 0, 64, 64, 0, 3);
++    expect(pixel(3, 7) == 0xff0000 && pixel(4, 8) == 0xffffff, "move down");
++    expect(pixel(3, 4) == 0 && ink() == 4, "rows the block left are refilled from above");
++    black(); draw(3, 4, 2, 2); move(3, 4, 2, 2, 0, 1);
++    expect(pixel(3, 5) == 0xff0000 && pixel(3, 6) == 0x0000ff && pixel(4, 6) == 0xffffff, "move down (overlapping rows)");
++    expect(pixel(3, 4) == 0xff0000 && pixel(4, 4) == 0x00ff00 && ink() == 6, "uncovered rows keep their old pixels");
++    black(); draw(3, 4, 2, 2); move(3, 4, 2, 2, 1, 0);
++    expect(pixel(4, 4) == 0xff0000 && pixel(5, 4) == 0x00ff00 && pixel(5, 5) == 0xffffff, "move right (overlapping columns)");
++    black(); draw(3, 4, 2, 2); move(3, 4, 1, 2, 10, 10);
++    expect(pixel(13, 14) == 0xff0000 && pixel(13, 15) == 0x0000ff && pixel(14, 14) == 0, "only the source rectangle moves");
++    black(); draw(3, 4, 2, 2); freak_ui_set_clip(handle, 0, 0, 64, 4); move(0, 0, 64, 64, 0, -1);
++    expect(pixel(3, 3) == 0xff0000 && pixel(3, 4) == 0xff0000 && pixel(3, 5) == 0x0000ff, "clip cuts the destination");
++    black(); draw(62, 62, 2, 2); move(62, 62, 8, 8, -2, -2);
++    expect(pixel(60, 60) == 0xff0000 && pixel(61, 61) == 0xffffff, "source past the edge is cut to the window");
++    black(); draw(3, 4, 2, 2);
++    move(0, 0, 64, 64, 64, 0); move(0, 0, 64, 64, 0, -64); move(0, 0, 64, 64, INT64_MAX, 0);
++    move(0, 0, 64, 64, INT64_MIN, INT64_MIN); move(0, 0, 0, 64, 1, 1); move(0, 0, 64, -1, 1, 1);
++    move(INT64_MAX, INT64_MAX, 1, 1, -1, -1); move(-100, -100, 10, 10, 50, 50);
++    expect(pixel(3, 4) == 0xff0000 && ink() == 4, "empty or off-window moves change nothing");
++
+     int64_t stale = handle;
+     freak_ui_destroy_window(handle);
+     freak_ui_draw_pixels_buffer(stale, 0, 0, 2, 2, block);
++    freak_ui_move_pixels(stale, 0, 0, 2, 2, 1, 1);
+     freak_byte_buffer_release(block);
+     puts("pixel-probe-ok");
+     return 0;
+@@ -152,12 +187,13 @@ def main() -> int:
+         os.environ["FREAK_HOME"] = str(root)
+         os.environ["FREAK_CLANG"] = clang
+         print(f"UI pixels CLI: {freak}", flush=True)
+-        for backend, symbol in (("c", "freak_ui_draw_pixels_buffer("),
+-                                ("llvm", "@freak_llvm_ui_draw_pixels")):
++        for backend, symbols in (("c", ("freak_ui_draw_pixels_buffer(", "freak_ui_move_pixels(")),
++                                 ("llvm", ("@freak_llvm_ui_draw_pixels", "@freak_llvm_ui_move_pixels"))):
+             source = root / f"pixels_{backend}.fk"
+             source.write_text(PROGRAM, encoding="utf-8")
+             generated, text = foundation.transpile(freak=freak, repo=repo, source=source, backend=backend)
+-            assert symbol in text, (backend, symbol)
++            for symbol in symbols:
++                assert symbol in text, (backend, symbol)
+             if sys.platform == "win32":
+                 binary = root / f"pixels_{backend}.exe"
+                 command = [clang, "-O1", "-DFREAK_HAS_UI=1", str(generated),
+@@ -175,6 +211,8 @@ def main() -> int:
+             ("ui::draw_pixels(0, 1, 2, 3, 4)", "expects 6 argument(s), got 5"),
+             ('ui::draw_pixels(0, 1, 2, 3, 4, "rgba")', "argument 6 expects ByteBuffer, got word"),
+             ("ui::draw_pixels(0, 1.5, 2, 3, 4, ByteBuffer::new())", "argument 2 expects int, got num"),
++            ("ui::move_pixels(0, 1, 2, 3, 4, 5)", "expects 7 argument(s), got 6"),
++            ('ui::move_pixels(0, 1, 2, 3, 4, 5, "up")', "argument 7 expects int, got word"),
+         ):
+             source = root / "pixels_negative.fk"
+             source.write_text("task main() { " + call + " }\n", encoding="utf-8")
+@@ -192,6 +230,8 @@ def main() -> int:
+ int main(void) {
+     freak_ui_draw_pixels_buffer(0, 0, 0, 1, 1, 0);
+     freak_llvm_ui_draw_pixels(0, 0, 0, 1, 1, 0);
++    freak_ui_move_pixels(0, 0, 0, 1, 1, 0, 0);
++    freak_llvm_ui_move_pixels(0, 0, 0, 1, 1, 0, 0);
+     return 0;
+ }
+ ''', encoding="utf-8")
+@@ -201,7 +241,8 @@ int main(void) {
+                            *(["-lws2_32"] if sys.platform == "win32" else ["-lm"])], repo)
+         unavailable_output = unavailable.stdout + unavailable.stderr
+         assert unavailable.returncode != 0, unavailable_output
+-        for symbol in ("freak_ui_draw_pixels_buffer", "freak_llvm_ui_draw_pixels"):
++        for symbol in ("freak_ui_draw_pixels_buffer", "freak_llvm_ui_draw_pixels",
++                       "freak_ui_move_pixels"):
+             assert symbol in unavailable_output, unavailable_output
+ 
+         if sys.platform == "win32":
+-- 
+2.43.0
+
