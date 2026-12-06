@@ -2413,7 +2413,13 @@ task sortie_run(target: word) -> void {
 -- then sortie_end.
 task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
 
-task sortie_end() -> void { sumi_land(ap_cockpit[0]) }
+-- Closing the window stops any running job, so no child outlives Sortie
+-- unwatched.
+task sortie_end() -> void {
+    hq_stop(0)
+    hq_stop(1)
+    sumi_land(ap_cockpit[0])
+}
 
 task sortie_begin(target: word) -> void {
     pilot mut root = target
