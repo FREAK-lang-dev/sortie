@@ -10,13 +10,14 @@ Run it
   Sortie.exe C:\path\file.fk     opens the file and its folder
   Drag a folder or .fk file onto Sortie.exe works too.
   Sortie-console.exe is the same program with a console window, so you can
-  see errors. Set SORTIE_TIMINGS=1 first to print per-frame timings.
+  see errors. Set SORTIE_TIMINGS=1 first to print per-frame timings, or
+  SORTIE_EVENTS=1 to print every key and mouse event.
 
 Keys
   Ctrl+S save          Ctrl+W close tab (twice if unsaved)
   Ctrl+Z / Ctrl+Y      undo / redo
   Ctrl+A select all    Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
-                       (Sortie's own clipboard for now, not Windows')
+                       (the Windows clipboard)
   Ctrl+D duplicate line
   Tab / Shift+Tab      indent / outdent
   Ctrl+Left/Right      word jumps; Shift adds to the selection
