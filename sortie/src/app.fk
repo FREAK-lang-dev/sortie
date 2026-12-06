@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue}
+use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
@@ -62,7 +62,8 @@ task iro_color(kind: int) -> int {
 -- [0 frame, 1 active tab (-1 none), 2 sidebar width, 3 tree scroll px,
 --  4 editor scroll y px, 5 editor scroll x px, 6 drag (0 none, 1 text,
 --  2 sidebar edge), 7 last click ms, 8 last click line, 9 click count,
---  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree),
+--  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree,
+--  2 find bar, 3 the run's input line),
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
@@ -80,8 +81,8 @@ task iro_color(kind: int) -> int {
 --  46 the waiting answer was asked for a place that lost focus: drop it]
 pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
---  command bar text, last find text]
-pilot mut ap_w: List<word> = ["", "", "", "", ""]
+--  command bar text, last find text, the run's input line]
+pilot mut ap_w: List<word> = ["", "", "", "", "", ""]
 -- the window, kept between sortie_step calls
 pilot mut ap_cockpit: List<Cockpit> = []
 
@@ -333,6 +334,10 @@ task clip_get() -> word { give back ap_w[0] }
 
 task paste_text(text: word) -> void {
     if text == "" { give back }
+    if input_has_focus() {
+        input_type(text)
+        give back
+    }
     if bar_has_focus() {
         pl_type(text)
         give back
@@ -377,7 +382,9 @@ task request_paste() -> void {
     }
     ap[28] = 1
     ap[45] = 0
-    if bar_has_focus() {
+    if input_has_focus() {
+        ap[41] = 0 - 2
+    } else if bar_has_focus() {
         ap[41] = 0 - 1
         ap[42] = ap[43]
     } else if ap[1] >= 0 {
@@ -387,6 +394,7 @@ task request_paste() -> void {
 
 -- True when the place that asked for a paste is still the one with focus.
 task paste_target_ok() -> bool {
+    if ap[41] == 0 - 2 { give back input_has_focus() }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == ap[43] }
     give back not bar_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
 }
@@ -716,6 +724,7 @@ task handle_events() -> void {
             else if key == K_ALT { set_mod(4, pressed != 0) }
             else if pressed != 0 and key_global(key) {
             } else if pressed != 0 and pl_key(key) {
+            } else if pressed != 0 and input_key(key) {
             } else if pressed != 0 and completion_key(key) {
             } else if pressed != 0 {
                 if ctrl() and not alt() {
@@ -727,7 +736,9 @@ task handle_events() -> void {
             }
         } else if kind == 3 {
             -- typed text; Ctrl chords are commands, AltGr (Ctrl+Alt) still types
-            if ch >= 32 and bar_has_focus() and (not ctrl() or alt()) {
+            if ch >= 32 and input_has_focus() and (not ctrl() or alt()) {
+                input_type(char_to_word(ch))
+            } else if ch >= 32 and bar_has_focus() and (not ctrl() or alt()) {
                 pl_type(char_to_word(ch))
             } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
                 ap[12] = 0
@@ -1354,7 +1365,10 @@ task start_job(kind: int) -> void {
     ap[30] = 1
     ap[32] = 0
     ap[34] = 1
+    ap_w[5] = ""
     pilot started = hq_start(0, kind, args, cwd)
+    -- a run may ask for input: typing goes to it until Esc or a click
+    if started and kind == 3 { ap[12] = 3 }
 }
 
 -- Checks a .fk file in the background; its errors become problems.
@@ -1440,7 +1454,8 @@ task secs(ms: int) -> word {
 task panel_rows() -> int {
     pilot mut step = OUT_LH
     if ap[32] == 1 { step = PROB_H }
-    pilot n = (panel_h() - PANEL_HEAD - 6) / step
+    pilot mut n = (panel_h() - PANEL_HEAD - 6) / step
+    if ap[32] == 0 and hq_input_open() { n = n - 1 }
     if n < 1 { give back 1 }
     give back n
 }
@@ -1527,6 +1542,7 @@ task paint_panel() -> void {
             if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
             i += 1
         }
+        if hq_input_open() { paint_input_row(x0, by + rows * OUT_LH + 2, w) }
     } else {
         if n == 0 {
             sumi_text_snapped(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
@@ -1585,6 +1601,102 @@ task press_panel(x: int, y: int) -> void {
     if ap[32] == 1 {
         pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]
         goto_problem(row)
+    } else if hq_input_open() {
+        ap[12] = 3
+    }
+}
+
+-- ── the run's input line ────────────────────────────────────────────────
+-- While F5's program runs, the output panel ends in a line that writes to
+-- its stdin: Enter sends, Ctrl+D (or Ctrl+Z) ends input, Esc goes back to
+-- the editor.
+
+task input_has_focus() -> bool {
+    if ap[12] != 3 { give back false }
+    if ap[30] == 1 and ap[32] == 0 and hq_input_open() { give back true }
+    -- the run ended or the panel went away: typing goes back to the editor
+    ap[12] = 0
+    give back false
+}
+
+task input_type(text: word) -> void {
+    -- one line at a time; a pasted block sends all but its last line
+    pilot parts = text.replace("\r\n", "\n").split("\n")
+    for each i in 0..parts.length() {
+        if i > 0 { input_send() }
+        ap_w[5] = ap_w[5] + parts[i]
+    }
+    ap[11] = now()
+    ap[34] = 1
+}
+
+task input_send() -> void {
+    pilot line = ap_w[5]
+    ap_w[5] = ""
+    pilot sent = hq_send(line)
+    ap[34] = 1
+}
+
+-- Keys while the input line has focus. Editing keys never reach the editor.
+task input_key(key: int) -> bool {
+    if not input_has_focus() { give back false }
+    if key == K_ENTER {
+        input_send()
+        give back true
+    }
+    if key == K_ESCAPE {
+        ap[12] = 0
+        give back true
+    }
+    if key == K_BACKSPACE {
+        pilot t = ap_w[5]
+        if t != "" {
+            pilot mut cut = t.length() - 1
+            repeat while cut > 0 and t.byte_at(cut) >= 128 and t.byte_at(cut) < 192 { cut -= 1 }
+            if ctrl() { cut = 0 }
+            ap_w[5] = t.substring(0, cut)
+        }
+        ap[11] = now()
+        give back true
+    }
+    if ctrl() and not shift() and (key == 4 or key == 26) {
+        if ap_w[5] != "" { input_send() }
+        hq_end_input()
+        ap[12] = 0
+        give back true
+    }
+    if ctrl() and not shift() and key == 22 {
+        request_paste()
+        give back true
+    }
+    if key == K_DELETE or key == K_TAB or key == K_LEFT or key == K_RIGHT or key == K_UP or key == K_DOWN or key == K_HOME or key == K_END or key == K_PAGE_UP or key == K_PAGE_DOWN {
+        give back true
+    }
+    -- other Ctrl shortcuts (save, quick open, ...) still work
+    if ctrl() { give back false }
+    give back true
+}
+
+task paint_input_row(x0: int, y: int, w: int) -> void {
+    pilot focused = ap[12] == 3
+    pilot mut bg = C_SIDE
+    if focused { bg = C_HOVER }
+    sumi_rect(x0, y - 2, w, OUT_LH + 2, 0, bg, 255)
+    pilot mut mark = C_DIM
+    if focused { mark = C_ACCENT }
+    sumi_text_snapped(x0 + 4, y + 14, ">", FS, MONO, mark, 255)
+    pilot tx = x0 + 16
+    if ap_w[5] == "" {
+        pilot mut hint = "Click here to type input for the program"
+        if focused { hint = "Input for the program: Enter sends, Ctrl+D ends input, Esc goes back to the editor" }
+        sumi_text_snapped(tx, y + 14, hint, 12, 0, C_DIM, 255)
+        if focused { sumi_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
+        give back
+    }
+    sumi_text_snapped(tx, y + 14, ap_w[5], FS, MONO, C_TEXT, 255)
+    if focused {
+        pilot cx = tx + sumi_text_width(ap_w[5], FS, MONO)
+        sumi_rect(cx + 1, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255)
     }
 }
 
