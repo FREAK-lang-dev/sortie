@@ -8,6 +8,9 @@ task t1() -> void {
     test_assert("case is ignored", scout_score("APP", "src/app.fk") >= 0)
     test_assert("file name beats folder", scout_score("app", "src/app.fk") > scout_score("app", "app/src/zzz.fk"))
     test_assert("a run beats scattered letters", scout_score("main", "src/main.fk") > scout_score("main", "src/m_a_i_n.fk"))
+    pilot mut deep = ""
+    repeat 100 times { deep = deep + "a/" }
+    test_assert("a match deep in a long path still counts", scout_score("z", deep + "z.fk") >= 0)
 }
 
 -- find in a line
