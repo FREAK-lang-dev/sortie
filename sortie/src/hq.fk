@@ -48,6 +48,8 @@ pilot mut pr_path: List<word> = []
 pilot mut pr_line: List<int> = []
 pilot mut pr_msg: List<word> = []
 pilot mut pr_sev: List<int> = []
+-- the file whose check reported each problem ("" when not from one check)
+pilot mut pr_owner: List<word> = []
 
 fixed pilot HQ_KEEP = 5000
 fixed pilot HQ_LIMIT = 33554432
@@ -360,13 +362,16 @@ task hq_finish(slot: int) -> void {
 
 -- A check that never ran shows up as a problem, so an empty list can't be
 -- mistaken for a clean file.
-task hq_check_failed(why: word) -> void {
+task hq_check_failed(why: word) -> void { hq_note_check_failed(hq_check_file[0], hq_cwd[1], why) }
+
+task hq_note_check_failed(file: word, cwd: word, why: word) -> void {
     pilot mut none: List<word> = []
-    hq_merge_problems(hq_check_file[0], none, hq_cwd[1])
+    hq_merge_problems(file, none, cwd)
     pr_path.push("")
     pr_line.push(0)
     pr_msg.push("freak check didn't run: " + why)
     pr_sev.push(1)
+    pr_owner.push(file)
 }
 
 -- The file whose check a newer check cut short ("" if none); the window
@@ -427,6 +432,7 @@ task hq_set_problems(lines: List<word>, cwd: word) -> void {
     pr_line.clear()
     pr_msg.clear()
     pr_sev.clear()
+    pr_owner.clear()
     hq_merge_problems("", lines, cwd)
 }
 
@@ -495,9 +501,13 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
     pilot mut kl: List<int> = []
     pilot mut km: List<word> = []
     pilot mut ks: List<int> = []
+    pilot mut ko: List<word> = []
     for each j in 0..pr_path.length() {
         pilot old: word = pr_path[j]
-        pilot mut replaced = old == "" or hq_same_path(old, file)
+        pilot owner: word = pr_owner[j]
+        -- a pathless problem belongs to the check that reported it, so a
+        -- clean check of b.fk keeps "a.fk's check didn't run"
+        pilot mut replaced = hq_same_path(old, file) or (old == "" and (owner == file or owner == ""))
         for each k in 0..np.length() {
             if not replaced and hq_same_path(old, np[k]) { replaced = true }
         }
@@ -506,23 +516,27 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
             kl.push(pr_line[j])
             km.push(pr_msg[j])
             ks.push(pr_sev[j])
+            ko.push(owner)
         }
     }
     pr_path.clear()
     pr_line.clear()
     pr_msg.clear()
     pr_sev.clear()
+    pr_owner.clear()
     for each a in 0..kp.length() {
         pr_path.push(kp[a])
         pr_line.push(kl[a])
         pr_msg.push(km[a])
         pr_sev.push(ks[a])
+        pr_owner.push(ko[a])
     }
     for each b in 0..np.length() {
         pr_path.push(np[b])
         pr_line.push(nl[b])
         pr_msg.push(nm[b])
         pr_sev.push(ns[b])
+        pr_owner.push(file)
     }
 }
 
