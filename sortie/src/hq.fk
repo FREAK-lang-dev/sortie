@@ -5,8 +5,10 @@
 --   slot 1  check. Runs quietly after a save; its errors become problems.
 -- A slot is polled once a frame (hq_poll); nothing here blocks the window.
 --
--- FREAK's process API has no stdin for children yet, so programs that read
--- input see an empty stdin.
+-- Every child gets a stdin pipe (FREAK 0.16.1's command_stdin_pipe). A run
+-- keeps it open: the output panel's input line writes to it (hq_send). Checks,
+-- builds and tests get it closed at once, so they read end of file instead of
+-- waiting on Sortie's own stdin.
 
 -- per slot: live (1 while a job runs), ticket (tickets are tagged values,
 -- negative as ints, so "live" says whether one is held), kind (1 check, 2 build, 3 run, 4 test),
@@ -35,6 +37,8 @@ pilot mut hq_requeue: List<word> = []
 -- per slot: stdout and stderr text that has no newline yet
 pilot mut hq_tail_out: List<word> = ["", ""]
 pilot mut hq_tail_err: List<word> = ["", ""]
+-- slot 0: 1 while the run's stdin is open for the input line
+pilot mut hq_in_open: List<int> = [0]
 
 -- output panel lines (slot 0) and the quiet check's lines (slot 1)
 pilot mut hq_lines: List<word> = []
@@ -140,6 +144,9 @@ task hq_find_freak() -> word {
 
 -- Forget the cached executable (after the user installs freak, say).
 task hq_forget_freak() -> void { hq_exe[0] = "" }
+
+-- Uses this executable as freak from now on (tests, and a future setting).
+task hq_use_freak(path: word) -> void { hq_exe[0] = path }
 
 -- ── text helpers ────────────────────────────────────────────────────────
 
@@ -286,6 +293,7 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
         process::command_terminate(hq_ticket[slot])
         process::command_release(hq_ticket[slot])
         hq_live[slot] = 0
+        if slot == 0 { hq_in_open[0] = 0 }
     }
     if slot == 0 { hq_lines.clear() } else { hq_check_lines.clear() }
     hq_tail_out[slot] = ""
@@ -321,8 +329,11 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     if cwd != "" { process::command_cwd(t, cwd) }
     process::command_env(t, "NO_COLOR", "1")
     process::command_env(t, "FREAK_PLAIN", "1")
+    process::command_stdin_pipe(t)
     pilot started = process::command_spawn(t, 0, HQ_LIMIT, HQ_LIMIT)
     hq_ticket[slot] = t
+    if slot == 0 and kind == 3 { hq_in_open[0] = 1 }
+    else { process::command_close_stdin(t) }
     hq_live[slot] = 1
     hq_read_at[slot] = 0
     hq_gap[slot] = HQ_READ_MS
@@ -357,6 +368,7 @@ task hq_finish(slot: int) -> void {
     }
     process::command_release(t)
     hq_live[slot] = 0
+    if slot == 0 { hq_in_open[0] = 0 }
     hq_t1[slot] = hq_now()
     if slot == 1 {
         if failed { hq_check_failed(why) }
@@ -427,6 +439,8 @@ task hq_poll() -> bool {
                 hq_read(slot, true)
                 if hq_seen[0] != seen { changed = true }
                 if hq_out_n[slot] + hq_err_n[slot] != before {
+                    -- a prompt with no newline yet still shows (hq_line)
+                    if slot == 0 { changed = true }
                     hq_gap[slot] = HQ_READ_MS
                 } else if hq_gap[slot] < HQ_QUIET_MS {
                     hq_gap[slot] = hq_gap[slot] * 2
@@ -437,8 +451,49 @@ task hq_poll() -> bool {
     give back changed
 }
 
-task hq_line_count() -> int { give back hq_lines.length() }
-task hq_line(i: int) -> word { give back hq_lines[i] }
+-- Output lines, then the run's unfinished last line (a prompt such as
+-- "Name: " that waits for input) while it runs.
+task hq_line_count() -> int {
+    if hq_live[0] == 1 and hq_tail_out[0] != "" { give back hq_lines.length() + 1 }
+    give back hq_lines.length()
+}
+task hq_line(i: int) -> word {
+    if i == hq_lines.length() { give back hq_tidy(hq_plain(hq_tail_out[0])) }
+    give back hq_lines[i]
+}
+
+-- ── the run's stdin ─────────────────────────────────────────────────────
+
+-- True while a run is going and its stdin is open.
+task hq_input_open() -> bool { give back hq_live[0] == 1 and hq_in_open[0] == 1 }
+
+-- Sends one line to the run's stdin, and shows it after the prompt like a
+-- console would. Gives back false when the program can't take input any more.
+task hq_send(text: word) -> bool {
+    if not hq_input_open() { give back false }
+    -- output the program wrote before reading belongs above the echo
+    hq_read(0, false)
+    hq_push_line(0, hq_plain(hq_tail_out[0]) + text)
+    hq_tail_out[0] = ""
+    pilot sent = process::command_write(hq_ticket[0], text + "\n")
+    -- the answer should show quickly
+    hq_gap[0] = HQ_READ_MS
+    hq_read_at[0] = 0
+    if sent != 0 {
+        hq_in_open[0] = 0
+        hq_push_line(0, "(the program isn't reading input any more)")
+        give back false
+    }
+    give back true
+}
+
+-- Ends the run's input: the program reads end of file (Ctrl+D / Ctrl+Z).
+task hq_end_input() -> void {
+    if not hq_input_open() { give back }
+    process::command_close_stdin(hq_ticket[0])
+    hq_in_open[0] = 0
+    hq_push_line(0, "(end of input)")
+}
 
 -- ── problems ────────────────────────────────────────────────────────────
 
