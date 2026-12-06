@@ -10,6 +10,7 @@ shiranui = "src/shiranui.fk"
 iro = "src/iro.fk"
 tree = "src/tree.fk"
 hq = "src/hq.fk"
+scout = "src/scout.fk"
 app = "src/app.fk"
 
 [exports]
@@ -53,3 +54,4 @@ cockpit-sumi = { path = "../cockpit-sumi" }
 shiranui = "tests/shiranui_test.fk"
 iro = "tests/iro_test.fk"
 hq = "tests/hq_test.fk"
+scout = "tests/scout_test.fk"
