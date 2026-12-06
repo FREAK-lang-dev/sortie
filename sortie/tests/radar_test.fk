@@ -1,0 +1,54 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget}
+
+task sample() -> word {
+    pilot lb = char_to_word(123)
+    pilot rb = char_to_word(125)
+    pilot mut s = "-- Adds two numbers.\n-- Really.\ntask add(a: int, b: int) -> int " + lb + "\n    give back a + b\n" + rb + "\n\n"
+    s = s + "shape Pilot " + lb + "\n    name: word\n" + rb + "\nfixed pilot MAX_POWER = 9000\npilot mut counter = 0\n"
+    s = s + "task main() " + lb + "\n    pilot local = add(1, 2)\n" + rb + "\n"
+    give back s
+}
+
+-- definitions, signatures and docs
+task t1() -> void {
+    radar_scan("/p/a.fk", sample())
+    pilot a = radar_find("add", "")
+    test_assert("add found", a >= 0)
+    test_assert_word("signature", "task add(a: int, b: int) -> int", radar_sig(a))
+    test_assert_word("doc", "Adds two numbers. Really.", radar_doc(a))
+    test_assert_int("line", 2, radar_line(a))
+    test_assert("shape", radar_find("Pilot", "") >= 0)
+    test_assert("constant", radar_find("MAX_POWER", "") >= 0)
+    test_assert("global", radar_find("counter", "") >= 0)
+    test_assert_int("locals aren't definitions", 0 - 1, radar_find("local", ""))
+}
+
+-- completion
+task t2() -> void {
+    radar_scan("/p/a.fk", sample())
+    pilot c = radar_complete("ad", 8)
+    test_assert("something completes", c.length() > 0)
+    test_assert_word("add first", "add", radar_name(c[0]))
+    pilot f = radar_complete("fs::read_t", 8)
+    test_assert("built-ins complete", f.length() > 0)
+    test_assert_word("fs read ticket", "fs::read_ticket", radar_name(f[0]))
+    pilot k = radar_complete("pil", 8)
+    test_assert("keywords complete", k.length() > 0)
+}
+
+-- rescanning replaces a file's entries
+task t3() -> void {
+    radar_scan("/p/a.fk", sample())
+    radar_scan("/p/a.fk", "task other() -> void " + char_to_word(123) + char_to_word(125) + "\n")
+    test_assert_int("old name gone", 0 - 1, radar_find("add", ""))
+    test_assert("new name there", radar_find("other", "") >= 0)
+    radar_forget("/p/a.fk")
+    test_assert_int("forgotten", 0 - 1, radar_find("other", ""))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}
