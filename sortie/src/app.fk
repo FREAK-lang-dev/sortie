@@ -771,38 +771,42 @@ task paint_editor() -> void {
     pilot cw = cell_w()
     pilot gw = gutter_w()
     pilot tx = x0 + gw - ap[5]
-    pilot first = ap[4] / LH
-    pilot last = (ap[4] + h) / LH + 1
+    -- one spare line above and below the view: glyphs reach a little past
+    -- their line, and sumi compares the rows a scroll keeps, so a line that
+    -- only peeks into those rows must be drawn in both frames
+    pilot mut first = ap[4] / LH - 1
+    if first < 0 { first = 0 }
+    pilot last = (ap[4] + h) / LH + 2
     pilot cl = sh_cursor_line()
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
+    -- Everything between the clip and the unclip is the scroll layer's
+    -- content: sumi moves it with ui::move_pixels, so no nested clips here
+    -- (text is kept out of the gutter by painting the gutter after it).
     pilot mut i = first
     repeat while i <= last and i < sh_line_count() {
         pilot y = y0 + i * LH - ap[4]
         pilot line = sh_line(i)
-        if i == cl and not has_sel { sumi_rect(x0, y, w, LH, 0, C_LINE, 255) }
+        pilot mut row_bg = C_EDITOR
+        if i == cl and not has_sel {
+            row_bg = C_LINE
+            sumi_rect(x0, y, w, LH, 0, C_LINE, 255)
+        }
         if has_sel and i >= sel[0] and i <= sel[2] {
             pilot mut a = 0
             if i == sel[0] { a = sh_cells(line, sel[1]) }
             pilot mut b = sh_cells(line, line.length()) + 1
             if i == sel[2] { b = sh_cells(line, sel[3]) }
-            if b > a {
-                sumi_clip(x0 + gw, y0, w - gw, h)
-                sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255)
-                sumi_clip(x0, y0, w, h)
-            }
+            if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
+        if line != "" { paint_code_line(line, tx, y + 15) }
+        if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
         pilot mut nc = C_FAINT
         if i == cl { nc = C_TEXT }
         sumi_text_snapped(nx, y + 15, num, FS, MONO, nc, 255)
-        if line != "" {
-            sumi_clip(x0 + gw, y0, w - gw, h)
-            paint_code_line(line, tx, y + 15)
-            sumi_clip(x0, y0, w, h)
-        }
         i += 1
     }
     -- caret
@@ -812,14 +816,14 @@ task paint_editor() -> void {
         pilot cy = y0 + cl * LH - ap[4]
         if cx >= x0 + gw - 1 { sumi_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
     }
-    -- scroll thumb
+    sumi_unclip()
+    -- scroll thumb (outside the layer: it stays put while the text moves)
     pilot total = sh_line_count() * LH + h - LH
     if total > h {
         pilot th = h * h / total + 16
         pilot ty = y0 + (h - th) * ap[4] / (total - h)
         sumi_rect(x0 + w - 10, ty, 6, th, 3, 0x2C2E45, 255)
     }
-    sumi_unclip()
 }
 
 task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {

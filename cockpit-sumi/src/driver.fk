@@ -172,6 +172,17 @@ task sumi_over() -> void {
     pilot window = cs_state[0]
     pilot w = ui::get_width(window)
     sumi_plan(cs_state[4] == 1 or cs_state[5] == 1)
+    if process::env("SUMI_PLAN_DEBUG") == "1" {
+        pilot pm = sumi_plan_move()
+        pilot pd = sumi_plan_dy()
+        pilot ps = sumi_plan_spans()
+        say "plan: force {cs_state[4]} move {pm} dy {pd} spans {ps}"
+        for each i in 0..sumi_plan_spans() {
+            pilot a = sumi_plan_start(i)
+            pilot b = sumi_plan_end(i)
+            say "  span {a}..{b}"
+        }
+    }
     cs_state[4] = 0
     if not sumi_plan_move() and sumi_plan_spans() == 0 {
         cs_state[2] = cs_state[2] + 1
