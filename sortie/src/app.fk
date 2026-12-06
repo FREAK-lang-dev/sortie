@@ -500,6 +500,11 @@ task key_command(key: int) -> bool {
         }
         give back true
     }
+    -- the command bar takes pastes even with no file open
+    if key == 22 and bar_has_focus() {
+        request_paste()
+        give back true
+    }
     if ap[1] < 0 { give back false }
     if key == 1 {
         sh_select_all()
