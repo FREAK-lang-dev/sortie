@@ -1860,11 +1860,11 @@ task pl_key(key: int) -> bool {
         }
         give back true
     }
-    -- the find bar keeps keys that edit or move in a text field (Delete
-    -- would otherwise cut the selected match out of the file) and leaves
-    -- the rest, such as Ctrl shortcuts, to the editor; the rest swallow them
+    -- the find bar keeps keys that edit or move in a text field, with or
+    -- without Ctrl (Delete would otherwise cut the selected match out of the
+    -- file) and leaves the rest, such as Ctrl shortcuts, to the editor; the
+    -- other bars swallow everything
     if ap[35] == PL_FIND {
-        if ctrl() { give back false }
         give back key == K_DELETE or key == K_LEFT or key == K_RIGHT or key == K_HOME or key == K_END or key == K_TAB or key == K_PAGE_UP or key == K_PAGE_DOWN
     }
     give back key != K_CTRL and key != K_SHIFT and key != K_ALT and not ctrl()
