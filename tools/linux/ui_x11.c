@@ -40,6 +40,9 @@ enum { K_ENTER = 37, K_ESCAPE, K_SPACE, K_TAB, K_BACKSPACE, K_DELETE, K_UP, K_DO
 typedef struct { int64_t kind, key, pressed, repeat, ch, x, y, button, dy, w, h, gained; } x_event;
 
 #define X_MAX_EVENTS 256
+/* Room one X event can need in evs: a key event plus up to 64 characters
+   from the input method (on_key's buffer), with a little to spare. */
+#define X_EVENT_RESERVE 72
 /* About 60 frames a second: poll_events waits out the rest of this. */
 #define X_FRAME_NS 16000000L
 
@@ -476,7 +479,10 @@ int64_t freak_ui_poll_events(int64_t handle) {
         select(fd + 1, &fds, NULL, NULL, &tv);
     }
     clock_gettime(CLOCK_MONOTONIC, &last_poll);
-    while (XPending(xd)) {
+    /* Stop while there's still room for one more key's events; the rest
+       stay queued for the next poll rather than being dropped (a lost
+       Ctrl release would leave Ctrl held). */
+    while (evn < X_MAX_EVENTS - X_EVENT_RESERVE && XPending(xd)) {
         XEvent ev;
         XNextEvent(xd, &ev);
         if (XFilterEvent(&ev, None)) continue;
