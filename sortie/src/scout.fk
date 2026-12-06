@@ -1,0 +1,169 @@
+-- sortie::scout: finding things. The project's files for quick open
+-- (Ctrl+P), fuzzy scores, and plain text search for find (Ctrl+F).
+
+use self::tree::{tree_children, tree_join}
+
+-- every file under the root: full path, path from the root
+pilot mut sc_path: List<word> = []
+pilot mut sc_rel: List<word> = []
+-- [root the index was built for]
+pilot mut sc_root: List<word> = [""]
+
+fixed pilot SCOUT_MAX_FILES = 20000
+
+-- Folders quick open doesn't walk into: build output and package caches.
+task scout_skip_dir(name: word) -> bool {
+    give back name == "node_modules" or name == "hangar_modules" or name == "hangar_cache" or name == "target" or name == ".freak" or name == ".git"
+}
+
+-- Lists the files under root (breadth first, at most SCOUT_MAX_FILES).
+task scout_index(root: word) -> void {
+    sc_path.clear()
+    sc_rel.clear()
+    sc_root[0] = root
+    pilot mut dirs: List<word> = [root]
+    pilot mut rels: List<word> = [""]
+    pilot mut at = 0
+    repeat while at < dirs.length() and sc_path.length() < SCOUT_MAX_FILES {
+        pilot dir: word = dirs[at]
+        pilot rel: word = rels[at]
+        at += 1
+        pilot mut kinds: List<int> = []
+        pilot names = tree_children(dir, kinds)
+        for each i in 0..names.length() {
+            pilot name: word = names[i]
+            pilot mut r = name
+            if rel != "" { r = rel + "/" + name }
+            if kinds[i] == 2 {
+                if not scout_skip_dir(name) {
+                    dirs.push(tree_join(dir, name))
+                    rels.push(r)
+                }
+            } else if sc_path.length() < SCOUT_MAX_FILES {
+                sc_path.push(tree_join(dir, name))
+                sc_rel.push(r)
+            }
+        }
+    }
+}
+
+task scout_count() -> int { give back sc_path.length() }
+task scout_path(i: int) -> word { give back sc_path[i] }
+task scout_rel(i: int) -> word { give back sc_rel[i] }
+task scout_root() -> word { give back sc_root[0] }
+
+task scout_lower(b: int) -> int {
+    if b >= 65 and b <= 90 { give back b + 32 }
+    give back b
+}
+
+-- How well query matches text as a subsequence, ignoring case: -1 when it
+-- doesn't. Runs of matched letters, matches at the start of a name part
+-- (after / _ - . or a capital) and matches in the file name all score
+-- higher; long paths score a little lower.
+task scout_score(query: word, text: word) -> int {
+    pilot n = query.length()
+    pilot m = text.length()
+    if n == 0 { give back 1000 - m }
+    pilot mut name_at = m
+    repeat while name_at > 0 and text.byte_at(name_at - 1) != 47 { name_at -= 1 }
+    pilot mut score = 0
+    pilot mut qi = 0
+    pilot mut run = 0
+    pilot mut ti = 0
+    repeat while ti < m and qi < n {
+        pilot tb = text.byte_at(ti)
+        if scout_lower(tb) == scout_lower(query.byte_at(qi)) {
+            score += 10
+            run += 1
+            score += run * 12
+            if ti == 0 { score += 25 }
+            if ti > 0 {
+                pilot prev = text.byte_at(ti - 1)
+                if prev == 47 or prev == 95 or prev == 45 or prev == 46 or (tb >= 65 and tb <= 90) { score += 10 }
+            }
+            if ti >= name_at { score += 15 }
+            qi += 1
+        } else {
+            run = 0
+        }
+        ti += 1
+    }
+    if qi < n { give back 0 - 1 }
+    give back score * 4 - m
+}
+
+-- Indices of the files that match query, best first (at most limit).
+task scout_best(query: word, limit: int) -> List<int> {
+    pilot mut picks: List<int> = []
+    pilot mut scores: List<int> = []
+    for each i in 0..sc_rel.length() {
+        pilot s = scout_score(query, sc_rel[i])
+        if s >= 0 {
+            -- keep the list sorted, best first, cut at limit
+            pilot mut j = picks.length()
+            if j < limit or s > scores[j - 1] {
+                if j < limit {
+                    picks.push(i)
+                    scores.push(s)
+                } else {
+                    j -= 1
+                    picks[j] = i
+                    scores[j] = s
+                }
+                repeat while j > 0 and scores[j - 1] < s {
+                    picks[j] = picks[j - 1]
+                    scores[j] = scores[j - 1]
+                    j -= 1
+                }
+                picks[j] = i
+                scores[j] = s
+            }
+        }
+    }
+    give back picks
+}
+
+-- Byte offsets of needle in line from offset from on, ignoring ASCII
+-- case when fold is true.
+task scout_find_from(line: word, needle: word, from: int, fold: bool) -> int {
+    pilot n = needle.length()
+    pilot m = line.length()
+    if n == 0 { give back 0 - 1 }
+    pilot mut first = needle.byte_at(0)
+    if fold { first = scout_lower(first) }
+    pilot mut i = from
+    if i < 0 { i = 0 }
+    repeat while i + n <= m {
+        pilot mut b = line.byte_at(i)
+        if fold { b = scout_lower(b) }
+        if b == first {
+            pilot mut k = 1
+            repeat while k < n {
+                pilot mut x = line.byte_at(i + k)
+                pilot mut y = needle.byte_at(k)
+                if fold {
+                    x = scout_lower(x)
+                    y = scout_lower(y)
+                }
+                if x != y { break }
+                k += 1
+            }
+            if k == n { give back i }
+        }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task scout_find_all(line: word, needle: word, fold: bool) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = needle.length()
+    if n == 0 { give back out }
+    pilot mut at = scout_find_from(line, needle, 0, fold)
+    repeat while at >= 0 {
+        out.push(at)
+        at = scout_find_from(line, needle, at + n, fold)
+    }
+    give back out
+}

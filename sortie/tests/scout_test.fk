@@ -1,0 +1,36 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::scout::{scout_index, scout_count, scout_rel, scout_score, scout_best, scout_find_from, scout_find_all}
+
+-- fuzzy scores
+task t1() -> void {
+    test_assert("subsequence matches", scout_score("shi", "src/shiranui.fk") >= 0)
+    test_assert("missing letter doesn't", scout_score("shx", "src/shiranui.fk") < 0)
+    test_assert("case is ignored", scout_score("APP", "src/app.fk") >= 0)
+    test_assert("file name beats folder", scout_score("app", "src/app.fk") > scout_score("app", "app/src/zzz.fk"))
+    test_assert("a run beats scattered letters", scout_score("main", "src/main.fk") > scout_score("main", "src/m_a_i_n.fk"))
+}
+
+-- find in a line
+task t2() -> void {
+    test_assert_int("found", 4, scout_find_from("say hello Hello", "hello", 0, false))
+    test_assert_int("case kept", 0 - 1, scout_find_from("say Hello", "hello", 0, false))
+    test_assert_int("case folded", 4, scout_find_from("say Hello", "hello", 0, true))
+    test_assert_int("from an offset", 10, scout_find_from("say hello Hello", "hello", 5, true))
+    pilot all = scout_find_all("aXaXa", "a", false)
+    test_assert_int("all matches", 3, all.length())
+    test_assert_int("last match", 4, all[2])
+}
+
+-- the index skips package caches
+task t3() -> void {
+    scout_index("/tmp/sct")
+    test_assert_int("four files", 4, scout_count())
+    pilot best = scout_best("app", 5)
+    test_assert_word("best match", "a/deep/app.fk", scout_rel(best[0]))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}
