@@ -706,13 +706,16 @@ task paint_sidebar() -> void {
     repeat while row < tree_count() {
         pilot y = TREE_Y + row * ROW_H - ap[3]
         if y > h { break }
+        pilot active = not tree_is_dir(row) and ap[1] >= 0 and tab_of(tree_path(row)) == ap[1]
         if row == ap[10] {
             pilot mut pick = C_PICK
             if ap[12] != 1 { pick = C_HOVER }
             sumi_rect(x0, y, sw - 1, ROW_H, 0, pick, 255)
-        } else if ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y {
+        } else if active or (ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y) {
             sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
         }
+        -- the file in the editor gets an accent edge
+        if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
         pilot ix = x0 + 14 + tree_depth(row) * 14
         pilot cy = y + ROW_H / 2
         pilot name = tree_name(row)
@@ -728,7 +731,7 @@ task paint_sidebar() -> void {
         } else {
             sumi_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
             pilot mut tc = 0xBFC3D9
-            if ap[1] >= 0 and tab_of(tree_path(row)) == ap[1] { tc = 0xFFFFFF }
+            if active { tc = 0xFFFFFF }
             sumi_text_snapped(ix + 16, y + 16, name, 13, 0, tc, 255)
         }
         row += 1
