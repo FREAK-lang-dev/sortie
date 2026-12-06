@@ -64,6 +64,34 @@ task hq_is_file(p: word) -> bool {
     give back found
 }
 
+-- A file the OS can start: a regular file, or a link to one, that on
+-- Linux/macOS has an execute bit. Gives back its absolute path ("" if not),
+-- since the child starts in the project folder.
+task hq_runnable(p: word) -> word {
+    if p == "" { give back "" }
+    pilot c = fs::canonical_path(p)
+    pilot mut real = ""
+    if fs::result_ok(c) { real = fs::result_word(c) }
+    fs::result_release(c)
+    if real == "" { give back "" }
+    pilot t = fs::stat_checked(real)
+    pilot mut startable = false
+    if fs::result_ok(t) and fs::result_kind(t) == 1 {
+        startable = true
+        if not hq_windows() {
+            pilot mode = fs::result_mode(t)
+            -- any of the owner, group or other execute bits (0o100, 0o010, 0o001)
+            startable = (mode / 64) % 2 == 1 or (mode / 8) % 2 == 1 or mode % 2 == 1
+        }
+    }
+    fs::result_release(t)
+    if not startable { give back "" }
+    if hq_windows() and real.starts_with("\\\\?\\") and not real.starts_with("\\\\?\\UNC\\") {
+        give back real.substring(4, real.length() - 4)
+    }
+    give back real
+}
+
 task hq_in_dir(dir: word, name: word) -> word {
     if dir == "" { give back "" }
     pilot mut p = dir
@@ -71,16 +99,15 @@ task hq_in_dir(dir: word, name: word) -> word {
         if hq_windows() { p = p + "\\" } else { p = p + "/" }
     }
     p = p + name
-    if hq_is_file(p) { give back p }
-    give back ""
+    give back hq_runnable(p)
 }
 
 -- The freak executable: $SORTIE_FREAK, then $FREAK_HOME, then PATH.
 -- Windows starts children by full path, so the PATH search happens here.
 task hq_find_freak() -> word {
     if hq_exe[0] != "" { give back hq_exe[0] }
-    pilot forced = process::env("SORTIE_FREAK")
-    if forced != "" and hq_is_file(forced) {
+    pilot forced = hq_runnable(process::env("SORTIE_FREAK"))
+    if forced != "" {
         hq_exe[0] = forced
         give back forced
     }
@@ -312,7 +339,11 @@ task hq_finish(slot: int) -> void {
     hq_exit[slot] = process::command_exit_code(t)
     pilot failed = hq_status[slot] == 3 or hq_status[slot] == 8
     pilot why = "Couldn't start " + hq_exe[0] + ": " + process::command_error(t)
-    if failed { hq_push_line(slot, why) }
+    if failed {
+        hq_push_line(slot, why)
+        -- look for freak again next time (it may have moved or been fixed)
+        hq_forget_freak()
+    }
     process::command_release(t)
     hq_live[slot] = 0
     hq_t1[slot] = hq_now()
