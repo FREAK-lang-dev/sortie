@@ -22,6 +22,9 @@ task t2() -> void {
     pilot all = scout_find_all("aXaXa", "a", false)
     test_assert_int("all matches", 3, all.length())
     test_assert_int("last match", 4, all[2])
+    pilot over = scout_find_all("banana", "ana", false)
+    test_assert_int("overlapping matches", 2, over.length())
+    test_assert_int("second overlapping match", 3, over[1])
 }
 
 -- the index skips package caches
