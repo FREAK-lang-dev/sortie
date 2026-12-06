@@ -9,7 +9,7 @@ use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
-use self::tree::{tree_root, tree_join, tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
+use self::tree::{tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
 
@@ -70,8 +70,9 @@ task iro_color(kind: int) -> int {
 --  28 paste waiting for the host, 29 print events, 30 panel shown,
 --  31 panel height px, 32 panel tab (0 output, 1 problems), 33 panel first
 --  row, 34 panel follows new output, 35 command bar mode (0 closed,
---  1 files, 2 line, 3 find, 4 folder), 36 command bar pick]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0]
+--  1 files, 2 line, 3 find, 4 folder), 36 command bar pick, 37 a run or
+--  build was going last frame]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text]
 pilot mut ap_w: List<word> = ["", "", "", "", ""]
@@ -647,6 +648,9 @@ task handle_events() -> void {
             }
         } else if kind == 5 {
             wheel(sumi_event_field(i, 7))
+        } else if kind == 7 and pressed != 0 {
+            -- back from another app: files may have changed
+            tree_refresh()
         } else if kind == 7 and pressed == 0 {
             ap[18] = 0
             ap[19] = 0
@@ -1928,6 +1932,12 @@ task sortie_frame(p: Cockpit) -> bool {
     ap[25] = ui::get_height(window)
     ap[0] = ap[0] + 1
     pilot moved = hq_poll()
+    -- a build or run that just ended may have made or removed files
+    if ap[37] == 1 and not hq_busy(0) {
+        tree_refresh()
+        scout_index(tree_root())
+    }
+    if hq_busy(0) { ap[37] = 1 } else { ap[37] = 0 }
     handle_events()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
