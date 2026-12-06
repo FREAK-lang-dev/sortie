@@ -169,7 +169,8 @@ task scout_find_all(line: word, needle: word, fold: bool) -> List<int> {
     pilot mut at = scout_find_from(line, needle, 0, fold)
     repeat while at >= 0 {
         out.push(at)
-        at = scout_find_from(line, needle, at + n, fold)
+        -- overlapping matches count, like find_step's next/previous
+        at = scout_find_from(line, needle, at + 1, fold)
     }
     give back out
 }
