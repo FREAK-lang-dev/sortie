@@ -64,7 +64,8 @@ task scout_lower(b: int) -> int {
 task scout_score(query: word, text: word) -> int {
     pilot n = query.length()
     pilot m = text.length()
-    if n == 0 { give back 1000 - m }
+    -- a match never scores below 0, which means "no match"
+    if n == 0 { give back scout_floor(1000 - m) }
     pilot mut name_at = m
     repeat while name_at > 0 and text.byte_at(name_at - 1) != 47 { name_at -= 1 }
     pilot mut score = 0
@@ -90,7 +91,12 @@ task scout_score(query: word, text: word) -> int {
         ti += 1
     }
     if qi < n { give back 0 - 1 }
-    give back score * 4 - m
+    give back scout_floor(score * 4 - m)
+}
+
+task scout_floor(v: int) -> int {
+    if v < 0 { give back 0 }
+    give back v
 }
 
 -- Indices of the files that match query, best first (at most limit).
