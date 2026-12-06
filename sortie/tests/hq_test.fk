@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -99,6 +99,18 @@ task t7() -> void {
     fs::delete(dir + "/plain")
 }
 
+-- a check that didn't run stays visible until that file checks clean
+task t8() -> void {
+    pilot mut none: List<word> = []
+    hq_set_problems(none, "")
+    hq_note_check_failed("/p/a.fk", "/p", "no freak")
+    test_assert_int("failure shown", 1, hq_problem_count())
+    hq_merge_problems("/p/b.fk", none, "/p")
+    test_assert_int("b.fk's clean check keeps it", 1, hq_problem_count())
+    hq_merge_problems("/p/a.fk", none, "/p")
+    test_assert_int("a.fk's clean check clears it", 0, hq_problem_count())
+}
+
 task main() {
     t1()
     t2()
@@ -107,4 +119,5 @@ task main() {
     t5()
     t6()
     t7()
+    t8()
 }
