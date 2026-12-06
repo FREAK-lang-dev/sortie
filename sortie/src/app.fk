@@ -7,9 +7,10 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows}
+use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
-use self::tree::{tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
+use self::radar::{radar_scan, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
 
@@ -71,8 +72,9 @@ task iro_color(kind: int) -> int {
 --  31 panel height px, 32 panel tab (0 output, 1 problems), 33 panel first
 --  row, 34 panel follows new output, 35 command bar mode (0 closed,
 --  1 files, 2 line, 3 find, 4 folder), 36 command bar pick, 37 a run or
---  build was going last frame]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0]
+--  build was going last frame, 38 completion open, 39 completion pick,
+--  40 when the mouse last moved]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text]
 pilot mut ap_w: List<word> = ["", "", "", "", ""]
@@ -249,6 +251,7 @@ task sortie_open_file(path: word) -> bool {
     ap[11] = now()
     ap[12] = 0
     check_file(path)
+    if path.ends_with(".fk") { radar_scan(tb_canon[ap[1]], text) }
     give back true
 }
 
@@ -264,6 +267,7 @@ task save_active() -> void {
         tb_dirty[a] = 0
         status("Saved " + tb_name[a])
         check_file(path)
+        if path.ends_with(".fk") { radar_scan(tb_canon[a], sh_text()) }
     } else {
         status("Couldn't save " + path + ": " + fs::result_error(t))
     }
@@ -372,6 +376,15 @@ task set_mod(bit: int, down: bool) -> void {
     pilot has = (ap[18] / bit) % 2 == 1
     if down and not has { ap[18] = ap[18] + bit }
     if not down and has { ap[18] = ap[18] - bit }
+}
+
+-- Scrolls so line sits a third of the way down, when it's out of view.
+task center_on(line: int) -> void {
+    pilot y = line * LH
+    if y < ap[4] or y + LH > ap[4] + ed_h() {
+        ap[4] = y - ed_h() / 3
+        if ap[4] < 0 { ap[4] = 0 }
+    }
 }
 
 task touched() -> void {
@@ -513,7 +526,13 @@ task click_editor(x: int, y: int) -> void {
         sh_select_word(p[0], p[1])
     } else {
         sh_set_cursor(p[0], p[1], shift())
+        if ctrl() and not shift() {
+            close_completion()
+            goto_definition()
+            give back
+        }
     }
+    close_completion()
     ap[6] = 1
     touched()
 }
@@ -617,6 +636,7 @@ task handle_events() -> void {
             else if key == K_ALT { set_mod(4, pressed != 0) }
             else if pressed != 0 and key_global(key) {
             } else if pressed != 0 and pl_key(key) {
+            } else if pressed != 0 and completion_key(key) {
             } else if pressed != 0 {
                 if ctrl() and not alt() {
                     pilot handled = key_command(key)
@@ -633,8 +653,10 @@ task handle_events() -> void {
                 ap[12] = 0
                 sh_insert_text(char_to_word(ch))
                 touched()
+                if ident_byte(ch) or ch == 58 { update_completion() } else { close_completion() }
             }
         } else if kind == 4 {
+            if x != ap[20] or y != ap[21] { ap[40] = now() }
             ap[20] = x
             ap[21] = y
             if button == 1 and pressed != 0 {
@@ -1289,6 +1311,10 @@ task key_global(key: int) -> bool {
         pl_open(PL_FOLDER)
         give back true
     }
+    if key == K_F12 {
+        goto_definition()
+        give back true
+    }
     if key == K_F3 {
         if ap[35] != PL_FIND and ap_w[4] != "" {
             ap[35] = PL_FIND
@@ -1434,6 +1460,7 @@ task goto_problem(i: int) -> void {
     if line >= sh_line_count() { line = sh_line_count() - 1 }
     if line < 0 { line = 0 }
     sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
+    center_on(line)
     ap[12] = 0
     touched()
 }
@@ -1614,6 +1641,7 @@ task find_step(back: bool) -> void {
         if at >= 0 {
             sh_set_cursor(line, at, false)
             sh_set_cursor(line, at + q.length(), true)
+            center_on(line)
             touched()
             give back
         }
@@ -1706,6 +1734,7 @@ task open_target(target: word) -> bool {
     if kind == 1 { root = dir_of(root) }
     tree_set_root(root)
     scout_index(root)
+    index_symbols()
     ap[3] = 0
     ap[16] = 1
     remember_folder(root)
@@ -1727,6 +1756,7 @@ task pl_accept() -> void {
             pilot mut line = n - 1
             if line >= sh_line_count() { line = sh_line_count() - 1 }
             sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
+            center_on(line)
             touched()
         }
         pl_close()
@@ -1918,6 +1948,348 @@ task paint_find_boxes(line: word, tx: int, y: int) -> void {
     }
 }
 
+-- ── completion, hover, go to definition ─────────────────────────────────
+
+fixed pilot CP_ROWS = 8
+fixed pilot CP_ROW_H = 22
+fixed pilot HOVER_MS = 450
+fixed pilot K_F12 = 61
+
+-- completion rows: the name and what it is
+pilot mut cp_name: List<word> = []
+pilot mut cp_detail: List<word> = []
+
+-- Reads every .fk file the file index knows (and FREAK's std library)
+-- into radar.
+task index_symbols() -> void {
+    pilot mut bytes = 0
+    for each i in 0..scout_count() {
+        pilot p = scout_path(i)
+        if p.ends_with(".fk") and bytes < 40000000 {
+            pilot t = fs::read_ticket(p)
+            if fs::result_ok(t) {
+                pilot text = fs::result_word(t)
+                bytes += text.length()
+                radar_scan(canon(p), text)
+            }
+            fs::result_release(t)
+        }
+    }
+    index_std()
+}
+
+-- FREAK's std/*.fk next to the freak executable, so std:: tasks complete
+-- and go-to-definition opens their source.
+task index_std() -> void {
+    pilot exe = hq_find_freak()
+    if exe == "" { give back }
+    pilot mut dir = tree_join(dir_of(exe), "std")
+    if tree_kind_of(dir) != 2 { dir = tree_join(dir_of(dir_of(exe)), "std") }
+    if tree_kind_of(dir) != 2 { give back }
+    pilot mut kinds: List<int> = []
+    pilot names = tree_children(dir, kinds)
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        if kinds[i] == 1 and name.ends_with(".fk") {
+            pilot p = tree_join(dir, name)
+            pilot t = fs::read_ticket(p)
+            if fs::result_ok(t) { radar_scan(canon(p), fs::result_word(t)) }
+            fs::result_release(t)
+        }
+    }
+}
+
+-- The name being typed: identifier bytes and :: just before the cursor.
+task typed_prefix() -> word {
+    if ap[1] < 0 or sh_has_selection() { give back "" }
+    pilot line = sh_line(sh_cursor_line())
+    pilot c = sh_cursor_col()
+    pilot mut a = c
+    repeat while a > 0 and (ident_byte(line.byte_at(a - 1)) or line.byte_at(a - 1) == 58) { a -= 1 }
+    -- a single ':' (a type annotation) isn't part of a name
+    repeat while a < c and line.byte_at(a) == 58 { a += 1 }
+    pilot p = line.substring(a, c - a)
+    if p.contains(":") and not p.contains("::") { give back "" }
+    give back p
+}
+
+-- Names of identifiers near the cursor that start with prefix (locals and
+-- parameters radar doesn't index).
+task nearby_words(prefix: word, limit: int) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = prefix.length()
+    if n < 2 or prefix.contains(":") { give back out }
+    pilot cl = sh_cursor_line()
+    pilot mut first = cl - 300
+    if first < 0 { first = 0 }
+    pilot mut last = cl + 300
+    if last > sh_line_count() { last = sh_line_count() }
+    pilot head = prefix.byte_at(0)
+    for each li in first..last {
+        pilot line = sh_line(li)
+        if line.contains(prefix) {
+            pilot mut i = 0
+            repeat while i < line.length() {
+                if ident_byte(line.byte_at(i)) {
+                    pilot mut j = i
+                    repeat while j < line.length() and ident_byte(line.byte_at(j)) { j += 1 }
+                    if line.byte_at(i) == head and j - i > n and not (li == cl and j == sh_cursor_col()) {
+                        pilot w = line.substring(i, j - i)
+                        if w.starts_with(prefix) and not out.contains(w) and out.length() < limit { out.push(w) }
+                    }
+                    i = j
+                } else {
+                    i += 1
+                }
+            }
+        }
+    }
+    give back out
+}
+
+task kind_word(kind: int) -> word {
+    if kind == 7 { give back "keyword" }
+    if kind == 2 { give back "shape" }
+    if kind == 3 { give back "doctrine" }
+    if kind == 4 { give back "route" }
+    give back ""
+}
+
+-- Opens, refreshes or closes the completion list after an edit.
+task update_completion() -> void {
+    cp_name.clear()
+    cp_detail.clear()
+    ap[38] = 0
+    pilot p = typed_prefix()
+    if p.length() < 2 and not p.contains("::") { give back }
+    pilot hits = radar_complete(p, CP_ROWS)
+    for each i in 0..hits.length() {
+        cp_name.push(radar_name(hits[i]))
+        pilot k = radar_kind(hits[i])
+        pilot sig = radar_sig(hits[i])
+        pilot head = "task " + radar_name(hits[i])
+        if k == 7 or k == 2 or k == 3 or k == 4 { cp_detail.push(kind_word(k)) }
+        else if sig.starts_with(head) { cp_detail.push(sig.substring(head.length(), sig.length() - head.length())) }
+        else if k == 6 { cp_detail.push(sig.substring(radar_name(hits[i]).length(), sig.length() - radar_name(hits[i]).length())) }
+        else { cp_detail.push(sig) }
+    }
+    pilot words = nearby_words(p, CP_ROWS)
+    for each w in 0..words.length() {
+        pilot word_here: word = words[w]
+        if cp_name.length() < CP_ROWS and not cp_name.contains(word_here) {
+            cp_name.push(word_here)
+            cp_detail.push("in this file")
+        }
+    }
+    if cp_name.length() == 1 {
+        pilot only_one: word = cp_name[0]
+        if only_one == p { cp_name.clear() }
+    }
+    if cp_name.length() > 0 {
+        ap[38] = 1
+        ap[39] = 0
+    }
+}
+
+task close_completion() -> void {
+    if ap[38] == 1 { sumi_redraw() }
+    ap[38] = 0
+}
+
+task accept_completion() -> void {
+    if ap[38] != 1 or ap[39] >= cp_name.length() { give back }
+    pilot p = typed_prefix()
+    pilot l = sh_cursor_line()
+    pilot c = sh_cursor_col()
+    sh_set_cursor(l, c - p.length(), false)
+    sh_set_cursor(l, c, true)
+    sh_insert_text(cp_name[ap[39]])
+    sh_break_group()
+    close_completion()
+    touched()
+}
+
+-- Keys while the list is open. Gives back true when it took the key.
+task completion_key(key: int) -> bool {
+    if ap[38] != 1 { give back false }
+    pilot n = cp_name.length()
+    if key == K_DOWN {
+        ap[39] = (ap[39] + 1) % n
+        give back true
+    }
+    if key == K_UP {
+        ap[39] = (ap[39] + n - 1) % n
+        give back true
+    }
+    if key == K_ENTER or key == K_TAB {
+        accept_completion()
+        give back true
+    }
+    if key == K_ESCAPE {
+        close_completion()
+        give back true
+    }
+    if key == K_BACKSPACE {
+        sh_backspace(ctrl())
+        touched()
+        update_completion()
+        give back true
+    }
+    if key != K_SHIFT and key != K_CTRL and key != K_ALT { close_completion() }
+    give back false
+}
+
+task paint_completion() -> void {
+    if ap[38] != 1 or ap[1] < 0 { give back }
+    pilot cw = cell_w()
+    pilot l = sh_cursor_line()
+    pilot p = typed_prefix()
+    pilot col_cells = sh_cells(sh_line(l), sh_cursor_col() - p.length())
+    pilot mut x = text_x() - ap[5] + col_cells * cw - 8
+    pilot mut y = ed_y() + (l + 1) * LH - ap[4] + 2
+    pilot n = cp_name.length()
+    pilot h = n * CP_ROW_H + 8
+    pilot w = 520
+    if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
+    if x < ed_x() { x = ed_x() }
+    if y + h > ed_y() + ed_h() { y = ed_y() + l * LH - ap[4] - h - 2 }
+    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
+    sumi_clip(x, y, w, h)
+    for each i in 0..n {
+        pilot ry = y + 4 + i * CP_ROW_H
+        if i == ap[39] { sumi_rect(x + 4, ry, w - 8, CP_ROW_H, 4, C_PICK, 255) }
+        pilot name: word = cp_name[i]
+        sumi_text_snapped(x + 12, ry + 15, name, FS, MONO, C_TEXT, 255)
+        pilot nw = sumi_text_width(name, FS, MONO)
+        sumi_text_snapped(x + 24 + nw, ry + 15, cp_detail[i], 12, 0, C_DIM, 255)
+    }
+    sumi_unclip()
+}
+
+-- The name (with module::) at a byte of a line, "" if none.
+task name_at(line: word, col: int) -> word {
+    pilot mut a = col
+    repeat while a > 0 and (ident_byte(line.byte_at(a - 1)) or line.byte_at(a - 1) == 58) { a -= 1 }
+    repeat while a < col and line.byte_at(a) == 58 { a += 1 }
+    pilot mut b = col
+    repeat while b < line.length() and ident_byte(line.byte_at(b)) { b += 1 }
+    if b <= a { give back "" }
+    give back line.substring(a, b - a)
+}
+
+-- F12 / Ctrl+click: opens where the name at the cursor is defined.
+task goto_definition() -> void {
+    if ap[1] < 0 { give back }
+    pilot name = name_at(sh_line(sh_cursor_line()), sh_cursor_col())
+    if name == "" { give back }
+    pilot d = radar_find(name, tb_canon[ap[1]])
+    if d < 0 or radar_path(d) == "" {
+        if d >= 0 { status(radar_sig(d) + "  (built into the compiler)") } else { status("No definition found for " + name) }
+        give back
+    }
+    -- opening the file rescans it, which renumbers radar's entries
+    pilot target = radar_path(d)
+    pilot mut line = radar_line(d)
+    if not sortie_open_file(target) { give back }
+    if line >= sh_line_count() { line = sh_line_count() - 1 }
+    pilot text = sh_line(line)
+    pilot mut col = 0
+    pilot at = scout_find_from(text, name, 0, false)
+    if at >= 0 { col = at }
+    sh_set_cursor(line, col, false)
+    center_on(line)
+    ap[12] = 0
+    touched()
+}
+
+-- Splits text into lines of at most width bytes at spaces.
+task wrap_text(text: word, width: int, max_lines: int) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot words = text.split(" ")
+    pilot mut cur = ""
+    for each i in 0..words.length() {
+        pilot w: word = words[i]
+        if cur != "" and cur.length() + 1 + w.length() > width {
+            out.push(cur)
+            cur = w
+        } else if cur == "" {
+            cur = w
+        } else {
+            cur = cur + " " + w
+        }
+    }
+    if cur != "" { out.push(cur) }
+    if out.length() > max_lines {
+        pilot mut cut: List<word> = []
+        for each k in 0..max_lines { cut.push(out[k]) }
+        cut[max_lines - 1] = cut[max_lines - 1] + " ..."
+        give back cut
+    }
+    give back out
+}
+
+-- The hover card: the definition and docs of the name under a still mouse,
+-- and the problem on that line if there is one.
+task paint_hover() -> void {
+    if ap[1] < 0 or ap[35] > 0 or ap[38] == 1 or ap[19] == 1 { give back }
+    if now() - ap[40] < HOVER_MS { give back }
+    pilot mx = ap[20]
+    pilot my = ap[21]
+    if mx < text_x() or my < ed_y() or my >= ed_y() + ed_h() or mx >= ed_x() + ed_w() - 14 { give back }
+    pilot p = pos_at(mx, my)
+    pilot line = sh_line(p[0])
+    -- only when the mouse is over text, not past the line's end
+    if sh_cells(line, line.length()) * cell_w() < mx - text_x() + ap[5] { give back }
+    pilot mut rows: List<word> = []
+    pilot mut first_mono = false
+    pilot name = name_at(line, p[1])
+    if name != "" {
+        pilot d = radar_find(name, tb_canon[ap[1]])
+        if d >= 0 and radar_kind(d) != 7 {
+            rows.push(radar_sig(d))
+            first_mono = true
+            pilot doc = radar_doc(d)
+            if doc != "" {
+                pilot wrapped = wrap_text(doc, 78, 6)
+                for each k in 0..wrapped.length() { rows.push(wrapped[k]) }
+            }
+            if radar_path(d) != "" and not same_path(radar_path(d), tb_canon[ap[1]]) { rows.push(tree_base(radar_path(d)) + ":" + word_from_int(radar_line(d) + 1) + "   F12 / Ctrl+click to open") }
+        }
+    }
+    pilot pm = problem_msg_at(p[0])
+    if pm != "" { rows.push(pm) }
+    if rows.length() == 0 { give back }
+    pilot mut w = 0
+    for each i in 0..rows.length() {
+        pilot mut rw = sumi_text_width(rows[i], 12, 0)
+        if i == 0 and first_mono { rw = sumi_text_width(rows[i], FS, MONO) }
+        if rw > w { w = rw }
+    }
+    w = w + 24
+    if w > 720 { w = 720 }
+    pilot h = rows.length() * 20 + 12
+    pilot mut x = mx + 8
+    pilot mut y = ed_y() + (p[0] + 1) * LH - ap[4] + 2
+    if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
+    if y + h > ap[25] - STATUS_H { y = ed_y() + p[0] * LH - ap[4] - h - 2 }
+    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
+    sumi_clip(x, y, w, h)
+    for each i in 0..rows.length() {
+        pilot ry = y + 20 + i * 20
+        pilot row: word = rows[i]
+        if i == 0 and first_mono {
+            sumi_text_snapped(x + 12, ry, row, FS, MONO, C_TEXT, 255)
+        } else if row == pm {
+            sumi_text_snapped(x + 12, ry, row, 12, 0, C_ERR, 255)
+        } else {
+            sumi_text_snapped(x + 12, ry, row, 12, 0, C_DIM, 255)
+        }
+    }
+    sumi_unclip()
+}
+
 -- ── the window ──────────────────────────────────────────────────────────
 
 task sortie_open_root(root: word) -> void {
@@ -1947,6 +2319,8 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_tabs()
     paint_editor()
     paint_panel()
+    paint_completion()
+    paint_hover()
     paint_palette()
     paint_status()
     sumi_ink_cockpit(false)
@@ -1994,6 +2368,8 @@ task sortie_begin(target: word) -> void {
     if ap[14] < 1 { ap[14] = 8 }
     tree_set_root(root)
     remember_folder(canon(root))
+    scout_index(root)
+    index_symbols()
     if file != "" { pilot opened = sortie_open_file(file) }
     ap_cockpit.push(p)
 }
