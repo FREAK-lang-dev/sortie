@@ -1,8 +1,12 @@
-Sortie S0 preview (Windows x64)
-================================
+Sortie developer preview (Windows x64)
+======================================
 
-The FREAK IDE, milestone S0: window, file explorer, tabs, editor with FREAK
-colours, smooth scrolling, save. No language server, build or agents yet.
+The FREAK IDE: file explorer, tabs, editor with FREAK colours, errors as you
+save, and F5 to run. Agents (wingmen) come later.
+
+Needs
+  FREAK 0.16 installed so freak.exe is on PATH (or set FREAK_HOME, or point
+  SORTIE_FREAK at freak.exe).
 
 Run it
   Sortie.exe                     opens the current folder
@@ -13,7 +17,18 @@ Run it
   see errors. Set SORTIE_TIMINGS=1 first to print per-frame timings, or
   SORTIE_EVENTS=1 to print every key and mouse event.
 
-Keys
+Run and errors
+  F5                   run the project (the folder with hangar.toml above the
+                       open file), or the open .fk file on its own
+  Shift+F5             stop it
+  F7 / Ctrl+Shift+B    build        Ctrl+Shift+T  freak test
+  Ctrl+J               show / hide the output panel
+  Ctrl+Shift+M         problems: saving or opening a .fk file runs freak check;
+                       errors get a red squiggle, and the status bar shows the
+                       message for the line the cursor is on
+  Programs can't read input from the panel yet (no stdin).
+
+Editing
   Ctrl+S save          Ctrl+W close tab (twice if unsaved)
   Ctrl+Z / Ctrl+Y      undo / redo
   Ctrl+A select all    Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
@@ -27,5 +42,5 @@ Keys
   Double click         select a word
   Mouse wheel          scroll (Shift+wheel scrolls sideways)
 
-Not tested on real Windows yet (built by cross-compiling). If it crashes or
-looks wrong, a screenshot plus what you clicked helps.
+Built by cross-compiling from Linux. If it crashes or looks wrong, a
+screenshot plus what you clicked helps.
