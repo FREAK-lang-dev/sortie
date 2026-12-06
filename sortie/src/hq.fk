@@ -19,6 +19,9 @@ pilot mut hq_out_n: List<int> = [0, 0]
 pilot mut hq_err_n: List<int> = [0, 0]
 pilot mut hq_t0: List<int> = [0, 0]
 pilot mut hq_read_at: List<int> = [0, 0]
+-- per slot: ms between reads; grows while a job is quiet (each read copies
+-- the whole capture, since 0.16's process API has no unread-range getter)
+pilot mut hq_gap: List<int> = [40, 40]
 pilot mut hq_t1: List<int> = [0, 0]
 pilot mut hq_exit: List<int> = [0, 0]
 pilot mut hq_status: List<int> = [0, 0]
@@ -49,6 +52,7 @@ pilot mut pr_sev: List<int> = []
 fixed pilot HQ_KEEP = 5000
 fixed pilot HQ_LIMIT = 33554432
 fixed pilot HQ_READ_MS = 40
+fixed pilot HQ_QUIET_MS = 1000
 
 task hq_now() -> int { give back time::now_ms() }
 
@@ -315,6 +319,7 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     hq_ticket[slot] = t
     hq_live[slot] = 1
     hq_read_at[slot] = 0
+    hq_gap[slot] = HQ_READ_MS
     if slot == 0 {
         hq_push_line(0, "> " + hq_label[slot])
         hq_push_line(0, "")
@@ -384,12 +389,18 @@ task hq_poll() -> bool {
             if st != 1 {
                 hq_finish(slot)
                 changed = true
-            } else if hq_now() - hq_read_at[slot] >= HQ_READ_MS {
+            } else if hq_now() - hq_read_at[slot] >= hq_gap[slot] {
                 hq_read_at[slot] = hq_now()
-                pilot before = hq_seen[0]
+                pilot before = hq_out_n[slot] + hq_err_n[slot]
+                pilot seen = hq_seen[0]
                 hq_read(slot, false)
                 hq_read(slot, true)
-                if hq_seen[0] != before { changed = true }
+                if hq_seen[0] != seen { changed = true }
+                if hq_out_n[slot] + hq_err_n[slot] != before {
+                    hq_gap[slot] = HQ_READ_MS
+                } else if hq_gap[slot] < HQ_QUIET_MS {
+                    hq_gap[slot] = hq_gap[slot] * 2
+                }
             }
         }
     }
