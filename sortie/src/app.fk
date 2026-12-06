@@ -8,6 +8,7 @@ use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snap
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows}
+use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::tree::{tree_root, tree_join, tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -68,10 +69,12 @@ task iro_color(kind: int) -> int {
 --  26 copy waiting for the host, 27 host owns the clipboard,
 --  28 paste waiting for the host, 29 print events, 30 panel shown,
 --  31 panel height px, 32 panel tab (0 output, 1 problems), 33 panel first
---  row, 34 panel follows new output]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1]
--- [clipboard, status message, text waiting for the system clipboard]
-pilot mut ap_w: List<word> = ["", "", ""]
+--  row, 34 panel follows new output, 35 command bar mode (0 closed,
+--  1 files, 2 line, 3 find, 4 folder), 36 command bar pick]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0]
+-- [clipboard, status message, text waiting for the system clipboard,
+--  command bar text, last find text]
+pilot mut ap_w: List<word> = ["", "", "", "", ""]
 -- the window, kept between sortie_step calls
 pilot mut ap_cockpit: List<Cockpit> = []
 
@@ -321,6 +324,10 @@ task clip_get() -> word { give back ap_w[0] }
 
 task paste_text(text: word) -> void {
     if text == "" { give back }
+    if bar_has_focus() {
+        pl_type(text)
+        give back
+    }
     sh_break_group()
     sh_insert_text(text)
     sh_break_group()
@@ -535,6 +542,7 @@ task click_tabs(x: int) -> void {
 
 task press(x: int, y: int) -> void {
     if y >= ap[25] - STATUS_H { give back }
+    if ap[35] > 0 and press_palette(x, y) { give back }
     if ap[30] == 1 and x >= ed_x() and y >= panel_y() {
         press_panel(x, y)
         give back
@@ -607,6 +615,7 @@ task handle_events() -> void {
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
             else if key == K_ALT { set_mod(4, pressed != 0) }
             else if pressed != 0 and key_global(key) {
+            } else if pressed != 0 and pl_key(key) {
             } else if pressed != 0 {
                 if ctrl() and not alt() {
                     pilot handled = key_command(key)
@@ -617,7 +626,9 @@ task handle_events() -> void {
             }
         } else if kind == 3 {
             -- typed text; Ctrl chords are commands, AltGr (Ctrl+Alt) still types
-            if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
+            if ch >= 32 and bar_has_focus() and (not ctrl() or alt()) {
+                pl_type(char_to_word(ch))
+            } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
                 ap[12] = 0
                 sh_insert_text(char_to_word(ch))
                 touched()
@@ -1033,6 +1044,7 @@ task paint_editor() -> void {
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
+        paint_find_boxes(line, tx, y)
         paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
@@ -1078,10 +1090,10 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot cy = y0 + h / 2 - 60
     pilot title = "SORTIE"
     sumi_text_snapped(cx - sumi_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
-    pilot sub = "FREAK IDE  -  S0 Hangar day"
+    pilot sub = "FREAK IDE  -  developer preview"
     sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
     pilot mut y = cy + 72
-    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
+    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "Open folder", "Ctrl+O", "Go to file", "Ctrl+P", "Find", "Ctrl+F", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
     pilot mut i = 0
     repeat while i < rows.length() {
         pilot label: word = rows[i]
@@ -1136,6 +1148,7 @@ fixed pilot OUT_LH = 19
 fixed pilot PROB_H = 24
 fixed pilot K_F5 = 54
 fixed pilot K_F7 = 56
+fixed pilot K_F3 = 52
 fixed pilot C_ERR = 0xFF5F7A
 fixed pilot C_WARN = 0xF9C97C
 fixed pilot C_OK = 0x7FD99A
@@ -1254,6 +1267,30 @@ task key_global(key: int) -> bool {
         ap[32] = 1
         ap[33] = 0
         sumi_redraw()
+        give back true
+    }
+    if c and not s and key == 16 {
+        pl_open(PL_FILES)
+        give back true
+    }
+    if c and not s and key == 7 {
+        pl_open(PL_LINE)
+        give back true
+    }
+    if c and not s and key == 6 {
+        pl_open(PL_FIND)
+        give back true
+    }
+    if c and not s and key == 15 {
+        pl_open(PL_FOLDER)
+        give back true
+    }
+    if key == K_F3 {
+        if ap[35] != PL_FIND and ap_w[4] != "" {
+            ap[35] = PL_FIND
+            ap_w[3] = ap_w[4]
+        }
+        if pl_text() != "" { find_step(s) }
         give back true
     }
     if c and not s and key == 10 {
@@ -1466,6 +1503,417 @@ task squiggle(x1: int, x2: int, y: int, color: int) -> void {
     }
 }
 
+-- ── the command bar: quick open, go to line, find, open folder ──────────
+
+-- modes in ap[35]
+fixed pilot PL_FILES = 1
+fixed pilot PL_LINE = 2
+fixed pilot PL_FIND = 3
+fixed pilot PL_FOLDER = 4
+fixed pilot PL_ROWS = 12
+fixed pilot PL_ROW_H = 26
+fixed pilot C_FOUND = 0x5C4A18
+
+-- results for the current text: file indices (quick open) or recent
+-- folder indices (open folder)
+pilot mut pl_items: List<int> = []
+pilot mut recent: List<word> = []
+
+task pl_text() -> word { give back ap_w[3] }
+
+-- Typing goes to the bar: always for the pickers, for find until you click
+-- into the editor (ap[12] == 2 is "find has focus").
+task bar_has_focus() -> bool {
+    if ap[35] == PL_FIND { give back ap[12] == 2 }
+    give back ap[35] > 0
+}
+
+task pl_open(mode: int) -> void {
+    ap[35] = mode
+    ap[36] = 0
+    ap_w[3] = ""
+    if mode == PL_FIND {
+        ap[12] = 2
+        -- the selection, else what was found last
+        ap_w[3] = ap_w[4]
+        if sh_has_selection() {
+            pilot sel = sh_selected_text()
+            if not sel.contains("\n") { ap_w[3] = sel }
+        }
+        ap_w[4] = ap_w[3]
+    }
+    if mode == PL_FILES and scout_root() != tree_root() { scout_index(tree_root()) }
+    if mode == PL_FILES and scout_count() == 0 { scout_index(tree_root()) }
+    if mode == PL_FOLDER { load_recent() }
+    pl_refresh()
+}
+
+task pl_close() -> void {
+    ap[35] = 0
+    if ap[12] == 2 { ap[12] = 0 }
+    sumi_redraw()
+}
+
+task pl_refresh() -> void {
+    if ap[35] == PL_FIND { ap_w[4] = ap_w[3] }
+    pl_items.clear()
+    ap[36] = 0
+    if ap[35] == PL_FILES {
+        pilot best = scout_best(pl_text(), PL_ROWS)
+        for each i in 0..best.length() { pl_items.push(best[i]) }
+    } else if ap[35] == PL_FOLDER {
+        for each i in 0..recent.length() {
+            pilot r: word = recent[i]
+            if pl_text() == "" or scout_score(pl_text(), r) >= 0 { pl_items.push(i) }
+        }
+    }
+}
+
+-- Lower-case query = case-insensitive find; any capital makes it exact.
+task find_fold() -> bool {
+    pilot q = pl_text()
+    for each i in 0..q.length() {
+        pilot b = q.byte_at(i)
+        if b >= 65 and b <= 90 { give back false }
+    }
+    give back true
+}
+
+-- Selects the next (or previous) match of the find text, wrapping around.
+task find_step(back: bool) -> void {
+    pilot q = pl_text()
+    if q == "" or ap[1] < 0 { give back }
+    pilot fold = find_fold()
+    pilot n = sh_line_count()
+    pilot mut line = sh_cursor_line()
+    pilot mut col = sh_cursor_col()
+    if back and sh_has_selection() { col = sh_selection()[1] }
+    pilot mut tries = 0
+    repeat while tries <= n {
+        pilot text = sh_line(line)
+        pilot mut at = 0 - 1
+        if back {
+            pilot all = scout_find_all(text, q, fold)
+            pilot mut k = all.length() - 1
+            repeat while k >= 0 {
+                if tries > 0 or all[k] < col {
+                    at = all[k]
+                    break
+                }
+                k -= 1
+            }
+        } else {
+            pilot mut from = col
+            if tries > 0 { from = 0 }
+            at = scout_find_from(text, q, from, fold)
+        }
+        if at >= 0 {
+            sh_set_cursor(line, at, false)
+            sh_set_cursor(line, at + q.length(), true)
+            touched()
+            give back
+        }
+        if back {
+            line -= 1
+            if line < 0 { line = n - 1 }
+        } else {
+            line += 1
+            if line >= n { line = 0 }
+        }
+        tries += 1
+    }
+    status("No match for " + q)
+}
+
+-- How many lines hold a match, and the total matches ("" when no text).
+task find_count() -> word {
+    pilot q = pl_text()
+    if q == "" or ap[1] < 0 { give back "" }
+    pilot fold = find_fold()
+    pilot mut total = 0
+    for each i in 0..sh_line_count() {
+        pilot line = sh_line(i)
+        if line.length() >= q.length() { total += scout_find_all(line, q, fold).length() }
+        if total > 9999 { give back "10000+" }
+    }
+    if total == 0 { give back "no results" }
+    if total == 1 { give back "1 result" }
+    give back word_from_int(total) + " results"
+}
+
+-- ── recent folders ──
+
+task config_dir() -> word {
+    if hq_windows() {
+        pilot app = process::env("APPDATA")
+        if app != "" { give back app + "\\Sortie" }
+    }
+    pilot xdg = process::env("XDG_CONFIG_HOME")
+    if xdg != "" { give back xdg + "/sortie" }
+    pilot home = process::env("HOME")
+    if home != "" { give back home + "/.config/sortie" }
+    give back ""
+}
+
+task load_recent() -> void {
+    recent.clear()
+    pilot dir = config_dir()
+    if dir == "" { give back }
+    pilot t = fs::read_ticket(tree_join(dir, "recent.txt"))
+    if fs::result_ok(t) {
+        pilot lines = fs::result_word(t).replace("\r", "").split("\n")
+        for each i in 0..lines.length() {
+            pilot l: word = lines[i]
+            if l.trim() != "" and recent.length() < 20 { recent.push(l.trim()) }
+        }
+    }
+    fs::result_release(t)
+}
+
+-- Puts a folder at the top of the recent list and saves it.
+task remember_folder(path: word) -> void {
+    pilot dir = config_dir()
+    if dir == "" { give back }
+    load_recent()
+    pilot mut keep: List<word> = [path]
+    for each i in 0..recent.length() {
+        pilot r: word = recent[i]
+        if not same_path(r, path) and keep.length() < 20 { keep.push(r) }
+    }
+    if tree_kind_of(dir) != 2 {
+        pilot up = dir_of(dir)
+        if tree_kind_of(up) != 2 { fs::make_dir(up) }
+        fs::make_dir(dir)
+    }
+    pilot t = fs::write_checked(tree_join(dir, "recent.txt"), keep.join("\n") + "\n")
+    fs::result_release(t)
+}
+
+-- Opens a folder (or a file and its folder) as the project.
+task open_target(target: word) -> bool {
+    pilot mut path = target.trim()
+    if path.starts_with("~/") { path = process::env("HOME") + path.substring(1, path.length() - 1) }
+    pilot kind = tree_kind_of(path)
+    if kind == 0 {
+        status("Couldn't find " + path)
+        give back false
+    }
+    pilot mut root = canon(path)
+    if kind == 1 { root = dir_of(root) }
+    tree_set_root(root)
+    scout_index(root)
+    ap[3] = 0
+    ap[16] = 1
+    remember_folder(root)
+    if kind == 1 { pilot opened = sortie_open_file(path) }
+    sumi_redraw()
+    give back true
+}
+
+task pl_accept() -> void {
+    pilot mode = ap[35]
+    if mode == PL_FILES {
+        if ap[36] < pl_items.length() {
+            pilot opened = sortie_open_file(scout_path(pl_items[ap[36]]))
+        }
+        pl_close()
+    } else if mode == PL_LINE {
+        pilot n = pl_text().trim().to_int()
+        if n > 0 and ap[1] >= 0 {
+            pilot mut line = n - 1
+            if line >= sh_line_count() { line = sh_line_count() - 1 }
+            sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
+            touched()
+        }
+        pl_close()
+    } else if mode == PL_FIND {
+        find_step(shift())
+    } else if mode == PL_FOLDER {
+        pilot mut target = pl_text()
+        if ap[36] < pl_items.length() and (target == "" or tree_kind_of(target) == 0) { target = recent[pl_items[ap[36]]] }
+        if target != "" and open_target(target) { pl_close() }
+    }
+}
+
+-- Keys while the bar is open. Gives back true when it took the key.
+task pl_key(key: int) -> bool {
+    if ap[35] == 0 { give back false }
+    if ap[35] == PL_FIND and ap[12] != 2 {
+        if key == K_ESCAPE and not sh_has_selection() {
+            pl_close()
+            give back true
+        }
+        give back false
+    }
+    if key == K_ESCAPE {
+        pl_close()
+        give back true
+    }
+    if key == K_ENTER {
+        pl_accept()
+        give back true
+    }
+    if key == K_BACKSPACE {
+        pilot t = pl_text()
+        if t != "" {
+            pilot mut cut = t.length() - 1
+            repeat while cut > 0 and t.byte_at(cut) >= 128 and t.byte_at(cut) < 192 { cut -= 1 }
+            if ctrl() { cut = 0 }
+            ap_w[3] = t.substring(0, cut)
+            pl_refresh()
+        }
+        give back true
+    }
+    if key == K_UP or key == K_DOWN {
+        if ap[35] == PL_FIND {
+            find_step(key == K_UP)
+            give back true
+        }
+        pilot n = pl_items.length()
+        if n > 0 {
+            if key == K_UP { ap[36] = (ap[36] + n - 1) % n } else { ap[36] = (ap[36] + 1) % n }
+        }
+        give back true
+    }
+    -- the find bar leaves other keys to the editor; the rest swallow them
+    if ap[35] == PL_FIND { give back false }
+    give back key != K_CTRL and key != K_SHIFT and key != K_ALT and not ctrl()
+}
+
+task pl_type(text: word) -> void {
+    pilot mut t = text
+    if t.contains("\n") { t = t.split("\n")[0] }
+    ap_w[3] = pl_text() + t.replace("\r", "")
+    pl_refresh()
+    if ap[35] == PL_FIND {
+        -- jump to the first match at or after the cursor as you type
+        if sh_has_selection() { sh_set_cursor(sh_selection()[0], sh_selection()[1], false) }
+        find_step(false)
+    }
+}
+
+task paint_palette() -> void {
+    pilot mode = ap[35]
+    if mode == 0 { give back }
+    pilot ex = ed_x()
+    pilot ew = ed_w()
+    if mode == PL_FIND {
+        pilot w = 420
+        pilot x = ex + ew - w - 24
+        pilot y = ed_y() + 6
+        sumi_rect(x - 1, y - 1, w + 2, 38, 6, C_BORDER, 255)
+        sumi_rect(x, y, w, 36, 6, C_SIDE, 255)
+        pilot count = find_count()
+        pilot cw2 = sumi_text_width(count, 12, 0)
+        pilot mut shown = pl_text()
+        pilot mut color = C_TEXT
+        if shown == "" {
+            shown = "Find"
+            color = C_FAINT
+        }
+        sumi_clip(x + 10, y, w - cw2 - 30, 36)
+        sumi_text_snapped(x + 12, y + 23, shown, FS, MONO, color, 255)
+        if pl_text() != "" { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
+        sumi_unclip()
+        pilot mut cc = C_DIM
+        if count == "no results" { cc = C_ERR }
+        sumi_text_snapped(x + w - 12 - cw2, y + 23, count, 12, 0, cc, 255)
+        give back
+    }
+    pilot mut w = 640
+    if w > ew - 40 { w = ew - 40 }
+    pilot x = ex + (ew - w) / 2
+    pilot y = ed_y() + 8
+    pilot mut rows = pl_items.length()
+    if mode == PL_LINE { rows = 0 }
+    pilot mut hint = ""
+    if mode == PL_FILES and scout_count() == 0 { hint = "No files in this folder." }
+    if mode == PL_FILES and scout_count() > 0 and rows == 0 { hint = "No file matches." }
+    if mode == PL_FOLDER and rows == 0 { hint = "Type or paste a folder path, then Enter. Recent folders show up here." }
+    if mode == PL_LINE {
+        pilot total = sh_line_count()
+        hint = "Type a line number (1 to " + word_from_int(total) + "), then Enter."
+    }
+    pilot mut h = 44 + rows * PL_ROW_H + 8
+    if hint != "" { h = h + PL_ROW_H }
+    sumi_rect(x - 1, y - 1, w + 2, h + 2, 8, C_BORDER, 255)
+    sumi_rect(x, y, w, h, 8, C_SIDE, 255)
+    sumi_rect(x + 8, y + 8, w - 16, 30, 4, C_EDITOR, 255)
+    pilot mut prompt = "Go to file"
+    if mode == PL_LINE { prompt = "Go to line" }
+    if mode == PL_FOLDER { prompt = "Open folder" }
+    pilot mut shown = pl_text()
+    pilot mut color = C_TEXT
+    if shown == "" {
+        shown = prompt
+        color = C_FAINT
+    }
+    sumi_clip(x + 8, y + 8, w - 16, 30)
+    sumi_text_snapped(x + 16, y + 28, shown, FS, MONO, color, 255)
+    sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255)
+    sumi_unclip()
+    pilot mut ry = y + 44
+    for each i in 0..rows {
+        if i == ap[36] { sumi_rect(x + 6, ry, w - 12, PL_ROW_H, 4, C_PICK, 255) }
+        pilot mut name = ""
+        pilot mut where_at = ""
+        if mode == PL_FILES {
+            pilot rel = scout_rel(pl_items[i])
+            name = tree_base(rel)
+            where_at = rel
+        } else {
+            pilot r: word = recent[pl_items[i]]
+            name = tree_base(r)
+            where_at = r
+        }
+        sumi_text_snapped(x + 18, ry + 18, name, 13, 0, C_TEXT, 255)
+        sumi_text_snapped(x + 30 + sumi_text_width(name, 13, 0), ry + 18, where_at, 12, 0, C_DIM, 255)
+        ry += PL_ROW_H
+    }
+    if hint != "" { sumi_text_snapped(x + 18, ry + 18, hint, 12, 0, C_DIM, 255) }
+}
+
+-- A click while the bar is open: picks a row, focuses find, or closes a
+-- picker when it lands outside. Gives back true when the bar took it.
+task press_palette(x: int, y: int) -> bool {
+    pilot ex = ed_x()
+    pilot ew = ed_w()
+    if ap[35] == PL_FIND {
+        pilot fx = ex + ew - 420 - 24
+        if x >= fx and x < fx + 420 and y >= ed_y() + 6 and y < ed_y() + 42 {
+            ap[12] = 2
+            give back true
+        }
+        give back false
+    }
+    pilot mut w = 640
+    if w > ew - 40 { w = ew - 40 }
+    pilot bx = ex + (ew - w) / 2
+    pilot by = ed_y() + 8
+    pilot row = (y - by - 44) / PL_ROW_H
+    if x >= bx and x < bx + w and y >= by + 44 and row >= 0 and row < pl_items.length() {
+        ap[36] = row
+        pl_accept()
+        give back true
+    }
+    if x >= bx and x < bx + w and y >= by and y < by + 44 { give back true }
+    pl_close()
+    give back false
+}
+
+-- Matches of the find text on a line, behind the text.
+task paint_find_boxes(line: word, tx: int, y: int) -> void {
+    if ap[35] != PL_FIND or pl_text() == "" or line.length() < pl_text().length() { give back }
+    pilot q = pl_text()
+    pilot hits = scout_find_all(line, q, find_fold())
+    pilot cw = cell_w()
+    for each k in 0..hits.length() {
+        pilot a = sh_cells(line, hits[k])
+        pilot b = sh_cells(line, hits[k] + q.length())
+        sumi_rect(tx + a * cw, y + 1, (b - a) * cw, LH - 2, 2, C_FOUND, 255)
+    }
+}
+
 -- ── the window ──────────────────────────────────────────────────────────
 
 task sortie_open_root(root: word) -> void {
@@ -1489,6 +1937,7 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_tabs()
     paint_editor()
     paint_panel()
+    paint_palette()
     paint_status()
     sumi_ink_cockpit(false)
     pilot t2 = time::monotonic_ns()
@@ -1534,6 +1983,7 @@ task sortie_begin(target: word) -> void {
     ap[14] = sumi_glyph_advance(77, FS, MONO)
     if ap[14] < 1 { ap[14] = 8 }
     tree_set_root(root)
+    remember_folder(canon(root))
     if file != "" { pilot opened = sortie_open_file(file) }
     ap_cockpit.push(p)
 }
