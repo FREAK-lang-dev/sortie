@@ -1,11 +1,14 @@
 -- Sortie in a window. Pass a folder (or a file) to open; default is the
 -- current folder.
 --
--- On Windows this host also connects Sortie to the system clipboard:
--- Sortie hands over what it copies, and asks for text on Ctrl+V. Hangar
--- package modules can't declare extern blocks yet, so the Win32 calls live
--- here. load= resolves them on first use, so other platforms never touch
--- them and keep Sortie's own clipboard.
+-- This host also connects Sortie to the system clipboard: Sortie hands
+-- over what it copies, and asks for text on Ctrl+V. Hangar package modules
+-- can't declare extern blocks yet, so the platform calls live here:
+--   Windows  user32 + kernel32 (Win32 clipboard, UTF-16)
+--   Linux    libfreakui_x11.so, Sortie's X11 window, which answers other
+--            programs and fetches the CLIPBOARD selection as UTF-8
+-- load= resolves each call on first use, so a platform never touches the
+-- other's libraries. The headless test build keeps Sortie's own clipboard.
 use std::ffi
 use sortie::{sortie_begin, sortie_step, sortie_end, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
 
@@ -24,12 +27,31 @@ extern [C, load="kernel32"] {
     task GlobalFree(mem: *mut c_void) -> *mut c_void
 }
 
+extern [C, load="freakui_x11"] {
+    task freak_x11_clip_set(text: *const c_char) -> isize
+    task freak_x11_clip_request() -> isize
+    task freak_x11_clip_state() -> isize
+    task freak_x11_clip_text() -> *const c_char
+}
+
 -- Win32 clipboard format for UTF-16 text, and GlobalAlloc's movable flag
 -- (the clipboard requires movable memory).
 fixed pilot CF_UNICODETEXT = 13
 fixed pilot GMEM_MOVEABLE = 2
 
 task on_windows() -> bool { give back process::env("OS") == "Windows_NT" }
+
+-- The X11 build on a desktop (not the headless test window).
+task on_x11() -> bool {
+    if on_windows() or process::env("DISPLAY") == "" { give back false }
+    give back process::env("FREAK_HEADLESS_SCRIPT") == "" and process::env("SORTIE_X11_CLIPBOARD") != "0"
+}
+
+task x11_write(text: word) -> void {
+    pilot c = ffi::cstring(text)
+    pilot owned = freak_x11_clip_set(c)
+    ffi::free(c)
+}
 
 -- UTF-8 word -> UTF-16 code units, with \n written as \r\n.
 task utf16_units(text: word) -> List<int> {
@@ -124,14 +146,34 @@ task clipboard_read() -> word {
 task main() {
     pilot mut target = "."
     if process::args_count() > 1 { target = process::arg(1) }
-    pilot system_clipboard = on_windows()
+    pilot windows = on_windows()
+    pilot x11 = on_x11()
     sortie_begin(target)
-    sortie_clip_host(system_clipboard)
+    sortie_clip_host(windows or x11)
+    -- X11 pastes arrive a few frames later: [0 idle, 1 asked]
+    pilot mut asked: List<int> = [0]
     repeat while sortie_step() {
-        if system_clipboard {
+        if windows {
             pilot copied = sortie_clip_outbox()
             if copied != "" { clipboard_write(copied) }
             if sortie_clip_paste_wanted() { sortie_clip_paste(clipboard_read()) }
+        } else if x11 {
+            pilot copied = sortie_clip_outbox()
+            if copied != "" { x11_write(copied) }
+            if sortie_clip_paste_wanted() {
+                if asked[0] == 0 {
+                    pilot st = freak_x11_clip_request()
+                    asked[0] = 1
+                }
+                pilot state = freak_x11_clip_state()
+                if state == 2 {
+                    sortie_clip_paste(ffi::from_cstring(freak_x11_clip_text()))
+                    asked[0] = 0
+                } else if state != 1 {
+                    sortie_clip_paste("")
+                    asked[0] = 0
+                }
+            }
         }
     }
     sortie_end()
