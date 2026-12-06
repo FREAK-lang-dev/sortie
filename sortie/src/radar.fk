@@ -1,0 +1,247 @@
+-- sortie::radar: what the names in a project mean. Reads .fk files for
+-- tasks, shapes, doctrines, routes and top-level pilots (with the comment
+-- lines just above them as docs), and knows the compiler's built-in calls
+-- and FREAK's keywords. Completion, hover and go-to-definition ask here.
+
+use self::radar_builtins::{radar_builtin_table}
+
+-- one entry per definition
+pilot mut rd_name: List<word> = []
+pilot mut rd_sig: List<word> = []
+pilot mut rd_doc: List<word> = []
+pilot mut rd_path: List<word> = []
+pilot mut rd_line: List<int> = []
+-- 1 task, 2 shape, 3 doctrine, 4 route, 5 constant or global, 6 built-in
+-- call, 7 keyword
+pilot mut rd_kind: List<int> = []
+-- [built-ins and keywords loaded]
+pilot mut rd_ready: List<int> = [0]
+
+fixed pilot RD_TASK = 1
+fixed pilot RD_SHAPE = 2
+fixed pilot RD_DOCTRINE = 3
+fixed pilot RD_ROUTE = 4
+fixed pilot RD_PILOT = 5
+fixed pilot RD_BUILTIN = 6
+fixed pilot RD_KEYWORD = 7
+
+pilot rd_keywords = "pilot mut fixed task give back say shape impl doctrine launch use when repeat times until while for each in if else break continue route extern trust me true false nobody some ok err maybe result List Map Set word int uint num bool tiny char void ByteBuffer self and or not eventually isekai foreshadow payoff test expect to be"
+
+task rd_add(name: word, sig: word, doc: word, path: word, line: int, kind: int) -> void {
+    rd_name.push(name)
+    rd_sig.push(sig)
+    rd_doc.push(doc)
+    rd_path.push(path)
+    rd_line.push(line)
+    rd_kind.push(kind)
+}
+
+-- Built-in calls and keywords, once.
+task radar_ready() -> void {
+    if rd_ready[0] == 1 { give back }
+    rd_ready[0] = 1
+    pilot rows = radar_builtin_table().split("\n")
+    for each i in 0..rows.length() {
+        pilot sig: word = rows[i]
+        pilot mut n = 0
+        repeat while n < sig.length() and sig.byte_at(n) != 40 { n += 1 }
+        rd_add(sig.substring(0, n), sig, "Built into the compiler.", "", 0, RD_BUILTIN)
+    }
+    pilot kws = rd_keywords.split(" ")
+    for each k in 0..kws.length() { rd_add(kws[k], kws[k], "", "", 0, RD_KEYWORD) }
+}
+
+task rd_ident(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+-- The identifier that starts at byte i of s.
+task rd_ident_at(s: word, i: int) -> word {
+    pilot mut j = i
+    repeat while j < s.length() and rd_ident(s.byte_at(j)) { j += 1 }
+    give back s.substring(i, j - i)
+}
+
+task rd_strip_brace(s: word) -> word {
+    pilot mut t = s.trim()
+    if t.ends_with("{") { t = t.substring(0, t.length() - 1).trim() }
+    give back t
+}
+
+-- Forgets what a file defined.
+task radar_forget(path: word) -> void {
+    pilot mut keep: List<int> = []
+    for each i in 0..rd_path.length() {
+        pilot p: word = rd_path[i]
+        if p != path { keep.push(i) }
+    }
+    if keep.length() == rd_path.length() { give back }
+    pilot mut n1: List<word> = []
+    pilot mut n2: List<word> = []
+    pilot mut n3: List<word> = []
+    pilot mut n4: List<word> = []
+    pilot mut n5: List<int> = []
+    pilot mut n6: List<int> = []
+    for each k in 0..keep.length() {
+        pilot i = keep[k]
+        n1.push(rd_name[i])
+        n2.push(rd_sig[i])
+        n3.push(rd_doc[i])
+        n4.push(rd_path[i])
+        n5.push(rd_line[i])
+        n6.push(rd_kind[i])
+    }
+    rd_name.clear()
+    rd_sig.clear()
+    rd_doc.clear()
+    rd_path.clear()
+    rd_line.clear()
+    rd_kind.clear()
+    for each k in 0..n1.length() { rd_add(n1[k], n2[k], n3[k], n4[k], n5[k], n6[k]) }
+}
+
+-- Reads one file's definitions (replacing what it defined before).
+task radar_scan(path: word, text: word) -> void {
+    radar_ready()
+    radar_forget(path)
+    pilot lines = text.replace("\r", "").split("\n")
+    pilot mut doc: List<word> = []
+    for each i in 0..lines.length() {
+        pilot raw: word = lines[i]
+        pilot mut t = raw.trim()
+        if t.starts_with("--") {
+            pilot mut c = t.substring(2, t.length() - 2).trim()
+            if doc.length() < 12 { doc.push(c) }
+            continue
+        }
+        pilot top = raw.length() > 0 and raw.byte_at(0) != 32 and raw.byte_at(0) != 9
+        if t.starts_with("launch ") { t = t.substring(7, t.length() - 7).trim() }
+        pilot mut kind = 0
+        pilot mut name = ""
+        if t.starts_with("task ") {
+            kind = RD_TASK
+            name = rd_ident_at(t, 5)
+        } else if t.starts_with("shape ") {
+            kind = RD_SHAPE
+            name = rd_ident_at(t, 6)
+        } else if t.starts_with("doctrine ") {
+            kind = RD_DOCTRINE
+            name = rd_ident_at(t, 9)
+        } else if t.starts_with("route ") {
+            kind = RD_ROUTE
+            name = rd_ident_at(t, 6)
+        } else if top and t.starts_with("fixed pilot ") {
+            kind = RD_PILOT
+            name = rd_ident_at(t, 12)
+        } else if top and t.starts_with("pilot mut ") {
+            kind = RD_PILOT
+            name = rd_ident_at(t, 10)
+        } else if top and t.starts_with("pilot ") {
+            kind = RD_PILOT
+            name = rd_ident_at(t, 6)
+        }
+        if kind > 0 and name != "" {
+            pilot mut sig = rd_strip_brace(t)
+            if sig.length() > 160 { sig = sig.substring(0, 157) + "..." }
+            rd_add(name, sig, doc.join(" "), path, i, kind)
+        }
+        doc.clear()
+    }
+}
+
+task radar_count() -> int { give back rd_name.length() }
+task radar_name(i: int) -> word { give back rd_name[i] }
+task radar_sig(i: int) -> word { give back rd_sig[i] }
+task radar_doc(i: int) -> word { give back rd_doc[i] }
+task radar_path(i: int) -> word { give back rd_path[i] }
+task radar_line(i: int) -> int { give back rd_line[i] }
+task radar_kind(i: int) -> int { give back rd_kind[i] }
+
+-- The definition of a name (-1 if radar doesn't know it). Definitions in
+-- prefer_path win, then tasks and shapes over pilots.
+task radar_find(name: word, prefer_path: word) -> int {
+    radar_ready()
+    pilot mut best = 0 - 1
+    pilot mut best_rank = 99
+    for each i in 0..rd_name.length() {
+        pilot n: word = rd_name[i]
+        if n == name {
+            pilot mut rank = rd_kind[i]
+            if rd_kind[i] == RD_KEYWORD { rank = 50 }
+            pilot p: word = rd_path[i]
+            if p == prefer_path { rank -= 10 }
+            if rank < best_rank {
+                best = i
+                best_rank = rank
+            }
+        }
+    }
+    give back best
+}
+
+task rd_lower(b: int) -> int {
+    if b >= 65 and b <= 90 { give back b + 32 }
+    give back b
+}
+
+-- 0 no match, 3 exact-case prefix, 2 any-case prefix, 1 letters in order
+task rd_match(prefix: word, name: word) -> int {
+    pilot n = prefix.length()
+    if n > name.length() { give back 0 }
+    if name.starts_with(prefix) { give back 3 }
+    pilot mut same = true
+    for each i in 0..n {
+        if rd_lower(prefix.byte_at(i)) != rd_lower(name.byte_at(i)) { same = false }
+    }
+    if same { give back 2 }
+    pilot mut k = 0
+    for each i in 0..name.length() {
+        if k < n and rd_lower(name.byte_at(i)) == rd_lower(prefix.byte_at(k)) { k += 1 }
+    }
+    if k == n and n >= 2 and rd_lower(name.byte_at(0)) == rd_lower(prefix.byte_at(0)) { give back 1 }
+    give back 0
+}
+
+-- Entries whose name completes prefix, best first, each name once.
+task radar_complete(prefix: word, limit: int) -> List<int> {
+    radar_ready()
+    pilot mut picks: List<int> = []
+    pilot mut ranks: List<int> = []
+    if prefix == "" { give back picks }
+    pilot modular = prefix.contains("::")
+    for each i in 0..rd_name.length() {
+        pilot name: word = rd_name[i]
+        if name != prefix and (modular or not name.contains("::") or prefix.length() >= 2) {
+            pilot m = rd_match(prefix, name)
+            if m > 0 {
+                -- rank: match quality, then kind, then shorter names
+                pilot mut kind_rank = 3
+                if rd_kind[i] == RD_KEYWORD { kind_rank = 1 }
+                if rd_kind[i] == RD_BUILTIN { kind_rank = 2 }
+                pilot r = m * 100000 + kind_rank * 1000 - name.length()
+                pilot mut dup = false
+                for each k in 0..picks.length() {
+                    pilot other: word = rd_name[picks[k]]
+                    if other == name { dup = true }
+                }
+                if not dup {
+                    picks.push(i)
+                    ranks.push(r)
+                    pilot mut j = picks.length() - 1
+                    repeat while j > 0 and ranks[j - 1] < r {
+                        picks[j] = picks[j - 1]
+                        ranks[j] = ranks[j - 1]
+                        j -= 1
+                    }
+                    picks[j] = i
+                    ranks[j] = r
+                    if picks.length() > limit {
+                        pilot gone = picks.pop()
+                        pilot gone2 = ranks.pop()
+                    }
+                }
+            }
+        }
+    }
+    give back picks
+}
