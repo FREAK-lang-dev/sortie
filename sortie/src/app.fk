@@ -731,14 +731,39 @@ task paint_tabs() -> void {
     }
 }
 
--- One line of code: indent guides, then the coloured tokens.
-task paint_code_line(line: word, x: int, baseline: int) -> void {
+-- The language shown in the status bar, from the file name.
+task lang_of(path: word) -> word {
+    if path.ends_with(".fk") { give back "FREAK" }
+    if path.ends_with(".koma") { give back "Koma" }
+    if path.ends_with(".md") { give back "Markdown" }
+    if path.ends_with(".toml") { give back "TOML" }
+    if path.ends_with(".json") { give back "JSON" }
+    if path.ends_with(".c") or path.ends_with(".h") { give back "C" }
+    give back "Plain Text"
+}
+
+-- Only FREAK source gets FREAK colours; everything else is plain text.
+task tab_is_freak() -> bool {
+    if ap[1] < 0 { give back false }
+    pilot path: word = tb_path[ap[1]]
+    give back path.ends_with(".fk")
+}
+
+-- One line of code: indent guides, then the coloured tokens (FREAK files)
+-- or the whole line as plain text.
+task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     pilot cw = cell_w()
     pilot lead = sh_cells(line, sh_leading_ws(line).length())
     pilot mut g = 4
     repeat while g < lead {
         sumi_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
         g += 4
+    }
+    if not freak {
+        pilot mut plain = line
+        if plain.contains("\t") { plain = plain.replace("\t", "    ") }
+        sumi_text_snapped(x, baseline, plain, FS, MONO, C_TEXT, 255)
+        give back
     }
     pilot toks = iro_tokens(line)
     pilot mut k = 0
@@ -780,6 +805,7 @@ task paint_editor() -> void {
     pilot cl = sh_cursor_line()
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
+    pilot freak = tab_is_freak()
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -799,7 +825,7 @@ task paint_editor() -> void {
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
-        if line != "" { paint_code_line(line, tx, y + 15) }
+        if line != "" { paint_code_line(line, tx, y + 15, freak) }
         if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
         -- line number
         pilot num = word_from_int(i + 1)
@@ -867,7 +893,7 @@ task paint_status() -> void {
     if sh_has_selection() { right = right + " (" + word_from_int(sh_selected_text().length()) + " selected)" }
     pilot mut eol = "LF"
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
-    right = right + "     Spaces: 4     UTF-8     " + eol + "     FREAK"
+    right = right + "     Spaces: 4     UTF-8     " + eol + "     " + lang_of(tb_path[ap[1]])
     sumi_text_snapped(w - 16 - sumi_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
 }
 
