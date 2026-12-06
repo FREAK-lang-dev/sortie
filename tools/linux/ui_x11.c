@@ -45,6 +45,7 @@ typedef struct { int64_t kind, key, pressed, repeat, ch, x, y, button, dy, w, h,
 
 static Display* xd;
 static Window xw;
+static Visual* xv;                      /* a 24-bit TrueColor visual, 0xRRGGBB */
 static GC xgc;
 static XImage* xi;
 static XIM xim;
@@ -85,8 +86,7 @@ static void mark(int64_t l, int64_t t, int64_t r, int64_t b) {
 static void push(x_event e) { if (evn < X_MAX_EVENTS) evs[evn++] = e; }
 
 static XImage* make_image(void) {
-    Visual* v = DefaultVisual(xd, DefaultScreen(xd));
-    XImage* img = XCreateImage(xd, v, 24, ZPixmap, 0, (char*)px, (unsigned)pw, (unsigned)ph, 32, (int)(pw * 4));
+    XImage* img = XCreateImage(xd, xv, 24, ZPixmap, 0, (char*)px, (unsigned)pw, (unsigned)ph, 32, (int)(pw * 4));
     if (img) img->byte_order = LSBFirst;
     return img;
 }
@@ -117,12 +117,22 @@ int64_t freak_ui_create_window_word(freak_word title, int64_t w, int64_t h, int6
         return 0;
     }
     int screen = DefaultScreen(xd);
-    if (DefaultDepth(xd, screen) < 24) {
-        fprintf(stderr, "Sortie: the X display has %d-bit colour; Sortie needs 24-bit\n", DefaultDepth(xd, screen));
+    /* The pixel buffer is 0x00RRGGBB, so the window must use a 24-bit
+       TrueColor visual with those masks, even on a 30-bit desktop. */
+    XVisualInfo vi;
+    if (!XMatchVisualInfo(xd, screen, 24, TrueColor, &vi) || vi.red_mask != 0xFF0000 || vi.green_mask != 0xFF00 ||
+        vi.blue_mask != 0xFF) {
+        fprintf(stderr, "Sortie: the X display has no 24-bit RGB TrueColor visual, which Sortie needs\n");
         XCloseDisplay(xd); xd = NULL;
         return 0;
     }
-    xw = XCreateSimpleWindow(xd, RootWindow(xd, screen), 0, 0, (unsigned)w, (unsigned)h, 0, 0, 0x15161E);
+    xv = vi.visual;
+    XSetWindowAttributes wa;
+    wa.colormap = XCreateColormap(xd, RootWindow(xd, screen), xv, AllocNone);
+    wa.background_pixel = 0x15161E;
+    wa.border_pixel = 0;
+    xw = XCreateWindow(xd, RootWindow(xd, screen), 0, 0, (unsigned)w, (unsigned)h, 0, 24, InputOutput, xv,
+                       CWColormap | CWBackPixel | CWBorderPixel, &wa);
     char name[512];
     size_t n = title.length < sizeof name - 1 ? title.length : sizeof name - 1;
     memcpy(name, title.data, n);
