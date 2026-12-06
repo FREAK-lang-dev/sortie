@@ -28,6 +28,15 @@ Run and errors
                        message for the line the cursor is on
   Programs can't read input from the panel yet (no stdin).
 
+Finding your way
+  Ctrl+O               open a folder (type or paste a path; recent ones listed)
+  Ctrl+P               go to a file in the project
+  Ctrl+F               find in the file; Enter / F3 next, Shift for previous
+  Ctrl+G               go to a line
+  F12 / Ctrl+click     go to where a name is defined
+  Rest the mouse on a name to see its signature and docs. Completion pops
+  up as you type: Up/Down, then Enter or Tab; Esc closes it.
+
 Editing
   Ctrl+S save          Ctrl+W close tab (twice if unsaved)
   Ctrl+Z / Ctrl+Y      undo / redo
