@@ -141,7 +141,11 @@ task radar_scan(path: word, text: word) -> void {
             name = rd_ident_at(t, 6)
         }
         if kind > 0 and name != "" {
-            pilot mut sig = rd_strip_brace(t)
+            pilot mut sig = t
+            -- one-line bodies: keep the head only
+            pilot body_at = sig.split(" " + char_to_word(123))
+            if body_at.length() > 1 and kind != RD_PILOT { sig = body_at[0] }
+            sig = rd_strip_brace(sig)
             if sig.length() > 160 { sig = sig.substring(0, 157) + "..." }
             rd_add(name, sig, doc.join(" "), path, i, kind)
         }
