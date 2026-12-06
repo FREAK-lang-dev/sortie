@@ -2378,6 +2378,8 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_activity()
     paint_sidebar()
     paint_tabs()
+    -- clamp the panel to the window before the editor sizes itself from it
+    if ap[30] == 1 { settle_panel() }
     paint_editor()
     paint_panel()
     paint_completion()
