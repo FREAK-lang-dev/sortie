@@ -25,8 +25,9 @@ pilot mut hq_status: List<int> = [0, 0]
 -- per slot: what ran ("freak run"), the folder it ran in
 pilot mut hq_label: List<word> = ["", ""]
 pilot mut hq_cwd: List<word> = ["", ""]
--- the file slot 1 checks
+-- the file slot 1 checks, and a file whose check a newer one cut short
 pilot mut hq_check_file: List<word> = [""]
+pilot mut hq_requeue: List<word> = [""]
 -- per slot: stdout and stderr text that has no newline yet
 pilot mut hq_tail_out: List<word> = ["", ""]
 pilot mut hq_tail_err: List<word> = ["", ""]
@@ -245,6 +246,9 @@ task hq_stop(slot: int) -> void {
 -- Gives back false (with a line saying why) when freak can't be found.
 task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     if hq_live[slot] == 1 {
+        if slot == 1 and args.length() > 1 and not hq_same_path(hq_check_file[0], args[1]) {
+            hq_requeue[0] = hq_check_file[0]
+        }
         process::command_terminate(hq_ticket[slot])
         process::command_release(hq_ticket[slot])
         hq_live[slot] = 0
@@ -327,6 +331,15 @@ task hq_check_failed(why: word) -> void {
     pr_line.push(0)
     pr_msg.push("freak check didn't run: " + why)
     pr_sev.push(1)
+}
+
+-- The file whose check a newer check cut short ("" if none); the window
+-- checks it again once slot 1 is free.
+task hq_take_requeue() -> word {
+    if hq_live[1] == 1 { give back "" }
+    pilot f = hq_requeue[0]
+    hq_requeue[0] = ""
+    give back f
 }
 
 -- Moves running jobs along. Gives back true when something changed (new
