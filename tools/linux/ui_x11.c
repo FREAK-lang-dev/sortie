@@ -1,0 +1,581 @@
+/* Sortie's window on Linux: the freak_ui_* calls on plain Xlib.
+ *
+ * FREAK 0.16's runtime only has a Windows window, so on Linux the program is
+ * built with the C backend and this file as a shared library:
+ *   cc -shared -fPIC -O2 -I<freak>/runtime ui_x11.c -lX11 -o libfreakui_x11.so
+ *   freak build src/main.fk --c --link=freakui_x11 --link=X11 --lib-dir=<dir>
+ * The binary gets an rpath for --lib-dir and for its own folder, so the .so
+ * can ship next to it.
+ *
+ * Drawing goes into one 32-bit buffer (0x00RRGGBB, which is what a 24-bit
+ * TrueColor X server takes as ZPixmap). end_frame sends only the rectangle
+ * that changed. poll_events paces the loop to about 60 frames a second and
+ * sleeps on the X connection, so an idle window wakes on input.
+ *
+ * The clipboard (CLIPBOARD selection, UTF-8) lives here too, because only
+ * the event loop can answer other programs asking for it. Sortie's host
+ * reaches it with load="freakui_x11": freak_x11_clip_set / _request /
+ * _state / _text.
+ */
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
+#include <limits.h>
+#include <locale.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <time.h>
+#include "freak_runtime.h"
+
+enum { EV_QUIT = 1, EV_KEY = 2, EV_CHAR = 3, EV_MOUSE = 4, EV_SCROLL = 5, EV_RESIZE = 6, EV_FOCUS = 7 };
+/* Key codes cockpit knows (freak_ui_platform.h, plus 62-65 from Sortie's
+   Windows patch: Home, End, Page Up, Page Down). */
+enum { K_ENTER = 37, K_ESCAPE, K_SPACE, K_TAB, K_BACKSPACE, K_DELETE, K_UP, K_DOWN, K_LEFT, K_RIGHT,
+       K_SHIFT, K_CTRL, K_ALT, K_F1, K_HOME = 62, K_END, K_PAGE_UP, K_PAGE_DOWN };
+
+typedef struct { int64_t kind, key, pressed, repeat, ch, x, y, button, dy, w, h, gained; } x_event;
+
+#define X_MAX_EVENTS 256
+/* About 60 frames a second: poll_events waits out the rest of this. */
+#define X_FRAME_NS 16000000L
+
+static Display* xd;
+static Window xw;
+static GC xgc;
+static XImage* xi;
+static XIM xim;
+static XIC xic;
+static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_prop, a_net_name;
+static uint32_t* px;
+static int64_t pw, ph;
+static int64_t cl, ct, cr, cb;          /* clip */
+static int64_t dl, dt, dr, db;          /* changed since the last end_frame */
+static int whole_dirty;
+static x_event evs[X_MAX_EVENTS];
+static int64_t evn;
+static int quit_asked;
+static Time last_time;
+static struct timespec last_poll;
+/* clipboard: what we offer, and what we asked another program for */
+static char* clip_mine;
+static size_t clip_mine_len;
+static int clip_owned;
+static char* clip_got;
+static int clip_state;                  /* 0 idle, 1 waiting, 2 ready, -1 nothing */
+
+static void reset_clip(void) { cl = 0; ct = 0; cr = pw; cb = ph; }
+
+static void mark(int64_t l, int64_t t, int64_t r, int64_t b) {
+    if (l < cl) l = cl;
+    if (t < ct) t = ct;
+    if (r > cr) r = cr;
+    if (b > cb) b = cb;
+    if (l >= r || t >= b) return;
+    if (dl >= dr) { dl = l; dt = t; dr = r; db = b; return; }
+    if (l < dl) dl = l;
+    if (t < dt) dt = t;
+    if (r > dr) dr = r;
+    if (b > db) db = b;
+}
+
+static void push(x_event e) { if (evn < X_MAX_EVENTS) evs[evn++] = e; }
+
+static XImage* make_image(void) {
+    Visual* v = DefaultVisual(xd, DefaultScreen(xd));
+    XImage* img = XCreateImage(xd, v, 24, ZPixmap, 0, (char*)px, (unsigned)pw, (unsigned)ph, 32, (int)(pw * 4));
+    if (img) img->byte_order = LSBFirst;
+    return img;
+}
+
+/* Grows or shrinks the buffer, keeping what overlaps. */
+static int resize_to(int64_t w, int64_t h) {
+    uint32_t* np = calloc((size_t)(w * h), 4);
+    if (!np) return 0;
+    for (int64_t row = 0; row < h && row < ph; ++row)
+        memcpy(np + row * w, px + row * pw, (size_t)((w < pw ? w : pw) * 4));
+    if (xi) { xi->data = NULL; XDestroyImage(xi); }
+    free(px);
+    px = np; pw = w; ph = h;
+    xi = make_image();
+    reset_clip();
+    whole_dirty = 1;
+    return xi != NULL;
+}
+
+int64_t freak_ui_create_window_word(freak_word title, int64_t w, int64_t h, int64_t flags) {
+    (void)flags;
+    if (xd || w <= 0 || h <= 0 || w > 16384 || h > 16384) return 0;
+    setlocale(LC_CTYPE, "");
+    XSetLocaleModifiers("");
+    xd = XOpenDisplay(NULL);
+    if (!xd) {
+        fprintf(stderr, "Sortie: can't open the X display (is DISPLAY set? Wayland desktops need XWayland)\n");
+        return 0;
+    }
+    int screen = DefaultScreen(xd);
+    if (DefaultDepth(xd, screen) < 24) {
+        fprintf(stderr, "Sortie: the X display has %d-bit colour; Sortie needs 24-bit\n", DefaultDepth(xd, screen));
+        XCloseDisplay(xd); xd = NULL;
+        return 0;
+    }
+    xw = XCreateSimpleWindow(xd, RootWindow(xd, screen), 0, 0, (unsigned)w, (unsigned)h, 0, 0, 0x15161E);
+    char name[512];
+    size_t n = title.length < sizeof name - 1 ? title.length : sizeof name - 1;
+    memcpy(name, title.data, n);
+    name[n] = 0;
+    XStoreName(xd, xw, name);
+    a_net_name = XInternAtom(xd, "_NET_WM_NAME", False);
+    a_utf8 = XInternAtom(xd, "UTF8_STRING", False);
+    XChangeProperty(xd, xw, a_net_name, a_utf8, 8, PropModeReplace, (unsigned char*)name, (int)n);
+    XClassHint* hint = XAllocClassHint();
+    if (hint) {
+        hint->res_name = (char*)"sortie";
+        hint->res_class = (char*)"Sortie";
+        XSetClassHint(xd, xw, hint);
+        XFree(hint);
+    }
+    a_delete = XInternAtom(xd, "WM_DELETE_WINDOW", False);
+    XSetWMProtocols(xd, xw, &a_delete, 1);
+    a_clip = XInternAtom(xd, "CLIPBOARD", False);
+    a_targets = XInternAtom(xd, "TARGETS", False);
+    a_text = XInternAtom(xd, "TEXT", False);
+    a_prop = XInternAtom(xd, "SORTIE_CLIP", False);
+    long mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
+                StructureNotifyMask | ExposureMask | FocusChangeMask;
+    xim = XOpenIM(xd, NULL, NULL, NULL);
+    if (xim) {
+        xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, xw,
+                        XNFocusWindow, xw, NULL);
+        if (xic) {
+            long im_mask = 0;
+            XGetICValues(xic, XNFilterEvents, &im_mask, NULL);
+            mask |= im_mask;
+        }
+    }
+    XSelectInput(xd, xw, mask);
+    xgc = XCreateGC(xd, xw, 0, NULL);
+    pw = 0; ph = 0;
+    if (!resize_to(w, h)) return 0;
+    XMapWindow(xd, xw);
+    XFlush(xd);
+    clock_gettime(CLOCK_MONOTONIC, &last_poll);
+    return 1;
+}
+
+void freak_ui_destroy_window(int64_t handle) {
+    (void)handle;
+    if (!xd) return;
+    if (xic) XDestroyIC(xic);
+    if (xim) XCloseIM(xim);
+    if (xi) { xi->data = NULL; XDestroyImage(xi); xi = NULL; }
+    XFreeGC(xd, xgc);
+    XDestroyWindow(xd, xw);
+    XCloseDisplay(xd);
+    xd = NULL;
+    free(px); px = NULL;
+}
+
+static int64_t map_key(KeySym k) {
+    if (k >= XK_a && k <= XK_z) return 1 + (int64_t)(k - XK_a);
+    if (k >= XK_A && k <= XK_Z) return 1 + (int64_t)(k - XK_A);
+    if (k >= XK_0 && k <= XK_9) return 27 + (int64_t)(k - XK_0);
+    if (k >= XK_F1 && k <= XK_F12) return K_F1 + (int64_t)(k - XK_F1);
+    switch (k) {
+        case XK_Return: case XK_KP_Enter: return K_ENTER;
+        case XK_Escape: return K_ESCAPE;
+        case XK_space: return K_SPACE;
+        case XK_Tab: case XK_ISO_Left_Tab: return K_TAB;
+        case XK_BackSpace: return K_BACKSPACE;
+        case XK_Delete: case XK_KP_Delete: return K_DELETE;
+        case XK_Up: case XK_KP_Up: return K_UP;
+        case XK_Down: case XK_KP_Down: return K_DOWN;
+        case XK_Left: case XK_KP_Left: return K_LEFT;
+        case XK_Right: case XK_KP_Right: return K_RIGHT;
+        case XK_Shift_L: case XK_Shift_R: return K_SHIFT;
+        case XK_Control_L: case XK_Control_R: return K_CTRL;
+        case XK_Alt_L: case XK_Alt_R: case XK_Meta_L: case XK_Meta_R: return K_ALT;
+        case XK_Home: case XK_KP_Home: return K_HOME;
+        case XK_End: case XK_KP_End: return K_END;
+        case XK_Prior: case XK_KP_Prior: return K_PAGE_UP;
+        case XK_Next: case XK_KP_Next: return K_PAGE_DOWN;
+        default: return 0;
+    }
+}
+
+/* Typed text as CHAR events, one per code point (control characters
+   dropped, like the Windows backend's WM_CHAR filter). */
+static void push_text(const char* s, int n) {
+    int i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        uint32_t cp = c;
+        int len = 1;
+        if (c >= 0xF0) { cp = c & 7; len = 4; }
+        else if (c >= 0xE0) { cp = c & 15; len = 3; }
+        else if (c >= 0xC0) { cp = c & 31; len = 2; }
+        for (int k = 1; k < len && i + k < n; ++k) cp = (cp << 6) | ((unsigned char)s[i + k] & 63);
+        i += len;
+        if (cp >= 32 && cp != 127) {
+            x_event e = {0};
+            e.kind = EV_CHAR;
+            e.ch = cp;
+            push(e);
+        }
+    }
+}
+
+static void on_key(XKeyEvent* k, int pressed, int repeat) {
+    KeySym sym = XLookupKeysym(k, 0);
+    x_event e = {0};
+    e.kind = EV_KEY;
+    e.key = map_key(sym);
+    e.pressed = pressed;
+    e.repeat = repeat;
+    if (e.key) push(e);
+    if (!pressed) return;
+    char buf[64];
+    int n = 0;
+    if (xic) {
+        Status st;
+        n = Xutf8LookupString(xic, k, buf, sizeof buf, &sym, &st);
+        if (st != XLookupChars && st != XLookupBoth) n = 0;
+    } else {
+        n = XLookupString(k, buf, sizeof buf, &sym, NULL);
+    }
+    if (n > 0) push_text(buf, n);
+}
+
+static void answer_selection(XSelectionRequestEvent* r) {
+    XSelectionEvent s;
+    memset(&s, 0, sizeof s);
+    s.type = SelectionNotify;
+    s.requestor = r->requestor;
+    s.selection = r->selection;
+    s.target = r->target;
+    s.time = r->time;
+    s.property = None;
+    Atom prop = r->property != None ? r->property : r->target;
+    if (r->target == a_targets) {
+        Atom offer[4] = {a_targets, a_utf8, XA_STRING, a_text};
+        XChangeProperty(xd, r->requestor, prop, XA_ATOM, 32, PropModeReplace, (unsigned char*)offer, 4);
+        s.property = prop;
+    } else if (clip_owned && (r->target == a_utf8 || r->target == XA_STRING || r->target == a_text)) {
+        Atom type = r->target == a_text ? a_utf8 : r->target;
+        XChangeProperty(xd, r->requestor, prop, type, 8, PropModeReplace, (unsigned char*)clip_mine,
+                        (int)clip_mine_len);
+        s.property = prop;
+    }
+    XSendEvent(xd, r->requestor, False, 0, (XEvent*)&s);
+}
+
+static void got_selection(XSelectionEvent* s) {
+    if (s->property == None) { clip_state = -1; return; }
+    Atom type;
+    int format;
+    unsigned long count, after;
+    unsigned char* data = NULL;
+    if (XGetWindowProperty(xd, xw, a_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
+                           &after, &data) != Success || !data || format != 8) {
+        if (data) XFree(data);
+        clip_state = -1;
+        return;
+    }
+    free(clip_got);
+    clip_got = malloc(count + 1);
+    if (clip_got) {
+        memcpy(clip_got, data, count);
+        clip_got[count] = 0;
+        clip_state = 2;
+    } else {
+        clip_state = -1;
+    }
+    XFree(data);
+}
+
+static void on_event(XEvent* ev) {
+    x_event e = {0};
+    switch (ev->type) {
+        case KeyPress:
+            last_time = ev->xkey.time;
+            on_key(&ev->xkey, 1, 0);
+            break;
+        case KeyRelease: {
+            last_time = ev->xkey.time;
+            /* X sends release+press for each auto-repeat: keep the press,
+               flagged as a repeat, and drop the release. */
+            if (XEventsQueued(xd, QueuedAfterReading)) {
+                XEvent next;
+                XPeekEvent(xd, &next);
+                if (next.type == KeyPress && next.xkey.time == ev->xkey.time &&
+                    next.xkey.keycode == ev->xkey.keycode) {
+                    XNextEvent(xd, &next);
+                    on_key(&next.xkey, 1, 1);
+                    break;
+                }
+            }
+            on_key(&ev->xkey, 0, 0);
+            break;
+        }
+        case ButtonPress:
+        case ButtonRelease: {
+            last_time = ev->xbutton.time;
+            unsigned b = ev->xbutton.button;
+            e.x = ev->xbutton.x;
+            e.y = ev->xbutton.y;
+            if (b == Button4 || b == Button5) {
+                if (ev->type == ButtonRelease) break;
+                e.kind = EV_SCROLL;
+                e.dy = b == Button4 ? 1 : -1;
+                push(e);
+                break;
+            }
+            if (b != Button1 && b != Button2 && b != Button3) break;
+            e.kind = EV_MOUSE;
+            e.button = b == Button1 ? 1 : b == Button3 ? 2 : 3;
+            e.pressed = ev->type == ButtonPress;
+            push(e);
+            break;
+        }
+        case MotionNotify:
+            e.kind = EV_MOUSE;
+            e.x = ev->xmotion.x;
+            e.y = ev->xmotion.y;
+            push(e);
+            break;
+        case ConfigureNotify:
+            if (ev->xconfigure.width != pw || ev->xconfigure.height != ph) {
+                if (ev->xconfigure.width <= 0 || ev->xconfigure.height <= 0) break;
+                if (!resize_to(ev->xconfigure.width, ev->xconfigure.height)) { quit_asked = 1; break; }
+                e.kind = EV_RESIZE;
+                e.w = pw;
+                e.h = ph;
+                push(e);
+            }
+            break;
+        case Expose:
+            whole_dirty = 1;
+            break;
+        case FocusIn:
+        case FocusOut:
+            if (xic) { if (ev->type == FocusIn) XSetICFocus(xic); else XUnsetICFocus(xic); }
+            e.kind = EV_FOCUS;
+            e.gained = ev->type == FocusIn;
+            push(e);
+            break;
+        case ClientMessage:
+            if ((Atom)ev->xclient.data.l[0] == a_delete) {
+                e.kind = EV_QUIT;
+                push(e);
+                quit_asked = 1;
+            }
+            break;
+        case SelectionRequest:
+            answer_selection(&ev->xselectionrequest);
+            break;
+        case SelectionClear:
+            clip_owned = 0;
+            break;
+        case SelectionNotify:
+            got_selection(&ev->xselection);
+            break;
+        default:
+            break;
+    }
+}
+
+int64_t freak_ui_poll_events(int64_t handle) {
+    (void)handle;
+    if (!xd) return -1;
+    evn = 0;
+    /* wait out the rest of the frame, waking early for input */
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long spent = (now.tv_sec - last_poll.tv_sec) * 1000000000L + (now.tv_nsec - last_poll.tv_nsec);
+    if (spent < X_FRAME_NS && !XPending(xd)) {
+        int fd = ConnectionNumber(xd);
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(fd, &fds);
+        struct timeval tv = {0, (X_FRAME_NS - spent) / 1000};
+        select(fd + 1, &fds, NULL, NULL, &tv);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &last_poll);
+    while (XPending(xd)) {
+        XEvent ev;
+        XNextEvent(xd, &ev);
+        if (XFilterEvent(&ev, None)) continue;
+        on_event(&ev);
+    }
+    if (quit_asked) return -1;
+    return evn;
+}
+
+void freak_ui_begin_frame(int64_t handle) { (void)handle; reset_clip(); }
+
+void freak_ui_end_frame(int64_t handle) {
+    (void)handle;
+    if (!xd || !xi) return;
+    if (whole_dirty) {
+        XPutImage(xd, xw, xgc, xi, 0, 0, 0, 0, (unsigned)pw, (unsigned)ph);
+        whole_dirty = 0;
+    } else if (dl < dr && dt < db) {
+        XPutImage(xd, xw, xgc, xi, (int)dl, (int)dt, (int)dl, (int)dt, (unsigned)(dr - dl), (unsigned)(db - dt));
+    }
+    dl = dr = dt = db = 0;
+    XFlush(xd);
+}
+
+void freak_ui_set_clip(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h) {
+    (void)handle;
+    cl = x < 0 ? 0 : x; ct = y < 0 ? 0 : y;
+    cr = x + w > pw ? pw : x + w; cb = y + h > ph ? ph : y + h;
+}
+void freak_ui_reset_clip(int64_t handle) { (void)handle; reset_clip(); }
+
+void freak_ui_draw_pixels_buffer(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h, int64_t pixels) {
+    (void)handle;
+    int64_t length = 0;
+    const uint8_t* data = freak_byte_buffer_view(pixels, &length);
+    if (!px || !data || w <= 0 || h <= 0 || length / 4 / w < h) return;
+    int64_t l = x < cl ? cl : x, r = x + w > cr ? cr : x + w;
+    int64_t t = y < ct ? ct : y, b = y + h > cb ? cb : y + h;
+    if (l >= r || t >= b) return;
+    for (int64_t row = t; row < b; ++row) {
+        const uint8_t* s = data + ((row - y) * w + (l - x)) * 4;
+        uint32_t* d = px + row * pw + l;
+        for (int64_t col = l; col < r; ++col, s += 4)
+            *d++ = ((uint32_t)s[0] << 16) | ((uint32_t)s[1] << 8) | s[2];
+    }
+    mark(l, t, r, b);
+}
+
+/* Same rules as the Win32 backend: source cut to the window, destination to
+   the window and the clip, rows walked away from the destination. */
+void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy) {
+    (void)handle;
+    if (!px || w <= 0 || h <= 0) return;
+    if (dx <= -pw || dx >= pw || dy <= -ph || dy >= ph) return;
+    int64_t sl = x < 0 ? 0 : x, st = y < 0 ? 0 : y;
+    int64_t sr = x > pw - w ? pw : x + w, sb = y > ph - h ? ph : y + h;
+    if (sl >= sr || st >= sb) return;
+    int64_t l = sl + dx, t = st + dy, r = sr + dx, b = sb + dy;
+    if (l < cl) l = cl;
+    if (t < ct) t = ct;
+    if (r > cr) r = cr;
+    if (b > cb) b = cb;
+    if (l >= r || t >= b) return;
+    for (int64_t i = 0; i < b - t; ++i) {
+        int64_t row = dy > 0 ? b - 1 - i : t + i;
+        memmove(px + row * pw + l, px + (row - dy) * pw + (l - dx), (size_t)(r - l) * 4);
+    }
+    mark(l, t, r, b);
+}
+
+#define X_FIELD(name, field) \
+    int64_t freak_ui_event_##name(int64_t i) { return i >= 0 && i < evn ? evs[i].field : 0; }
+X_FIELD(kind, kind)
+X_FIELD(key, key)
+X_FIELD(pressed, pressed)
+X_FIELD(repeat, repeat)
+X_FIELD(character, ch)
+X_FIELD(mouse_x, x)
+X_FIELD(mouse_y, y)
+X_FIELD(button, button)
+X_FIELD(scroll_dy, dy)
+X_FIELD(gained, gained)
+int64_t freak_ui_event_width(int64_t i) { return i >= 0 && i < evn && evs[i].w ? evs[i].w : pw; }
+int64_t freak_ui_event_height(int64_t i) { return i >= 0 && i < evn && evs[i].h ? evs[i].h : ph; }
+int64_t freak_ui_get_width(int64_t handle) { (void)handle; return pw; }
+int64_t freak_ui_get_height(int64_t handle) { (void)handle; return ph; }
+
+void freak_ui_fill_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h,
+                        int64_t r, int64_t g, int64_t b, int64_t a) {
+    (void)handle; (void)a;
+    if (!px) return;
+    uint32_t c = (uint32_t)(((r & 255) << 16) | ((g & 255) << 8) | (b & 255));
+    int64_t l = x < cl ? cl : x, rr = x + w > cr ? cr : x + w;
+    int64_t t = y < ct ? ct : y, bb = y + h > cb ? cb : y + h;
+    if (l >= rr || t >= bb) return;
+    for (int64_t row = t; row < bb; ++row)
+        for (int64_t col = l; col < rr; ++col) px[row * pw + col] = c;
+    mark(l, t, rr, bb);
+}
+void freak_ui_clear(int64_t handle, int64_t r, int64_t g, int64_t b, int64_t a) {
+    freak_ui_fill_rect(handle, 0, 0, pw, ph, r, g, b, a);
+}
+void freak_ui_stroke_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h,
+                          int64_t r, int64_t g, int64_t b, int64_t a, int64_t t) {
+    freak_ui_fill_rect(handle, x, y, w, t, r, g, b, a);
+    freak_ui_fill_rect(handle, x, y + h - t, w, t, r, g, b, a);
+    freak_ui_fill_rect(handle, x, y, t, h, r, g, b, a);
+    freak_ui_fill_rect(handle, x + w - t, y, t, h, r, g, b, a);
+}
+void freak_ui_fill_circle(int64_t handle, int64_t cx, int64_t cy, int64_t radius,
+                          int64_t r, int64_t g, int64_t b, int64_t a) {
+    freak_ui_fill_rect(handle, cx - radius, cy - radius, radius * 2, radius * 2, r, g, b, a);
+}
+/* Sortie paints everything with sumi pixels; cockpit's own line and text
+   calls are only stand-ins here. */
+void freak_ui_draw_line(int64_t handle, int64_t x1, int64_t y1, int64_t x2, int64_t y2,
+                        int64_t r, int64_t g, int64_t b, int64_t a, int64_t t) {
+    (void)handle; (void)x1; (void)y1; (void)x2; (void)y2; (void)r; (void)g; (void)b; (void)a; (void)t;
+}
+int64_t freak_ui_draw_text_word(int64_t handle, freak_word text, int64_t x, int64_t y, int64_t r, int64_t g,
+                                int64_t b, int64_t size, int64_t bold, int64_t italic) {
+    (void)handle; (void)text; (void)x; (void)y; (void)r; (void)g; (void)b; (void)bold; (void)italic;
+    return size / 2;
+}
+int64_t freak_ui_measure_text_word(freak_word text, int64_t size, int64_t bold, int64_t italic) {
+    (void)text; (void)bold; (void)italic;
+    return (size + 1) / 2;
+}
+
+/* ── clipboard, for the host program (load="freakui_x11") ─────────────── */
+
+/* Offers text (NUL-terminated UTF-8) on the CLIPBOARD selection. */
+int64_t freak_x11_clip_set(const char* text) {
+    if (!xd || !text) return 0;
+    size_t n = strlen(text);
+    char* copy = malloc(n + 1);
+    if (!copy) return 0;
+    memcpy(copy, text, n + 1);
+    free(clip_mine);
+    clip_mine = copy;
+    clip_mine_len = n;
+    XSetSelectionOwner(xd, a_clip, xw, last_time ? last_time : CurrentTime);
+    clip_owned = XGetSelectionOwner(xd, a_clip) == xw;
+    XFlush(xd);
+    return clip_owned;
+}
+
+/* Asks for the clipboard. The answer comes through later poll_events
+   calls: watch freak_x11_clip_state (2 ready, -1 nothing, 1 waiting). */
+int64_t freak_x11_clip_request(void) {
+    if (!xd) return -1;
+    if (clip_owned) {
+        free(clip_got);
+        clip_got = malloc(clip_mine_len + 1);
+        if (!clip_got) { clip_state = -1; return clip_state; }
+        memcpy(clip_got, clip_mine, clip_mine_len + 1);
+        clip_state = 2;
+        return clip_state;
+    }
+    if (XGetSelectionOwner(xd, a_clip) == None) { clip_state = -1; return clip_state; }
+    XDeleteProperty(xd, xw, a_prop);
+    XConvertSelection(xd, a_clip, a_utf8, a_prop, xw, last_time ? last_time : CurrentTime);
+    XFlush(xd);
+    clip_state = 1;
+    return clip_state;
+}
+
+int64_t freak_x11_clip_state(void) { return clip_state; }
+
+/* The text that arrived (borrowed; valid until the next request). */
+const char* freak_x11_clip_text(void) {
+    clip_state = 0;
+    return clip_got ? clip_got : "";
+}
