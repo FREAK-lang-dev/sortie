@@ -5,5 +5,3 @@ hangar_modules/
 dist/
 *.fk.c
 *.fk.ll
-*.fk.c
-*.fk.ll
