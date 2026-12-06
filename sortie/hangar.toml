@@ -13,6 +13,9 @@ app = "src/app.fk"
 
 [exports]
 sortie_run = "app::sortie_run"
+sortie_begin = "app::sortie_begin"
+sortie_step = "app::sortie_step"
+sortie_end = "app::sortie_end"
 sortie_open_root = "app::sortie_open_root"
 sh_load = "shiranui::sh_load"
 sh_text = "shiranui::sh_text"

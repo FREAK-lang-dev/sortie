@@ -65,6 +65,8 @@ task iro_color(kind: int) -> int {
 pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800]
 -- [clipboard, status message]
 pilot mut ap_w: List<word> = ["", ""]
+-- the window, kept between sortie_step calls
+pilot mut ap_cockpit: List<Cockpit> = []
 
 -- open tabs
 pilot mut tb_path: List<word> = []
@@ -289,6 +291,13 @@ task close_tab(i: int) -> void {
 task clip_set(text: word) -> void { ap_w[0] = text }
 task clip_get() -> word { give back ap_w[0] }
 
+task paste_text(text: word) -> void {
+    if text == "" { give back }
+    sh_break_group()
+    sh_insert_text(text)
+    sh_break_group()
+}
+
 -- ── input ───────────────────────────────────────────────────────────────
 
 task ctrl() -> bool { give back ap[18] % 2 == 1 }
@@ -409,12 +418,7 @@ task key_command(key: int) -> bool {
             sh_break_group()
         }
     } else if key == 22 {
-        pilot text = clip_get()
-        if text != "" {
-            sh_break_group()
-            sh_insert_text(text)
-            sh_break_group()
-        }
+        paste_text(clip_get())
     } else if key == 26 {
         if s { pilot r = sh_redo() } else { pilot u = sh_undo() }
     } else if key == 25 {
@@ -933,8 +937,22 @@ task sortie_frame(p: Cockpit) -> bool {
     give back true
 }
 
--- Opens Sortie on a folder (or on a file and its folder).
+-- Opens Sortie on a folder (or on a file and its folder) and runs it
+-- until the window closes.
 task sortie_run(target: word) -> void {
+    sortie_begin(target)
+    repeat while sortie_step() { }
+    sortie_end()
+}
+
+-- The same in steps, for a host that does work between frames:
+-- sortie_begin, then sortie_step until it says false,
+-- then sortie_end.
+task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
+
+task sortie_end() -> void { sumi_land(ap_cockpit[0]) }
+
+task sortie_begin(target: word) -> void {
     pilot mut root = target
     pilot mut file = ""
     if tree_kind_of(target) == 1 {
@@ -948,6 +966,5 @@ task sortie_run(target: word) -> void {
     if ap[14] < 1 { ap[14] = 8 }
     tree_set_root(root)
     if file != "" { pilot opened = sortie_open_file(file) }
-    repeat while sortie_frame(p) { }
-    sumi_land(p)
+    ap_cockpit.push(p)
 }
