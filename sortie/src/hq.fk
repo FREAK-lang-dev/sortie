@@ -270,6 +270,8 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
         if slot == 0 {
             hq_push_line(0, "Sortie can't find the freak command.")
             hq_push_line(0, "Install FREAK (https://freaklang.dev), or point SORTIE_FREAK at freak" + hq_exe_suffix() + ", then try again.")
+        } else {
+            hq_check_failed("Sortie can't find the freak command, so nothing was checked.")
         }
         give back false
     }
@@ -304,13 +306,27 @@ task hq_finish(slot: int) -> void {
     hq_tail_err[slot] = ""
     hq_status[slot] = process::command_status(t)
     hq_exit[slot] = process::command_exit_code(t)
-    if hq_status[slot] == 3 or hq_status[slot] == 8 {
-        hq_push_line(slot, "Couldn't start " + hq_exe[0] + ": " + process::command_error(t))
-    }
+    pilot failed = hq_status[slot] == 3 or hq_status[slot] == 8
+    pilot why = "Couldn't start " + hq_exe[0] + ": " + process::command_error(t)
+    if failed { hq_push_line(slot, why) }
     process::command_release(t)
     hq_live[slot] = 0
     hq_t1[slot] = hq_now()
-    if slot == 1 { hq_merge_problems(hq_check_file[0], hq_check_lines, hq_cwd[1]) }
+    if slot == 1 {
+        if failed { hq_check_failed(why) }
+        else { hq_merge_problems(hq_check_file[0], hq_check_lines, hq_cwd[1]) }
+    }
+}
+
+-- A check that never ran shows up as a problem, so an empty list can't be
+-- mistaken for a clean file.
+task hq_check_failed(why: word) -> void {
+    pilot mut none: List<word> = []
+    hq_merge_problems(hq_check_file[0], none, hq_cwd[1])
+    pr_path.push("")
+    pr_line.push(0)
+    pr_msg.push("freak check didn't run: " + why)
+    pr_sev.push(1)
 }
 
 -- Moves running jobs along. Gives back true when something changed (new
