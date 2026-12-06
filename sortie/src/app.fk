@@ -36,6 +36,7 @@ fixed pilot C_HOVER = 0x1A1B27
 fixed pilot C_PICK = 0x26283E
 fixed pilot C_GUIDE = 0x23253A
 fixed pilot C_MATCH = 0x34375A
+fixed pilot C_WORD = 0x262940
 
 task iro_color(kind: int) -> int {
     if kind == 1 { give back 0xFF79C6 }
@@ -882,6 +883,46 @@ task paint_bracket_box(i: int, line: word, tx: int, y: int) -> void {
     if i == bm[6] { sumi_rect(tx + sh_cells(line, bm[7]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
 }
 
+-- ── occurrences of the word under the cursor ───────────────────────────
+
+task ident_byte(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+-- The identifier the cursor touches ("" when none, or a selection is up).
+task word_at_cursor() -> word {
+    if sh_has_selection() { give back "" }
+    pilot line = sh_line(sh_cursor_line())
+    pilot c = sh_cursor_col()
+    pilot mut a = c
+    repeat while a > 0 and ident_byte(line.byte_at(a - 1)) { a -= 1 }
+    pilot mut b = c
+    repeat while b < line.length() and ident_byte(line.byte_at(b)) { b += 1 }
+    if b - a < 2 { give back "" }
+    give back line.substring(a, b - a)
+}
+
+-- Soft boxes behind every whole-word copy of w on a line.
+task paint_word_boxes(line: word, w: word, tx: int, y: int) -> void {
+    pilot n = w.length()
+    if n == 0 or line.length() < n or not line.contains(w) { give back }
+    pilot cw = cell_w()
+    pilot first = w.byte_at(0)
+    pilot mut i = 0
+    repeat while i + n <= line.length() {
+        pilot mut hit = line.byte_at(i) == first
+        if hit and i > 0 and ident_byte(line.byte_at(i - 1)) { hit = false }
+        if hit and i + n < line.length() and ident_byte(line.byte_at(i + n)) { hit = false }
+        if hit { hit = line.substring(i, n) == w }
+        if hit {
+            sumi_rect(tx + sh_cells(line, i) * cw, y + 2, n * cw, LH - 4, 3, C_WORD, 255)
+            i += n
+        } else {
+            i += 1
+        }
+    }
+}
+
 -- One line of code: indent guides, then the coloured tokens (FREAK files)
 -- or the whole line as plain text.
 task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
@@ -940,6 +981,7 @@ task paint_editor() -> void {
     pilot sel = sh_selection()
     pilot freak = tab_is_freak()
     find_bracket_match(freak)
+    pilot here_word = word_at_cursor()
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -959,6 +1001,7 @@ task paint_editor() -> void {
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
+        paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
         if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
