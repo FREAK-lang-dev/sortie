@@ -1214,7 +1214,9 @@ task canon(p: word) -> word {
     pilot mut out = p
     if fs::result_ok(t) { out = fs::result_word(t) }
     fs::result_release(t)
-    if out.starts_with("\\\\?\\") { out = out.substring(4, out.length() - 4) }
+    -- \\?\C:\x -> C:\x, and \\?\UNC\server\share -> \\server\share
+    if out.starts_with("\\\\?\\UNC\\") { out = "\\\\" + out.substring(8, out.length() - 8) }
+    else if out.starts_with("\\\\?\\") { out = out.substring(4, out.length() - 4) }
     give back out
 }
 
