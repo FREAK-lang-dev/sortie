@@ -3,3 +3,7 @@ hangar.lock
 hangar_modules/
 *.ppm
 dist/
+*.fk.c
+*.fk.ll
+*.fk.c
+*.fk.ll
