@@ -4,9 +4,6 @@
 *.fk linguist-language=swift
 *.fk linguist-detectable=true
 
-# Glyph atlases baked by sumi/tools/bake_fonts.py: data, not code.
-sumi/src/glyphs.fk linguist-generated=true
-
 # C the FREAK compiler writes next to a build (never commit these).
 *.fk.c linguist-generated=true
 *.fk.ll linguist-generated=true

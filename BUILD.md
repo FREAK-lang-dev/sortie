@@ -2,14 +2,9 @@
 
 Sortie needs a FREAK 0.16 toolchain from Freak-lang `main` (with PR #429, which
 lets the window app's own `src/main.fk` declare the Win32 clipboard `extern`
-blocks) plus a few runtime patches that haven't landed upstream yet, and a clone of Freak-lang next to
-this repo (the packages use `../../Freak-lang/packages/cockpit`, cockpit 0.4).
-
-```
-GitHub/
-  Freak-lang/   <- main
-  sortie/       <- this repo
-```
+blocks) plus a few runtime patches that haven't landed upstream yet. cockpit
+0.4 and sumi 0.1 come from Hangar; cockpit-sumi stays in this repo until a
+FREAK release has `ui::move_pixels`.
 
 ## Toolchain patches (`patches/`)
 

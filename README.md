@@ -26,7 +26,6 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 |---|---|
 | `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/app.fk` (the app) |
 | `sortie/examples/window/` | the executable (`src/main.fk`), headless scripts `tour.txt` / `big.txt` |
-| `sumi/` | the painter, forked from Mado's sumi with monospace atlases |
 | `cockpit-sumi/` | cockpit window + sumi ink, with raw key/mouse events for the editor |
 | `patches/` | runtime patches the toolchain needs (see BUILD.md) |
 
@@ -39,6 +38,6 @@ Tests: `cd sortie && freak test`.
 
 ## Fonts
 
-sumi bakes glyph atlases from Inter and JetBrains Mono, both under the SIL
-Open Font License 1.1 (https://openfontlicense.org). The atlases in
-`sumi/src/glyphs.fk` are derived from those fonts and stay under the OFL.
+Sortie paints with **sumi** (on Hangar, `sumi = "^0.1.0"`), which bakes
+glyph atlases from Inter and JetBrains Mono, both under the SIL Open Font
+License 1.1 (https://openfontlicense.org).
