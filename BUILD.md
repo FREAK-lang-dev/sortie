@@ -1,7 +1,7 @@
 # Building Sortie
 
 Sortie needs a FREAK 0.16 toolchain from Freak-lang `main` (with PR #429, which
-lets the window app's own `src/main.fk` declare the Win32 clipboard `extern`
+lets the window app's own `src/main.fk` declare the clipboard `extern`
 blocks) plus a few runtime patches that haven't landed upstream yet. cockpit
 0.4 and sumi 0.1 come from Hangar; cockpit-sumi stays in this repo until a
 FREAK release has `ui::move_pixels`.
@@ -16,6 +16,23 @@ FREAK release has `ui::move_pixels`.
 
 0000 changes the compiler, so build a toolchain from the patched Freak-lang;
 0001/0002 patch the runtime folder of that toolchain.
+
+## Linux (X11)
+
+FREAK 0.16's runtime has no Linux window, so Sortie brings one:
+`tools/linux/ui_x11.c` implements the `freak_ui_*` calls on Xlib (a pixel
+buffer sent with `XPutImage`, keys, mouse, resize, and the CLIPBOARD
+selection). Build it as a shared library and link it in:
+
+```
+cc -shared -fPIC -O2 -I$FREAK_HOME/runtime tools/linux/ui_x11.c -lX11 -o <dir>/libfreakui_x11.so
+cd sortie/examples/window
+freak build src/main.fk --c --link=freakui_x11 --link=X11 --lib-dir=<dir>
+```
+
+`tools/pack-linux.sh` does both and makes `sortie-linux-x64-preview.tar.gz`
+(the binary finds the `.so` next to itself). Needs the X11 headers
+(`libx11-dev` / `libX11-devel`). Test without a desktop under `Xvfb`.
 
 ## Linux, headless (screenshots and timings)
 
