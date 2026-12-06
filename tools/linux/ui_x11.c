@@ -277,6 +277,28 @@ static int trap_end(void) {
     return trapped_error;
 }
 
+/* STRING is ISO Latin-1 (ICCCM): characters past U+00FF become '?'.
+   The caller frees the result. */
+static unsigned char* to_latin1(const char* text, size_t len, size_t* out_len) {
+    unsigned char* out = malloc(len + 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < len;) {
+        unsigned char b = (unsigned char)text[i];
+        unsigned cp;
+        size_t width;
+        if (b < 0x80) { cp = b; width = 1; }
+        else if ((b & 0xE0) == 0xC0 && i + 1 < len) { cp = ((b & 0x1Fu) << 6) | (text[i + 1] & 0x3Fu); width = 2; }
+        else if ((b & 0xF0) == 0xE0) { cp = 0x100; width = 3; }
+        else if ((b & 0xF8) == 0xF0) { cp = 0x100; width = 4; }
+        else { cp = '?'; width = 1; }
+        out[o++] = cp < 0x100 ? (unsigned char)cp : '?';
+        i += width;
+    }
+    *out_len = o;
+    return out;
+}
+
 static void answer_selection(XSelectionRequestEvent* r) {
     XSelectionEvent s;
     memset(&s, 0, sizeof s);
@@ -298,10 +320,19 @@ static void answer_selection(XSelectionRequestEvent* r) {
         if (!units) units = XMaxRequestSize(xd);
         size_t room = (size_t)units * 4 - 256;
         if (clip_mine_len <= room) {
-            Atom type = r->target == a_text ? a_utf8 : r->target;
-            XChangeProperty(xd, r->requestor, prop, type, 8, PropModeReplace, (unsigned char*)clip_mine,
-                            (int)clip_mine_len);
-            s.property = prop;
+            if (r->target == XA_STRING) {
+                size_t n = 0;
+                unsigned char* latin = to_latin1(clip_mine, clip_mine_len, &n);
+                if (latin) {
+                    XChangeProperty(xd, r->requestor, prop, XA_STRING, 8, PropModeReplace, latin, (int)n);
+                    free(latin);
+                    s.property = prop;
+                }
+            } else {
+                XChangeProperty(xd, r->requestor, prop, a_utf8, 8, PropModeReplace, (unsigned char*)clip_mine,
+                                (int)clip_mine_len);
+                s.property = prop;
+            }
         }
     }
     XSendEvent(xd, r->requestor, False, 0, (XEvent*)&s);
