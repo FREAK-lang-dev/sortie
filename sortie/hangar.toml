@@ -44,8 +44,8 @@ iro_kind_name = "iro::iro_kind_name"
 iro_brackets = "iro::iro_brackets"
 
 [dependencies]
-cockpit = { path = "../../Freak-lang/packages/cockpit" }
-sumi = { path = "../sumi" }
+cockpit = "^0.4.0"
+sumi = "^0.1.0"
 cockpit-sumi = { path = "../cockpit-sumi" }
 
 [tests]
