@@ -1,9 +1,138 @@
 -- Sortie in a window. Pass a folder (or a file) to open; default is the
 -- current folder.
-use sortie::{sortie_run}
+--
+-- On Windows this host also connects Sortie to the system clipboard:
+-- Sortie hands over what it copies, and asks for text on Ctrl+V. Hangar
+-- package modules can't declare extern blocks yet, so the Win32 calls live
+-- here. load= resolves them on first use, so other platforms never touch
+-- them and keep Sortie's own clipboard.
+use std::ffi
+use sortie::{sortie_begin, sortie_step, sortie_end, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
+
+extern [C, load="user32"] {
+    task OpenClipboard(owner: *mut c_void) -> c_int
+    task CloseClipboard() -> c_int
+    task EmptyClipboard() -> c_int
+    task GetClipboardData(format: c_uint) -> *mut c_void
+    task SetClipboardData(format: c_uint, data: *mut c_void) -> *mut c_void
+}
+
+extern [C, load="kernel32"] {
+    task GlobalAlloc(flags: c_uint, bytes: usize) -> *mut c_void
+    task GlobalLock(mem: *mut c_void) -> *mut c_void
+    task GlobalUnlock(mem: *mut c_void) -> c_int
+    task GlobalFree(mem: *mut c_void) -> *mut c_void
+}
+
+-- Win32 clipboard format for UTF-16 text, and GlobalAlloc's movable flag
+-- (the clipboard requires movable memory).
+fixed pilot CF_UNICODETEXT = 13
+fixed pilot GMEM_MOVEABLE = 2
+
+task on_windows() -> bool { give back process::env("OS") == "Windows_NT" }
+
+-- UTF-8 word -> UTF-16 code units, with \n written as \r\n.
+task utf16_units(text: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = text.length()
+    pilot mut i = 0
+    repeat while i < n {
+        pilot b = text.byte_at(i)
+        pilot mut cp = b
+        pilot mut len = 1
+        if b >= 240 and i + 3 < n {
+            cp = (b - 240) * 262144 + (text.byte_at(i + 1) - 128) * 4096 + (text.byte_at(i + 2) - 128) * 64 + (text.byte_at(i + 3) - 128)
+            len = 4
+        } else if b >= 224 and i + 2 < n {
+            cp = (b - 224) * 4096 + (text.byte_at(i + 1) - 128) * 64 + (text.byte_at(i + 2) - 128)
+            len = 3
+        } else if b >= 192 and i + 1 < n {
+            cp = (b - 192) * 64 + (text.byte_at(i + 1) - 128)
+            len = 2
+        }
+        if cp == 10 { out.push(13) }
+        if cp >= 65536 {
+            pilot v = cp - 65536
+            out.push(55296 + v / 1024)
+            out.push(56320 + v % 1024)
+        } else {
+            out.push(cp)
+        }
+        i += len
+    }
+    give back out
+}
+
+task clipboard_write(text: word) -> void {
+    pilot units = utf16_units(text)
+    pilot mem = GlobalAlloc(GMEM_MOVEABLE, (units.length() + 1) * 2)
+    if mem == 0 { give back }
+    pilot p = GlobalLock(mem)
+    if p == 0 {
+        pilot freed = GlobalFree(mem)
+        give back
+    }
+    for each i in 0..units.length() { ffi::write_u16(p + i * 2, units[i]) }
+    ffi::write_u16(p + units.length() * 2, 0)
+    pilot unlocked = GlobalUnlock(mem)
+    if OpenClipboard(0) == 0 {
+        pilot freed = GlobalFree(mem)
+        give back
+    }
+    pilot emptied = EmptyClipboard()
+    -- on success the clipboard owns mem; on failure it is still ours
+    if SetClipboardData(CF_UNICODETEXT, mem) == 0 { pilot freed = GlobalFree(mem) }
+    pilot closed = CloseClipboard()
+}
+
+task clipboard_read() -> word {
+    if OpenClipboard(0) == 0 { give back "" }
+    pilot mut out = ""
+    pilot mem = GetClipboardData(CF_UNICODETEXT)
+    if mem != 0 {
+        pilot p = GlobalLock(mem)
+        if p != 0 {
+            pilot mut piece = ""
+            pilot mut i = 0
+            pilot mut u = ffi::read_u16(p)
+            repeat while u != 0 {
+                pilot mut cp = u
+                if u >= 55296 and u < 56320 {
+                    pilot lo = ffi::read_u16(p + (i + 1) * 2)
+                    if lo >= 56320 and lo < 57344 {
+                        cp = 65536 + (u - 55296) * 1024 + (lo - 56320)
+                        i += 1
+                    }
+                }
+                piece = piece + char_to_word(cp)
+                -- keep the concatenations short on big pastes
+                if piece.length() > 4096 {
+                    out = out + piece
+                    piece = ""
+                }
+                i += 1
+                u = ffi::read_u16(p + i * 2)
+            }
+            out = out + piece
+            pilot unlocked = GlobalUnlock(mem)
+        }
+    }
+    pilot closed = CloseClipboard()
+    give back out
+}
 
 task main() {
     pilot mut target = "."
     if process::args_count() > 1 { target = process::arg(1) }
-    sortie_run(target)
+    pilot system_clipboard = on_windows()
+    sortie_begin(target)
+    sortie_clip_host(system_clipboard)
+    repeat while sortie_step() {
+        if system_clipboard {
+            pilot copied = sortie_clip_outbox()
+            if copied != "" { clipboard_write(copied) }
+            if sortie_clip_paste_wanted() { sortie_clip_paste(clipboard_read()) }
+        }
+    }
+    sortie_end()
 }
