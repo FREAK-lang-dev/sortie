@@ -27,12 +27,24 @@ task t2() -> void {
     test_assert_int("second overlapping match", 3, over[1])
 }
 
--- the index skips package caches
+-- the index skips package caches (the test makes and removes its own tree)
 task t3() -> void {
-    scout_index("/tmp/sct")
+    pilot root = "/tmp/sortie-scout-test"
+    pilot dirs: List<word> = ["", "/a", "/a/deep", "/b", "/hangar_modules", "/hangar_modules/x", "/.git"]
+    for each i in 0..dirs.length() { fs::make_dir(root + dirs[i]) }
+    pilot files: List<word> = ["/a/deep/app.fk", "/a/notes.txt", "/b/main.fk", "/README.md", "/hangar_modules/x/app.fk", "/.git/app.fk"]
+    for each j in 0..files.length() { fs::write(root + files[j], "x") }
+    scout_index(root)
     test_assert_int("four files", 4, scout_count())
     pilot best = scout_best("app", 5)
     test_assert_word("best match", "a/deep/app.fk", scout_rel(best[0]))
+    for each k in 0..files.length() { pilot gone = fs::delete(root + files[k]) }
+    pilot mut d = dirs.length() - 1
+    repeat while d >= 0 {
+        pilot t = fs::rmdir_checked(root + dirs[d])
+        fs::result_release(t)
+        d -= 1
+    }
 }
 
 task main() {
