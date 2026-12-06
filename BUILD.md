@@ -13,9 +13,10 @@ FREAK release has `ui::move_pixels`.
 | `0000-ui-move-pixels.patch` | Freak-lang repo root (`git am`) | `ui::move_pixels`, used to scroll by moving pixels |
 | `0001-mingw-argv.patch` | `runtime/freak_runtime.c` (`patch -p1`) | command-line args when cross-compiling with mingw |
 | `0002-win32-...patch` | `runtime/ui/win32_backend.c` (`patch -p1`) | Direct3D 11 present, Home/End/PgUp/PgDn key codes 62-65, mouse capture while dragging, signed mouse coords |
+| `0003-win32-child-processes-without-console-window.patch` | `runtime/freak_v35_process.inc` (`patch -p1`) | Sortie.exe has no console, so each `freak check` / `freak run` it starts would flash a console window; children get `CREATE_NO_WINDOW` when the parent has no console |
 
 0000 changes the compiler, so build a toolchain from the patched Freak-lang;
-0001/0002 patch the runtime folder of that toolchain.
+0001-0003 patch the runtime folder of that toolchain.
 
 ## Linux (X11)
 
