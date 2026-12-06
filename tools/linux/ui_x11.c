@@ -259,6 +259,24 @@ static void on_key(XKeyEvent* k, int pressed, int repeat) {
     if (n > 0) push_text(buf, n);
 }
 
+/* Replies to another program's clipboard request go to a window that
+   program owns and may already have destroyed. Xlib's default handler
+   would end Sortie on that BadWindow, so those calls run inside a trap
+   that notes the error and carries on. */
+static int trapped_error;
+static int (*default_error_handler)(Display*, XErrorEvent*);
+static int trap_handler(Display* d, XErrorEvent* e) { (void)d; trapped_error = e->error_code; return 0; }
+static void trap_begin(void) {
+    XSync(xd, False);
+    trapped_error = 0;
+    default_error_handler = XSetErrorHandler(trap_handler);
+}
+static int trap_end(void) {
+    XSync(xd, False);
+    XSetErrorHandler(default_error_handler);
+    return trapped_error;
+}
+
 static void answer_selection(XSelectionRequestEvent* r) {
     XSelectionEvent s;
     memset(&s, 0, sizeof s);
@@ -280,6 +298,12 @@ static void answer_selection(XSelectionRequestEvent* r) {
         s.property = prop;
     }
     XSendEvent(xd, r->requestor, False, 0, (XEvent*)&s);
+}
+
+static void answer_selection_safely(XSelectionRequestEvent* r) {
+    trap_begin();
+    answer_selection(r);
+    trap_end();
 }
 
 static void got_selection(XSelectionEvent* s) {
@@ -384,7 +408,7 @@ static void on_event(XEvent* ev) {
             }
             break;
         case SelectionRequest:
-            answer_selection(&ev->xselectionrequest);
+            answer_selection_safely(&ev->xselectionrequest);
             break;
         case SelectionClear:
             clip_owned = 0;
