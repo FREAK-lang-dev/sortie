@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -111,6 +111,52 @@ task t8() -> void {
     test_assert_int("a.fk's clean check clears it", 0, hq_problem_count())
 }
 
+-- polls until the output has a line equal to want (or ~5 s pass)
+task wait_line(want: word) -> bool {
+    repeat 500 times {
+        pilot changed = hq_poll()
+        for each i in 0..hq_line_count() {
+            if hq_line(i) == want { give back true }
+        }
+        time::sleep(10)
+    }
+    give back false
+}
+
+-- a run reads the input line; checks and builds read end of file at once
+task t9() -> void {
+    if hq_windows() { give back }
+    pilot script = "/tmp/sortie-hq-stdin-" + int_to_word(process::pid()) + ".sh"
+    fs::write(script, "#!/bin/sh\nprintf 'Name: '\nwhile read l; do echo \"got:$l\"; done\necho bye\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    pilot mut args: List<word> = ["run"]
+    test_assert("run starts", hq_start(0, 3, args, "/tmp"))
+    test_assert("input open while it runs", hq_input_open())
+    test_assert("the prompt shows before its newline", wait_line("Name: "))
+    test_assert("send", hq_send("Takeru"))
+    test_assert("echo after the prompt", wait_line("Name: Takeru"))
+    test_assert("the program got the line", wait_line("got:Takeru"))
+    hq_end_input()
+    test_assert("input closed", not hq_input_open())
+    test_assert("end of input ends the loop", wait_line("bye"))
+    repeat 500 times {
+        if hq_busy(0) {
+            pilot changed = hq_poll()
+            time::sleep(10)
+        }
+    }
+    test_assert("run finished", not hq_busy(0))
+    test_assert_int("exit 0", 0, hq_exit_of(0))
+    test_assert("no input after the run", not hq_send("late"))
+    -- a build gets end of file straight away instead of waiting
+    pilot mut build: List<word> = ["build"]
+    test_assert("build starts", hq_start(0, 2, build, "/tmp"))
+    test_assert("no input line for a build", not hq_input_open())
+    test_assert("build reads end of file", wait_line("Name: bye"))
+    fs::delete(script)
+}
+
 task main() {
     t1()
     t2()
@@ -120,4 +166,5 @@ task main() {
     t6()
     t7()
     t8()
+    t9()
 }
