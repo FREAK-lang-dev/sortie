@@ -8,10 +8,12 @@
 -- FREAK's process API has no stdin for children yet, so programs that read
 -- input see an empty stdin.
 
--- per slot: ticket (-1 idle), kind (1 check, 2 build, 3 run, 4 test),
+-- per slot: live (1 while a job runs), ticket (tickets are tagged values,
+-- negative as ints, so "live" says whether one is held), kind (1 check, 2 build, 3 run, 4 test),
 -- stdout bytes taken, stderr bytes taken, started ms, last read ms,
 -- finished ms (0 while running), exit code, status
-pilot mut hq_ticket: List<int> = [0 - 1, 0 - 1]
+pilot mut hq_live: List<int> = [0, 0]
+pilot mut hq_ticket: List<int> = [0, 0]
 pilot mut hq_kind: List<int> = [0, 0]
 pilot mut hq_out_n: List<int> = [0, 0]
 pilot mut hq_err_n: List<int> = [0, 0]
@@ -135,12 +137,27 @@ task hq_plain(line: word) -> word {
     give back parts.join("")
 }
 
+-- The freak CLI draws boxes and ticks; Sortie's code font has no such
+-- glyphs, so the output panel shows ASCII stand-ins.
+task hq_tidy(line: word) -> word {
+    pilot mut ascii = true
+    for each k in 0..line.length() {
+        if line.byte_at(k) >= 128 { ascii = false }
+    }
+    if ascii { give back line }
+    pilot from: List<word> = ["╭", "╮", "╰", "╯", "├", "┤", "─", "│", "✓", "✗", "✨", "⚡", "⚙", "▸", "☠", "—"]
+    pilot into: List<word> = ["+", "+", "+", "+", "+", "+", "-", "|", "ok", "x", "*", "*", "*", ">", "x", "-"]
+    pilot mut out = line
+    for each i in 0..from.length() { out = out.replace(from[i], into[i]) }
+    give back out
+}
+
 task hq_push_line(slot: int, line: word) -> void {
     if slot == 1 {
         hq_check_lines.push(line)
         give back
     }
-    hq_lines.push(line)
+    hq_lines.push(hq_tidy(line))
     hq_seen[0] = hq_seen[0] + 1
     if hq_lines.length() > HQ_KEEP + 1000 {
         pilot mut kept: List<word> = []
@@ -201,7 +218,7 @@ task hq_read_buf(slot: int, buf: ByteBuffer, is_err: bool) -> void {
 
 -- ── jobs ────────────────────────────────────────────────────────────────
 
-task hq_busy(slot: int) -> bool { give back hq_ticket[slot] >= 0 }
+task hq_busy(slot: int) -> bool { give back hq_live[slot] == 1 }
 task hq_kind_of(slot: int) -> int { give back hq_kind[slot] }
 task hq_label_of(slot: int) -> word { give back hq_label[slot] }
 task hq_exit_of(slot: int) -> int { give back hq_exit[slot] }
@@ -216,9 +233,8 @@ task hq_elapsed(slot: int) -> int {
 
 -- Stops a running job; its output so far stays.
 task hq_stop(slot: int) -> void {
-    pilot t = hq_ticket[slot]
-    if t < 0 { give back }
-    process::command_terminate(t)
+    if hq_live[slot] == 0 { give back }
+    process::command_terminate(hq_ticket[slot])
     hq_finish(slot)
     if slot == 0 { hq_push_line(0, "Stopped.") }
 }
@@ -226,10 +242,10 @@ task hq_stop(slot: int) -> void {
 -- Starts `freak <args>` in cwd. A job already in the slot is stopped first.
 -- Gives back false (with a line saying why) when freak can't be found.
 task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
-    if hq_ticket[slot] >= 0 {
+    if hq_live[slot] == 1 {
         process::command_terminate(hq_ticket[slot])
         process::command_release(hq_ticket[slot])
-        hq_ticket[slot] = 0 - 1
+        hq_live[slot] = 0
     }
     if slot == 0 { hq_lines.clear() } else { hq_check_lines.clear() }
     hq_tail_out[slot] = ""
@@ -261,6 +277,7 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     process::command_env(t, "FREAK_PLAIN", "1")
     pilot started = process::command_spawn(t, 0, HQ_LIMIT, HQ_LIMIT)
     hq_ticket[slot] = t
+    hq_live[slot] = 1
     hq_read_at[slot] = 0
     if slot == 0 {
         hq_push_line(0, "> " + hq_label[slot])
@@ -288,7 +305,7 @@ task hq_finish(slot: int) -> void {
         hq_push_line(slot, "Couldn't start " + hq_exe[0] + ": " + process::command_error(t))
     }
     process::command_release(t)
-    hq_ticket[slot] = 0 - 1
+    hq_live[slot] = 0
     hq_t1[slot] = hq_now()
     if slot == 1 { hq_set_problems(hq_check_lines, hq_cwd[1]) }
 }
@@ -299,7 +316,7 @@ task hq_poll() -> bool {
     pilot mut changed = false
     for each slot in 0..2 {
         pilot t = hq_ticket[slot]
-        if t >= 0 {
+        if hq_live[slot] == 1 {
             pilot st = process::command_poll(t)
             if st != 1 {
                 hq_finish(slot)
