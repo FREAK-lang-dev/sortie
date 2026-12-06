@@ -292,10 +292,17 @@ static void answer_selection(XSelectionRequestEvent* r) {
         XChangeProperty(xd, r->requestor, prop, XA_ATOM, 32, PropModeReplace, (unsigned char*)offer, 4);
         s.property = prop;
     } else if (clip_owned && (r->target == a_utf8 || r->target == XA_STRING || r->target == a_text)) {
-        Atom type = r->target == a_text ? a_utf8 : r->target;
-        XChangeProperty(xd, r->requestor, prop, type, 8, PropModeReplace, (unsigned char*)clip_mine,
-                        (int)clip_mine_len);
-        s.property = prop;
+        /* One request can carry only so much; bigger copies are refused
+           (property None) instead of sent in INCR chunks. */
+        long units = XExtendedMaxRequestSize(xd);
+        if (!units) units = XMaxRequestSize(xd);
+        size_t room = (size_t)units * 4 - 256;
+        if (clip_mine_len <= room) {
+            Atom type = r->target == a_text ? a_utf8 : r->target;
+            XChangeProperty(xd, r->requestor, prop, type, 8, PropModeReplace, (unsigned char*)clip_mine,
+                            (int)clip_mine_len);
+            s.property = prop;
+        }
     }
     XSendEvent(xd, r->requestor, False, 0, (XEvent*)&s);
 }
