@@ -1,0 +1,706 @@
+-- sortie::shiranui: the editor core (one buffer at a time).
+--
+-- Lines are words, columns are byte offsets into a line and always sit on a
+-- UTF-8 boundary. Screen columns ("cells") count code points, a tab moves to
+-- the next multiple of 4. Every change goes through sh_raw_insert and
+-- sh_raw_delete, which record undo steps tagged with the buffer's tab id, so
+-- one undo stack serves every open file.
+
+-- The text of the active buffer.
+pilot mut sh_lines: List<word> = [""]
+-- [cursor line, cursor col, anchor line, anchor col, wanted cell column for
+--  up/down (-1 = take it from the cursor)]
+pilot mut sh_cur: List<int> = [0, 0, 0, 0, 0 - 1]
+-- [dirty, undo group, tab id, last edit was typing (1), change count]
+pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0]
+-- end position of the last raw insert
+pilot mut sh_ret: List<int> = [0, 0]
+-- undo and redo records, 7 ints each: tab, group, kind (1 inserted, 2
+-- deleted), l1, c1, l2, c2; the text goes in the matching *_text list
+pilot mut sh_u: List<int> = []
+pilot mut sh_ut: List<word> = []
+pilot mut sh_r: List<int> = []
+pilot mut sh_rt: List<word> = []
+
+fixed pilot SH_TAB = 4
+
+-- ── loading and reading ─────────────────────────────────────────────────
+
+-- Replaces the buffer with text (CR LF and lone CR become LF) for tab `tab`,
+-- starting a fresh undo history for it.
+task sh_load(text: word, tab: int) -> void {
+    sh_forget(tab)
+    sh_fill(text, tab)
+}
+
+task sh_fill(text: word, tab: int) -> void {
+    pilot clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    sh_lines.clear()
+    pilot parts = clean.split("\n")
+    for each i in 0..parts.length() { sh_lines.push(parts[i]) }
+    if sh_lines.length() == 0 { sh_lines.push("") }
+    sh_meta[2] = tab
+    sh_meta[0] = 0
+    sh_meta[3] = 0
+    sh_set_cursor(0, 0, false)
+}
+
+-- Switches to another tab's text without touching the dirty flag's meaning
+-- for that tab (the caller keeps it).
+task sh_adopt(text: word, tab: int, line: int, col: int, dirty: int) -> void {
+    sh_fill(text, tab)
+    sh_meta[0] = dirty
+    sh_set_cursor(line, col, false)
+}
+
+task sh_text() -> word { give back sh_lines.join("\n") }
+task sh_line_count() -> int { give back sh_lines.length() }
+task sh_line(i: int) -> word {
+    if i < 0 or i >= sh_lines.length() { give back "" }
+    give back sh_lines[i]
+}
+task sh_cursor_line() -> int { give back sh_cur[0] }
+task sh_cursor_col() -> int { give back sh_cur[1] }
+task sh_anchor_line() -> int { give back sh_cur[2] }
+task sh_anchor_col() -> int { give back sh_cur[3] }
+task sh_dirty() -> bool { give back sh_meta[0] == 1 }
+task sh_mark_saved() -> void { sh_meta[0] = 0 }
+task sh_changes() -> int { give back sh_meta[4] }
+task sh_tab() -> int { give back sh_meta[2] }
+task sh_has_selection() -> bool { give back sh_cur[0] != sh_cur[2] or sh_cur[1] != sh_cur[3] }
+
+-- Selection start and end, in document order: [l1, c1, l2, c2].
+task sh_selection() -> List<int> {
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    pilot al = sh_cur[2]
+    pilot ac = sh_cur[3]
+    if al < l or (al == l and ac < c) { give back [al, ac, l, c] }
+    give back [l, c, al, ac]
+}
+
+-- ── UTF-8 and cells ─────────────────────────────────────────────────────
+
+task sh_is_cont(b: int) -> bool { give back b >= 128 and b < 192 }
+
+task sh_next(line: word, col: int) -> int {
+    pilot n = line.length()
+    if col >= n { give back n }
+    pilot mut i = col + 1
+    repeat while i < n and sh_is_cont(line.byte_at(i)) { i += 1 }
+    give back i
+}
+
+task sh_prev(line: word, col: int) -> int {
+    if col <= 0 { give back 0 }
+    pilot mut i = col - 1
+    repeat while i > 0 and sh_is_cont(line.byte_at(i)) { i -= 1 }
+    give back i
+}
+
+-- Screen cells before byte `col` of a line.
+task sh_cells(line: word, col: int) -> int {
+    pilot mut cells = 0
+    pilot n = line.length()
+    pilot mut end = col
+    if end > n { end = n }
+    for each i in 0..end {
+        pilot b = line.byte_at(i)
+        if b == 9 { cells = (cells / SH_TAB + 1) * SH_TAB }
+        else if not sh_is_cont(b) { cells += 1 }
+    }
+    give back cells
+}
+
+-- Byte column whose cell position is closest to `cells`.
+task sh_col_at(line: word, cells: int) -> int {
+    pilot n = line.length()
+    pilot mut c = 0
+    pilot mut at = 0
+    repeat while at < n {
+        pilot b = line.byte_at(at)
+        pilot mut w = 1
+        if b == 9 { w = (c / SH_TAB + 1) * SH_TAB - c }
+        if c + w > cells {
+            if cells - c > (c + w) - cells { give back sh_next(line, at) }
+            give back at
+        }
+        c += w
+        at = sh_next(line, at)
+    }
+    give back n
+}
+
+task sh_is_word_byte(b: int) -> bool {
+    give back (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b >= 128
+}
+
+task sh_leading_ws(line: word) -> word {
+    pilot mut i = 0
+    repeat while i < line.length() and (line.byte_at(i) == 32 or line.byte_at(i) == 9) { i += 1 }
+    give back line.substring(0, i)
+}
+
+-- ── cursor ──────────────────────────────────────────────────────────────
+
+task sh_clamp() -> void {
+    if sh_cur[0] < 0 { sh_cur[0] = 0 }
+    if sh_cur[0] >= sh_lines.length() { sh_cur[0] = sh_lines.length() - 1 }
+    pilot line: word = sh_lines[sh_cur[0]]
+    if sh_cur[1] < 0 { sh_cur[1] = 0 }
+    if sh_cur[1] > line.length() { sh_cur[1] = line.length() }
+}
+
+-- Puts the cursor at (line, col); `extend` keeps the anchor (a selection).
+task sh_set_cursor(line: int, col: int, extend: bool) -> void {
+    sh_cur[0] = line
+    sh_cur[1] = col
+    sh_clamp()
+    if not extend {
+        sh_cur[2] = sh_cur[0]
+        sh_cur[3] = sh_cur[1]
+    }
+    sh_cur[4] = 0 - 1
+}
+
+task sh_set_anchor(line: int, col: int) -> void {
+    sh_cur[2] = line
+    sh_cur[3] = col
+}
+
+task sh_select_all() -> void {
+    sh_cur[2] = 0
+    sh_cur[3] = 0
+    sh_cur[0] = sh_lines.length() - 1
+    pilot last: word = sh_lines[sh_cur[0]]
+    sh_cur[1] = last.length()
+    sh_cur[4] = 0 - 1
+}
+
+-- Selects the word (or run of spaces / one symbol) around (line, col).
+task sh_select_word(line: int, col: int) -> void {
+    sh_set_cursor(line, col, false)
+    pilot text: word = sh_lines[sh_cur[0]]
+    pilot n = text.length()
+    if n == 0 { give back }
+    pilot mut at = sh_cur[1]
+    if at >= n { at = sh_prev(text, n) }
+    pilot kind = sh_is_word_byte(text.byte_at(at))
+    pilot mut a = at
+    repeat while a > 0 and sh_is_word_byte(text.byte_at(sh_prev(text, a))) == kind and kind { a = sh_prev(text, a) }
+    pilot mut b = sh_next(text, at)
+    repeat while b < n and sh_is_word_byte(text.byte_at(b)) == kind and kind { b = sh_next(text, b) }
+    sh_cur[2] = sh_cur[0]
+    sh_cur[3] = a
+    sh_cur[1] = b
+}
+
+-- Moves the cursor. how: 1 left, 2 right, 3 up, 4 down, 5 home (first
+-- non-blank, then column 0), 6 end, 7 document start, 8 document end,
+-- 9 word left, 10 word right. `lines` is the step for up/down.
+task sh_move(how: int, lines: int, extend: bool) -> void {
+    pilot had = sh_has_selection()
+    pilot l = sh_cur[0]
+    pilot line: word = sh_lines[l]
+    pilot mut want = sh_cur[4]
+    if how == 1 {
+        if had and not extend {
+            pilot s = sh_selection()
+            sh_set_cursor(s[0], s[1], false)
+            give back
+        }
+        if sh_cur[1] > 0 { sh_cur[1] = sh_prev(line, sh_cur[1]) }
+        else if l > 0 {
+            sh_cur[0] = l - 1
+            pilot above: word = sh_lines[l - 1]
+            sh_cur[1] = above.length()
+        }
+        want = 0 - 1
+    } else if how == 2 {
+        if had and not extend {
+            pilot s = sh_selection()
+            sh_set_cursor(s[2], s[3], false)
+            give back
+        }
+        if sh_cur[1] < line.length() { sh_cur[1] = sh_next(line, sh_cur[1]) }
+        else if l + 1 < sh_lines.length() {
+            sh_cur[0] = l + 1
+            sh_cur[1] = 0
+        }
+        want = 0 - 1
+    } else if how == 3 or how == 4 {
+        if want < 0 { want = sh_cells(line, sh_cur[1]) }
+        pilot mut target = l + lines
+        if how == 3 { target = l - lines }
+        if target < 0 {
+            target = 0
+            sh_cur[0] = 0
+            sh_cur[1] = 0
+        } else if target >= sh_lines.length() {
+            sh_cur[0] = sh_lines.length() - 1
+            pilot last: word = sh_lines[sh_cur[0]]
+            sh_cur[1] = last.length()
+        } else {
+            sh_cur[0] = target
+            sh_cur[1] = sh_col_at(sh_lines[target], want)
+        }
+    } else if how == 5 {
+        pilot first = sh_leading_ws(line).length()
+        if sh_cur[1] == first { sh_cur[1] = 0 } else { sh_cur[1] = first }
+        want = 0 - 1
+    } else if how == 6 {
+        sh_cur[1] = line.length()
+        want = 0 - 1
+    } else if how == 7 {
+        sh_cur[0] = 0
+        sh_cur[1] = 0
+        want = 0 - 1
+    } else if how == 8 {
+        sh_cur[0] = sh_lines.length() - 1
+        pilot last: word = sh_lines[sh_cur[0]]
+        sh_cur[1] = last.length()
+        want = 0 - 1
+    } else if how == 9 {
+        if sh_cur[1] == 0 {
+            if l > 0 {
+                sh_cur[0] = l - 1
+                pilot above: word = sh_lines[l - 1]
+                sh_cur[1] = above.length()
+            }
+        } else {
+            pilot mut c = sh_cur[1]
+            repeat while c > 0 and not sh_is_word_byte(line.byte_at(sh_prev(line, c))) { c = sh_prev(line, c) }
+            repeat while c > 0 and sh_is_word_byte(line.byte_at(sh_prev(line, c))) { c = sh_prev(line, c) }
+            sh_cur[1] = c
+        }
+        want = 0 - 1
+    } else if how == 10 {
+        pilot n = line.length()
+        if sh_cur[1] >= n {
+            if l + 1 < sh_lines.length() {
+                sh_cur[0] = l + 1
+                sh_cur[1] = 0
+            }
+        } else {
+            pilot mut c = sh_cur[1]
+            repeat while c < n and not sh_is_word_byte(line.byte_at(c)) { c = sh_next(line, c) }
+            repeat while c < n and sh_is_word_byte(line.byte_at(c)) { c = sh_next(line, c) }
+            sh_cur[1] = c
+        }
+        want = 0 - 1
+    }
+    sh_clamp()
+    if not extend {
+        sh_cur[2] = sh_cur[0]
+        sh_cur[3] = sh_cur[1]
+    }
+    sh_cur[4] = want
+}
+
+-- ── raw edits (with undo records) ───────────────────────────────────────
+
+-- Opens room for k lines at `at`, filled with "".
+task sh_open_lines(at: int, k: int) -> void {
+    if k <= 0 { give back }
+    pilot old = sh_lines.length()
+    repeat k times { sh_lines.push("") }
+    pilot mut i = old - 1
+    repeat while i >= at {
+        sh_lines[i + k] = sh_lines[i]
+        i -= 1
+    }
+    for each j in 0..k { sh_lines[at + j] = "" }
+}
+
+task sh_drop_lines(at: int, k: int) -> void {
+    if k <= 0 { give back }
+    pilot n = sh_lines.length()
+    for each i in at..n - k { sh_lines[i] = sh_lines[i + k] }
+    sh_cut_to_w(sh_lines, n - k)
+}
+
+-- Lists have no truncate on V3.5: pop down to n.
+task sh_cut_to_w(xs: List<word>, n: int) -> void {
+    repeat while xs.length() > n { pilot gone = xs.pop() }
+}
+
+task sh_cut_to_i(xs: List<int>, n: int) -> void {
+    repeat while xs.length() > n { pilot gone = xs.pop() }
+}
+
+task sh_changed() -> void {
+    sh_meta[0] = 1
+    sh_meta[4] = sh_meta[4] + 1
+}
+
+task sh_record(into_undo: bool, kind: int, l1: int, c1: int, l2: int, c2: int, text: word) -> void {
+    if into_undo {
+        sh_u.push(sh_meta[2])
+        sh_u.push(sh_meta[1])
+        sh_u.push(kind)
+        sh_u.push(l1)
+        sh_u.push(c1)
+        sh_u.push(l2)
+        sh_u.push(c2)
+        sh_ut.push(text)
+    } else {
+        sh_r.push(sh_meta[2])
+        sh_r.push(sh_meta[1])
+        sh_r.push(kind)
+        sh_r.push(l1)
+        sh_r.push(c1)
+        sh_r.push(l2)
+        sh_r.push(c2)
+        sh_rt.push(text)
+    }
+}
+
+-- Inserts text at (l, c); the end lands in sh_ret. No undo record.
+task sh_put(l: int, c: int, text: word) -> void {
+    pilot line: word = sh_lines[l]
+    pilot head = line.substring(0, c)
+    pilot tail = line.substring(c, line.length() - c)
+    pilot parts = text.split("\n")
+    pilot n = parts.length()
+    if n <= 1 {
+        sh_lines[l] = head + text + tail
+        sh_ret[0] = l
+        sh_ret[1] = c + text.length()
+        sh_changed()
+        give back
+    }
+    sh_open_lines(l + 1, n - 1)
+    sh_lines[l] = head + parts[0]
+    for each i in 1..n - 1 { sh_lines[l + i] = parts[i] }
+    pilot last: word = parts[n - 1]
+    sh_lines[l + n - 1] = last + tail
+    sh_ret[0] = l + n - 1
+    sh_ret[1] = last.length()
+    sh_changed()
+}
+
+-- Text between two positions (l1, c1) <= (l2, c2).
+task sh_range_text(l1: int, c1: int, l2: int, c2: int) -> word {
+    pilot first: word = sh_lines[l1]
+    if l1 == l2 { give back first.substring(c1, c2 - c1) }
+    pilot mut parts: List<word> = [first.substring(c1, first.length() - c1)]
+    for each i in l1 + 1..l2 { parts.push(sh_lines[i]) }
+    pilot last: word = sh_lines[l2]
+    parts.push(last.substring(0, c2))
+    give back parts.join("\n")
+}
+
+-- Removes the text between two positions. No undo record.
+task sh_cut(l1: int, c1: int, l2: int, c2: int) -> void {
+    pilot first: word = sh_lines[l1]
+    pilot last: word = sh_lines[l2]
+    sh_lines[l1] = first.substring(0, c1) + last.substring(c2, last.length() - c2)
+    sh_drop_lines(l1 + 1, l2 - l1)
+    sh_changed()
+}
+
+task sh_raw_insert(l: int, c: int, text: word) -> void {
+    if text == "" { give back }
+    sh_put(l, c, text)
+    sh_record(true, 1, l, c, sh_ret[0], sh_ret[1], text)
+    sh_r.clear()
+    sh_rt.clear()
+    sh_set_cursor(sh_ret[0], sh_ret[1], false)
+}
+
+task sh_raw_delete(l1: int, c1: int, l2: int, c2: int) -> void {
+    if l1 == l2 and c1 == c2 { give back }
+    pilot gone = sh_range_text(l1, c1, l2, c2)
+    sh_cut(l1, c1, l2, c2)
+    sh_record(true, 2, l1, c1, l2, c2, gone)
+    sh_r.clear()
+    sh_rt.clear()
+    sh_set_cursor(l1, c1, false)
+}
+
+-- Starts a new undo step (call on cursor moves, clicks, saves).
+task sh_break_group() -> void {
+    sh_meta[1] = sh_meta[1] + 1
+    sh_meta[3] = 0
+}
+
+task sh_delete_selection() -> bool {
+    if not sh_has_selection() { give back false }
+    pilot s = sh_selection()
+    sh_raw_delete(s[0], s[1], s[2], s[3])
+    give back true
+}
+
+task sh_selected_text() -> word {
+    if not sh_has_selection() { give back "" }
+    pilot s = sh_selection()
+    give back sh_range_text(s[0], s[1], s[2], s[3])
+}
+
+-- ── editing commands ────────────────────────────────────────────────────
+
+-- Types or pastes text at the cursor (replacing the selection). Single
+-- typed characters join one undo step until a space or a break.
+task sh_insert_text(text: word) -> void {
+    pilot typing = text.length() <= 4 and text != " " and text.split("\n").length() == 1
+    if not typing or sh_meta[3] == 0 or sh_has_selection() { sh_break_group() }
+    pilot removed = sh_delete_selection()
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    -- a closing brace on a blank line goes back one indent step
+    if text == "}" {
+        pilot line: word = sh_lines[l]
+        pilot before = line.substring(0, c)
+        if c >= SH_TAB and before.trim() == "" and line.trim() == "" {
+            sh_raw_delete(l, c - SH_TAB, l, c)
+        }
+    }
+    sh_raw_insert(sh_cur[0], sh_cur[1], text)
+    if typing { sh_meta[3] = 1 } else { sh_break_group() }
+}
+
+-- Enter: keeps the line's indent, one more after an opening brace.
+task sh_newline() -> void {
+    sh_break_group()
+    pilot removed = sh_delete_selection()
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    pilot line: word = sh_lines[l]
+    pilot before = line.substring(0, c)
+    pilot mut indent = sh_leading_ws(line)
+    if indent.length() > c { indent = indent.substring(0, c) }
+    pilot trimmed = before.trim()
+    if trimmed.length() > 0 and trimmed.byte_at(trimmed.length() - 1) == 123 { indent = indent + "    " }
+    -- drop trailing spaces left on the line we leave
+    pilot mut cut = c
+    repeat while cut > 0 and line.byte_at(cut - 1) == 32 { cut -= 1 }
+    if cut < c and before.trim() != "" { sh_raw_delete(l, cut, l, c) }
+    sh_raw_insert(sh_cur[0], sh_cur[1], "\n" + indent)
+    sh_break_group()
+}
+
+task sh_backspace(whole_word: bool) -> void {
+    if sh_has_selection() {
+        sh_break_group()
+        pilot removed = sh_delete_selection()
+        sh_break_group()
+        give back
+    }
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    if c == 0 {
+        if l == 0 { give back }
+        sh_break_group()
+        pilot above: word = sh_lines[l - 1]
+        sh_raw_delete(l - 1, above.length(), l, 0)
+        sh_break_group()
+        give back
+    }
+    pilot line: word = sh_lines[l]
+    pilot before = line.substring(0, c)
+    pilot mut from = sh_prev(line, c)
+    if whole_word {
+        sh_move(9, 1, true)
+        from = sh_cur[1]
+        sh_cur[0] = l
+        sh_cur[1] = c
+    } else if before.trim() == "" and c >= SH_TAB and c % SH_TAB == 0 {
+        from = c - SH_TAB
+    }
+    if sh_meta[3] == 0 { sh_break_group() }
+    sh_raw_delete(l, from, l, c)
+    sh_meta[3] = 1
+}
+
+task sh_delete_forward(whole_word: bool) -> void {
+    if sh_has_selection() {
+        sh_break_group()
+        pilot removed = sh_delete_selection()
+        sh_break_group()
+        give back
+    }
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    pilot line: word = sh_lines[l]
+    if c >= line.length() {
+        if l + 1 >= sh_lines.length() { give back }
+        sh_break_group()
+        sh_raw_delete(l, c, l + 1, 0)
+        sh_break_group()
+        give back
+    }
+    pilot mut upto = sh_next(line, c)
+    if whole_word {
+        sh_move(10, 1, true)
+        upto = sh_cur[1]
+        sh_cur[0] = l
+        sh_cur[1] = c
+    }
+    sh_break_group()
+    sh_raw_delete(l, c, l, upto)
+    sh_break_group()
+}
+
+-- Tab / Shift+Tab: indents or outdents the selected lines (or the cursor's
+-- line for Shift+Tab); a plain Tab inserts spaces to the next stop.
+task sh_indent(outdent: bool) -> void {
+    sh_break_group()
+    pilot s = sh_selection()
+    if not outdent and s[0] == s[2] {
+        pilot removed = sh_delete_selection()
+        pilot line: word = sh_lines[sh_cur[0]]
+        pilot cells = sh_cells(line, sh_cur[1])
+        pilot pad = SH_TAB - cells % SH_TAB
+        sh_raw_insert(sh_cur[0], sh_cur[1], " ".repeated(pad))
+        sh_break_group()
+        give back
+    }
+    pilot mut last = s[2]
+    if s[2] > s[0] and s[3] == 0 { last = s[2] - 1 }
+    pilot cl = sh_cur[0]
+    pilot cc = sh_cur[1]
+    pilot al = sh_cur[2]
+    pilot ac = sh_cur[3]
+    pilot mut dc = 0
+    pilot mut da = 0
+    for each i in s[0]..last + 1 {
+        pilot line: word = sh_lines[i]
+        if outdent {
+            pilot mut k = 0
+            repeat while k < SH_TAB and k < line.length() and line.byte_at(k) == 32 { k += 1 }
+            if k > 0 {
+                sh_raw_delete(i, 0, i, k)
+                if i == cl { dc = 0 - k }
+                if i == al { da = 0 - k }
+            }
+        } else if line != "" {
+            sh_raw_insert(i, 0, "    ")
+            if i == cl { dc = SH_TAB }
+            if i == al { da = SH_TAB }
+        }
+    }
+    sh_cur[0] = cl
+    sh_cur[1] = cc + dc
+    sh_cur[2] = al
+    sh_cur[3] = ac + da
+    if sh_cur[1] < 0 { sh_cur[1] = 0 }
+    if sh_cur[3] < 0 { sh_cur[3] = 0 }
+    sh_clamp()
+    sh_break_group()
+}
+
+-- Ctrl+D: copies the cursor's line below it.
+task sh_duplicate_line() -> void {
+    sh_break_group()
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    pilot line: word = sh_lines[l]
+    sh_raw_insert(l, line.length(), "\n" + line)
+    sh_set_cursor(l + 1, c, false)
+    sh_break_group()
+}
+
+-- ── undo / redo ─────────────────────────────────────────────────────────
+
+-- Index of the newest record of this tab in a stack, or -1.
+task sh_newest(stack: List<int>, tab: int) -> int {
+    pilot mut i = stack.length() / 7 - 1
+    repeat while i >= 0 {
+        if stack[i * 7] == tab { give back i }
+        i -= 1
+    }
+    give back 0 - 1
+}
+
+task sh_take_undo(i: int) -> void {
+    pilot n = sh_u.length() / 7
+    for each j in i..n - 1 {
+        for each f in 0..7 { sh_u[j * 7 + f] = sh_u[(j + 1) * 7 + f] }
+        sh_ut[j] = sh_ut[j + 1]
+    }
+    sh_cut_to_i(sh_u, (n - 1) * 7)
+    sh_cut_to_w(sh_ut, n - 1)
+}
+
+task sh_take_redo(i: int) -> void {
+    pilot n = sh_r.length() / 7
+    for each j in i..n - 1 {
+        for each f in 0..7 { sh_r[j * 7 + f] = sh_r[(j + 1) * 7 + f] }
+        sh_rt[j] = sh_rt[j + 1]
+    }
+    sh_cut_to_i(sh_r, (n - 1) * 7)
+    sh_cut_to_w(sh_rt, n - 1)
+}
+
+-- Undoes the newest step of this buffer. False when there is none.
+task sh_undo() -> bool {
+    pilot tab = sh_meta[2]
+    pilot mut i = sh_newest(sh_u, tab)
+    if i < 0 { give back false }
+    pilot group = sh_u[i * 7 + 1]
+    repeat while i >= 0 and sh_u[i * 7 + 1] == group {
+        pilot kind = sh_u[i * 7 + 2]
+        pilot l1 = sh_u[i * 7 + 3]
+        pilot c1 = sh_u[i * 7 + 4]
+        pilot l2 = sh_u[i * 7 + 5]
+        pilot c2 = sh_u[i * 7 + 6]
+        pilot text: word = sh_ut[i]
+        if kind == 1 { sh_cut(l1, c1, l2, c2) } else { sh_put(l1, c1, text) }
+        sh_r.push(tab)
+        sh_r.push(group)
+        sh_r.push(kind)
+        sh_r.push(l1)
+        sh_r.push(c1)
+        sh_r.push(l2)
+        sh_r.push(c2)
+        sh_rt.push(text)
+        sh_take_undo(i)
+        if kind == 1 { sh_set_cursor(l1, c1, false) } else { sh_set_cursor(l2, c2, false) }
+        i = sh_newest(sh_u, tab)
+    }
+    sh_break_group()
+    give back true
+}
+
+task sh_redo() -> bool {
+    pilot tab = sh_meta[2]
+    pilot mut i = sh_newest(sh_r, tab)
+    if i < 0 { give back false }
+    pilot group = sh_r[i * 7 + 1]
+    repeat while i >= 0 and sh_r[i * 7 + 1] == group {
+        pilot kind = sh_r[i * 7 + 2]
+        pilot l1 = sh_r[i * 7 + 3]
+        pilot c1 = sh_r[i * 7 + 4]
+        pilot l2 = sh_r[i * 7 + 5]
+        pilot c2 = sh_r[i * 7 + 6]
+        pilot text: word = sh_rt[i]
+        if kind == 1 { sh_put(l1, c1, text) } else { sh_cut(l1, c1, l2, c2) }
+        sh_u.push(tab)
+        sh_u.push(group)
+        sh_u.push(kind)
+        sh_u.push(l1)
+        sh_u.push(c1)
+        sh_u.push(l2)
+        sh_u.push(c2)
+        sh_ut.push(text)
+        sh_take_redo(i)
+        if kind == 1 { sh_set_cursor(l2, c2, false) } else { sh_set_cursor(l1, c1, false) }
+        i = sh_newest(sh_r, tab)
+    }
+    sh_break_group()
+    give back true
+}
+
+-- Forgets the undo history of a closed tab.
+task sh_forget(tab: int) -> void {
+    pilot mut i = sh_newest(sh_u, tab)
+    repeat while i >= 0 {
+        sh_take_undo(i)
+        i = sh_newest(sh_u, tab)
+    }
+    i = sh_newest(sh_r, tab)
+    repeat while i >= 0 {
+        sh_take_redo(i)
+        i = sh_newest(sh_r, tab)
+    }
+}

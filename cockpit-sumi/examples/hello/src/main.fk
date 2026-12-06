@@ -1,0 +1,30 @@
+-- A small cockpit form painted by sumi.
+use cockpit::{Cockpit, cockpit_theme_light, cockpit_theme_dark, cockpit_theme_release}
+use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink, sumi_over, sumi_land, sumi_frames, sumi_skipped}
+
+task main() {
+    pilot theme = cockpit_theme_light()
+    pilot p = sortie_sumi("cockpit-sumi hello", 520, 360, theme)
+    pilot mut name = "Mado"
+    pilot mut sharp = true
+    pilot mut volume = 40
+    pilot mut clicks = 0
+    repeat while not sumi_landed(p) {
+        p.heading("Hello from sumi")
+        p.label("cockpit widgets, antialiased Inter text.")
+        p.separator()
+        name = p.input_hint(name, "your name")
+        sharp = p.checkbox("Crisp text", sharp)
+        volume = p.slider(volume, 0, 100)
+        p.progress(volume * 10, "loading")
+        if p.button("Click me") { clicks += 1 }
+        p.label("clicked {clicks} times")
+        sumi_ink()
+        sumi_over()
+    }
+    pilot painted = sumi_frames()
+    pilot skipped = sumi_skipped()
+    say "painted {painted} frames, skipped {skipped}"
+    sumi_land(p)
+    cockpit_theme_release(theme)
+}

@@ -1,0 +1,2 @@
+task sortie_run(root: word) -> void { say root }
+task sortie_open_root(root: word) -> void { say root }

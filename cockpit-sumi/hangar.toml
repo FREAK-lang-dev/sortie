@@ -1,0 +1,31 @@
+[project]
+name = "cockpit-sumi"
+version = "0.1.0"
+kind = "lib"
+description = "Fly cockpit with sumi ink: cockpit widgets painted antialiased (Inter text, smooth circles and lines) and shown with ui::draw_pixels."
+readme = "README.md"
+license_file = "LICENSE"
+
+[modules]
+driver = "src/driver.fk"
+
+[exports]
+sortie_sumi = "driver::sortie_sumi"
+sumi_landed = "driver::sumi_landed"
+sumi_ink = "driver::sumi_ink"
+sumi_ink_begin = "driver::sumi_ink_begin"
+sumi_ink_cockpit = "driver::sumi_ink_cockpit"
+sumi_over = "driver::sumi_over"
+sumi_land = "driver::sumi_land"
+sumi_window = "driver::sumi_window"
+sumi_frames = "driver::sumi_frames"
+sumi_skipped = "driver::sumi_skipped"
+sumi_redraw = "driver::sumi_redraw"
+sumi_scrolled = "driver::sumi_scrolled"
+sumi_set_idle_sleep = "driver::sumi_set_idle_sleep"
+sumi_event_count = "driver::sumi_event_count"
+sumi_event_field = "driver::sumi_event_field"
+
+[dependencies]
+cockpit = { path = "/home/user/Freak-lang/packages/cockpit" }
+sumi = { path = "../sumi" }

@@ -1,0 +1,219 @@
+-- cockpit-sumi: drives a hosted cockpit and paints its black box with sumi.
+--
+--   pilot p = sortie_sumi("Mado", 1280, 800, cockpit_theme_light())
+--   repeat while not sumi_landed(p) {
+--       p.heading("hello")          -- any cockpit widgets
+--       sumi_ink()                  -- black box -> sumi commands
+--       sumi_text(...)              -- optional: your own sumi drawing on top
+--       sumi_over()                 -- paint in bands, show, end the frame
+--   }
+--   sumi_land(p)
+--
+-- Text is measured and drawn with sumi's Inter glyphs (whole-pixel advances,
+-- so cockpit's layout and the ink agree). A frame whose black box and extra
+-- drawing did not change is not painted again.
+use cockpit::{Cockpit, sortie_hosted, cockpit_ui_tick_clock, cockpit_ui_begin_events, cockpit_ui_feed_event, cockpit_ui_poll_result, cockpit_ui_should_close}
+use cockpit::{cockpit_blackbox_begin, cockpit_blackbox_count, cockpit_blackbox_field, cockpit_blackbox_text, cockpit_blackbox_wanted_count, cockpit_blackbox_wanted, cockpit_blackbox_slot_size, cockpit_blackbox_slot_bold, cockpit_blackbox_set_advance, cockpit_blackbox_mark_calibrated, cockpit_blackbox_clear_wanted, cockpit_blackbox_release}
+use cockpit::{cockpit_frame_start, cockpit_frame_finish, cockpit_bb_clear, cockpit_bb_fill, cockpit_bb_stroke, cockpit_bb_circle, cockpit_bb_line, cockpit_bb_text, cockpit_bb_clip, cockpit_bb_unclip}
+use sumi::{sumi_begin, sumi_rect, sumi_stroke, sumi_line, sumi_text_snapped, sumi_clip, sumi_unclip, sumi_glyph_advance, sumi_ascent, sumi_paint_band, sumi_band_append_rgba, sumi_set_band, sumi_band_height, sumi_command_count, sumi_signature, sumi_plan, sumi_plan_move, sumi_plan_x, sumi_plan_y, sumi_plan_w, sumi_plan_h, sumi_plan_dy, sumi_plan_spans, sumi_plan_start, sumi_plan_end}
+
+-- [window, frames painted, frames skipped, last signature, force redraw,
+--  always repaint everything (SUMI_FULL_REPAINT=1, for debugging)]
+pilot mut cs_state: List<int> = [0, 0, 0, 0 - 1, 1, 0]
+-- This frame's raw window events, 8 ints each: kind, key, character,
+-- button, pressed, x, y, scroll dy. For hosts that need them in order
+-- (a code editor interleaves keys and typed characters).
+pilot mut cs_events: List<int> = []
+
+-- [wheel notches this frame (+ = up), idle sleep ms]
+pilot mut cs_input: List<int> = [0, 8]
+
+-- Opens a native window and a cockpit that cockpit-sumi flies.
+task sortie_sumi(title: word, width: int, height: int, theme: int) -> Cockpit {
+    cs_state[0] = ui::create_window(title, width, height, 1)
+    cs_state[1] = 0
+    cs_state[2] = 0
+    cs_state[3] = 0 - 1
+    cs_state[4] = 1
+    if process::env("SUMI_FULL_REPAINT") == "1" { cs_state[5] = 1 } else { cs_state[5] = 0 }
+    sumi_set_band(64)
+    give back sortie_hosted(theme)
+}
+
+task sumi_window() -> int { give back cs_state[0] }
+task sumi_frames() -> int { give back cs_state[1] }
+task sumi_skipped() -> int { give back cs_state[2] }
+
+-- Raw events of this frame, in order (see cs_events for the fields).
+task sumi_event_count() -> int { give back cs_events.length() / 8 }
+task sumi_event_field(i: int, field: int) -> int { give back cs_events[i * 8 + field] }
+
+-- Paint the next frame even if nothing changed.
+task sumi_redraw() -> void { cs_state[4] = 1 }
+
+-- Wheel notches seen this frame (positive scrolls up), for hosts that
+-- scroll their own content.
+task sumi_scrolled() -> int { give back cs_input[0] }
+
+-- How long a frame with nothing to paint sleeps (ms, default 8), so an idle
+-- window doesn't spin a core.
+task sumi_set_idle_sleep(ms: int) -> void { cs_input[1] = ms }
+
+-- Measures every printable character of a font slot with sumi's glyphs.
+task cs_calibrate(size: int, bold: bool) -> void {
+    pilot mut weight = 0
+    if bold { weight = 1 }
+    for each code in 32..127 {
+        cockpit_blackbox_set_advance(size, bold, code, sumi_glyph_advance(code, size, weight))
+    }
+    cockpit_blackbox_mark_calibrated(size, bold)
+}
+
+-- Starts a frame: feeds the window's events to cockpit. True once the
+-- window has closed (or never opened): stop flying then.
+task sumi_landed(p: Cockpit) -> bool {
+    pilot window = cs_state[0]
+    if window == 0 { give back true }
+    cockpit_ui_tick_clock()
+    cockpit_ui_begin_events()
+    pilot count = ui::poll_events(window)
+    cockpit_ui_poll_result(count)
+    cs_input[0] = 0
+    cs_events.clear()
+    for each i in 0..count {
+        pilot kind = ui::event_kind(i)
+        pilot mut pressed = ui::event_pressed(i)
+        if kind == 7 { pressed = ui::event_gained(i) }
+        if kind == 6 { cs_state[4] = 1 }
+        if kind == 5 { cs_input[0] = cs_input[0] + ui::event_scroll_dy(i) }
+        cs_events.push(kind)
+        cs_events.push(ui::event_key(i))
+        cs_events.push(ui::event_character(i))
+        cs_events.push(ui::event_button(i))
+        cs_events.push(pressed)
+        cs_events.push(ui::event_mouse_x(i))
+        cs_events.push(ui::event_mouse_y(i))
+        cs_events.push(ui::event_scroll_dy(i))
+        cockpit_ui_feed_event(kind, ui::event_key(i), ui::event_character(i), ui::event_button(i), pressed, ui::event_mouse_x(i), ui::event_mouse_y(i), ui::event_scroll_dy(i))
+    }
+    for each i in 0..cockpit_blackbox_wanted_count() {
+        pilot slot = cockpit_blackbox_wanted(i)
+        cs_calibrate(cockpit_blackbox_slot_size(slot), cockpit_blackbox_slot_bold(slot))
+    }
+    cockpit_blackbox_clear_wanted()
+    cockpit_blackbox_begin(ui::get_width(window), ui::get_height(window))
+    cockpit_frame_start(p.layout, p.theme)
+    give back cockpit_ui_should_close()
+}
+
+-- cockpit colours are r + g*256 + b*65536 + a*2^24; sumi wants 0xRRGGBB.
+task cs_rgb(color: int) -> int {
+    give back (color % 256) * 65536 + ((color / 256) % 256) * 256 + (color / 65536) % 256
+}
+
+task cs_alpha(color: int) -> int { give back (color / 16777216) % 256 }
+
+-- Ends cockpit's frame and turns its black box into sumi commands. Draw
+-- more with sumi after this if you like, then call sumi_over.
+task sumi_ink() -> void {
+    sumi_ink_begin()
+    sumi_ink_cockpit(true)
+}
+
+-- The two halves of sumi_ink, for hosts that paint under cockpit's widgets
+-- (a browser page, a canvas): sumi_ink_begin, your sumi drawing, then
+-- sumi_ink_cockpit(false) lays the widgets on top without cockpit's clear.
+task sumi_ink_begin() -> void {
+    cockpit_frame_finish()
+    pilot window = cs_state[0]
+    sumi_begin(ui::get_width(window), ui::get_height(window), 0)
+}
+
+task sumi_ink_cockpit(with_clear: bool) -> void {
+    for each i in 0..cockpit_blackbox_count() {
+        pilot kind = cockpit_blackbox_field(i, 0)
+        pilot a = cockpit_blackbox_field(i, 1)
+        pilot b = cockpit_blackbox_field(i, 2)
+        pilot c = cockpit_blackbox_field(i, 3)
+        pilot d = cockpit_blackbox_field(i, 4)
+        pilot color = cockpit_blackbox_field(i, 5)
+        pilot extra = cockpit_blackbox_field(i, 6)
+        -- field 7 is free on shapes: read it as a corner radius
+        pilot radius = cockpit_blackbox_field(i, 7)
+        pilot rgb = cs_rgb(color)
+        pilot alpha = cs_alpha(color)
+        if kind == cockpit_bb_clear {
+            if with_clear { sumi_rect(a, b, c, d, 0, rgb, alpha) }
+        } else if kind == cockpit_bb_fill {
+            sumi_rect(a, b, c, d, radius, rgb, alpha)
+        } else if kind == cockpit_bb_stroke {
+            sumi_stroke(a, b, c, d, radius, extra, rgb, alpha)
+        } else if kind == cockpit_bb_circle {
+            sumi_rect(a - c, b - c, c * 2, c * 2, c, rgb, alpha)
+        } else if kind == cockpit_bb_line {
+            sumi_line(a, b, c, d, extra, rgb, alpha)
+        } else if kind == cockpit_bb_text {
+            -- cockpit places text by its top edge, sumi by its baseline
+            sumi_text_snapped(a, b + sumi_ascent(d), cockpit_blackbox_text(i), d, extra, rgb, alpha)
+        } else if kind == cockpit_bb_clip {
+            sumi_clip(a, b, c, d)
+        } else if kind == cockpit_bb_unclip {
+            sumi_unclip()
+        }
+    }
+}
+
+-- Shows the recorded frame. The window keeps its pixels between frames, so
+-- only what changed is painted: sumi_plan compares the picture with the
+-- last one, a scrolled view (sumi_scroll_layer) is moved with
+-- ui::move_pixels, and the changed rows are painted band by band. Nothing
+-- changed: nothing is painted.
+task sumi_over() -> void {
+    pilot window = cs_state[0]
+    pilot w = ui::get_width(window)
+    sumi_plan(cs_state[4] == 1 or cs_state[5] == 1)
+    cs_state[4] = 0
+    if not sumi_plan_move() and sumi_plan_spans() == 0 {
+        cs_state[2] = cs_state[2] + 1
+        ui::begin_frame(window)
+        ui::end_frame(window)
+        if cs_input[1] > 0 { time::sleep(cs_input[1]) }
+        give back
+    }
+    ui::begin_frame(window)
+    if sumi_plan_move() {
+        pilot mx = sumi_plan_x()
+        pilot my = sumi_plan_y()
+        pilot mw = sumi_plan_w()
+        pilot mh = sumi_plan_h()
+        ui::set_clip(window, mx, my, mw, mh)
+        ui::move_pixels(window, mx, my, mw, mh, 0, sumi_plan_dy())
+        ui::reset_clip(window)
+    }
+    pilot rows = sumi_band_height()
+    pilot mut band = ByteBuffer::with_capacity(w * rows * 4)
+    for each i in 0..sumi_plan_spans() {
+        pilot mut y = sumi_plan_start(i)
+        pilot end = sumi_plan_end(i)
+        repeat while y < end {
+            pilot mut n = rows
+            if y + n > end { n = end - y }
+            sumi_paint_band(y, n)
+            band.clear()
+            sumi_band_append_rgba(band)
+            ui::draw_pixels(window, 0, y, w, n, band)
+            y += n
+        }
+    }
+    band.release()
+    ui::end_frame(window)
+    cs_state[1] = cs_state[1] + 1
+}
+
+-- Closes the window and lets go of the black box.
+task sumi_land(p: Cockpit) -> void {
+    if cs_state[0] != 0 { ui::destroy_window(cs_state[0]) }
+    cs_state[0] = 0
+    cockpit_blackbox_release()
+    p.layout.release()
+}

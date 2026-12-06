@@ -1,0 +1,121 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group}
+
+-- typing joins one undo step
+task t1() -> void {
+    sh_load("", 1)
+    sh_insert_text("p")
+    sh_insert_text("i")
+    sh_insert_text("l")
+    test_assert_word("typing joins one undo step", "pil", sh_text())
+    pilot undone = sh_undo()
+    test_assert_word("typing joins one undo step", "", sh_text())
+    pilot redone = sh_redo()
+    test_assert_word("typing joins one undo step", "pil", sh_text())
+}
+
+-- enter keeps indent and adds one after a brace
+task t2() -> void {
+    sh_load("task main() {", 1)
+    sh_move(6, 1, false)
+    sh_newline()
+    test_assert_int("enter keeps indent and adds one after a brace", 2, sh_line_count())
+    test_assert_word("enter keeps indent and adds one after a brace", "    ", sh_line(1))
+    sh_insert_text("say 1")
+    sh_newline()
+    test_assert_word("enter keeps indent and adds one after a brace", "    ", sh_line(2))
+    sh_insert_text("}")
+    test_assert_word("enter keeps indent and adds one after a brace", "}", sh_line(2))
+}
+
+-- backspace joins lines and eats an indent step
+task t3() -> void {
+    sh_load("ab\n        cd", 1)
+    sh_set_cursor(1, 8, false)
+    sh_backspace(false)
+    test_assert_word("backspace joins lines and eats an indent step", "    cd", sh_line(1))
+    sh_set_cursor(1, 0, false)
+    sh_backspace(false)
+    test_assert_word("backspace joins lines and eats an indent step", "ab    cd", sh_text())
+    test_assert_int("backspace joins lines and eats an indent step", 2, sh_cursor_col())
+}
+
+-- selection replace, cut text and undo
+task t4() -> void {
+    sh_load("alpha beta\ngamma", 1)
+    sh_set_cursor(0, 6, false)
+    sh_set_cursor(1, 2, true)
+    test_assert_word("selection replace, cut text and undo", "beta\nga", sh_selected_text())
+    sh_insert_text("X")
+    test_assert_word("selection replace, cut text and undo", "alpha Xmma", sh_text())
+    pilot u1 = sh_undo()
+    pilot u2 = sh_undo()
+    test_assert_word("selection replace, cut text and undo", "alpha beta\ngamma", sh_text())
+}
+
+-- utf-8 moves by code point
+task t5() -> void {
+    sh_load("héllo", 1)
+    sh_set_cursor(0, 1, false)
+    sh_move(2, 1, false)
+    test_assert_int("utf-8 moves by code point", 3, sh_cursor_col())
+    sh_backspace(false)
+    test_assert_word("utf-8 moves by code point", "hllo", sh_line(0))
+}
+
+-- up and down keep the column
+task t6() -> void {
+    sh_load("abcdef\nab\nabcdef", 1)
+    sh_set_cursor(0, 5, false)
+    sh_move(4, 1, false)
+    test_assert_int("up and down keep the column", 2, sh_cursor_col())
+    sh_move(4, 1, false)
+    test_assert_int("up and down keep the column", 5, sh_cursor_col())
+}
+
+-- tab indents selected lines, shift+tab takes it back
+task t7() -> void {
+    sh_load("a\nb\nc", 1)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(1, 1, true)
+    sh_indent(false)
+    test_assert_word("tab indents selected lines, shift+tab takes it back", "    a\n    b\nc", sh_text())
+    sh_indent(true)
+    test_assert_word("tab indents selected lines, shift+tab takes it back", "a\nb\nc", sh_text())
+}
+
+-- delete forward and select all
+task t8() -> void {
+    sh_load("ab\ncd", 1)
+    sh_set_cursor(0, 2, false)
+    sh_delete_forward(false)
+    test_assert_word("delete forward and select all", "abcd", sh_text())
+    sh_select_all()
+    test_assert_word("delete forward and select all", "abcd", sh_selected_text())
+}
+
+-- undo is per tab
+task t9() -> void {
+    sh_load("one", 1)
+    sh_move(6, 1, false)
+    sh_insert_text("!")
+    sh_load("two", 2)
+    sh_move(6, 1, false)
+    sh_insert_text("?")
+    pilot u = sh_undo()
+    test_assert_word("undo is per tab", "two", sh_text())
+    pilot none = sh_undo()
+    test_assert("undo is per tab", none == false)
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+    t6()
+    t7()
+    t8()
+    t9()
+}

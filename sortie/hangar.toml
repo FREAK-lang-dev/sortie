@@ -1,0 +1,45 @@
+[project]
+name = "sortie"
+version = "0.1.0"
+kind = "lib"
+description = "Sortie: an IDE for FREAK, written in FREAK. Shiranui edits, cockpit and sumi draw."
+readme = "README.md"
+
+[modules]
+shiranui = "src/shiranui.fk"
+iro = "src/iro.fk"
+tree = "src/tree.fk"
+app = "src/app.fk"
+
+[exports]
+sortie_run = "app::sortie_run"
+sortie_open_root = "app::sortie_open_root"
+sh_load = "shiranui::sh_load"
+sh_text = "shiranui::sh_text"
+sh_line = "shiranui::sh_line"
+sh_line_count = "shiranui::sh_line_count"
+sh_insert_text = "shiranui::sh_insert_text"
+sh_backspace = "shiranui::sh_backspace"
+sh_delete_forward = "shiranui::sh_delete_forward"
+sh_newline = "shiranui::sh_newline"
+sh_move = "shiranui::sh_move"
+sh_set_cursor = "shiranui::sh_set_cursor"
+sh_cursor_line = "shiranui::sh_cursor_line"
+sh_cursor_col = "shiranui::sh_cursor_col"
+sh_select_all = "shiranui::sh_select_all"
+sh_selected_text = "shiranui::sh_selected_text"
+sh_undo = "shiranui::sh_undo"
+sh_redo = "shiranui::sh_redo"
+sh_indent = "shiranui::sh_indent"
+sh_break_group = "shiranui::sh_break_group"
+iro_tokens = "iro::iro_tokens"
+iro_kind_name = "iro::iro_kind_name"
+
+[dependencies]
+cockpit = { path = "/home/user/Freak-lang/packages/cockpit" }
+sumi = { path = "../sumi" }
+cockpit-sumi = { path = "../cockpit-sumi" }
+
+[tests]
+shiranui = "tests/shiranui_test.fk"
+iro = "tests/iro_test.fk"

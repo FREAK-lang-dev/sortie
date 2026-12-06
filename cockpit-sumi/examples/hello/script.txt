@@ -1,0 +1,4 @@
+# frame kind key char button pressed x y dy : click the button on frame 2
+2 4 0 0 0 0 50 239 0
+3 4 0 0 1 1 50 239 0
+4 4 0 0 1 0 50 239 0

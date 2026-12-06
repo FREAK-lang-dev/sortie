@@ -1,0 +1,48 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::iro::{iro_tokens, iro_kind_name}
+
+task kinds(line: word) -> word {
+    pilot t = iro_tokens(line)
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < t.length() {
+        parts.push(line.substring(t[i], t[i + 1] - t[i]) + "=" + iro_kind_name(t[i + 2]))
+        i += 3
+    }
+    give back parts.join(" ")
+}
+
+-- keywords, calls and numbers
+task t1() -> void {
+    test_assert_word("keywords, calls and numbers", "pilot=keyword mut=keyword x=plain ==punct add=function (=punct 1=number ,=punct 2.5=number )=punct", kinds("pilot mut x = add(1, 2.5)"))
+}
+
+-- task names and types
+task t2() -> void {
+    test_assert_word("task names and types", "task=keyword main=function (=punct a=plain :=punct int=type )=punct ->=punct Cockpit=type", kinds("task main(a: int) -> Cockpit"))
+}
+
+-- strings, escapes and interpolation
+task t3() -> void {
+    pilot lb = char_to_word(123)
+    pilot rb = char_to_word(125)
+    test_assert_word("strings, escapes and interpolation", "say=keyword \"hi =string " + lb + "name" + rb + "=interp \\n=escape \"=string", kinds("say \"hi " + lb + "name" + rb + "\\n\""))
+}
+
+-- comments, modules and annotations
+task t4() -> void {
+    test_assert_word("comments, modules and annotations", "@protagonist=annotation fs=module ::=punct read=function (=punct p=plain )=punct -- done=comment", kinds("@protagonist fs::read(p) -- done"))
+}
+
+-- ranges are not decimals
+task t5() -> void {
+    test_assert_word("ranges are not decimals", "for=keyword each=keyword i=plain in=keyword 0=number ..=punct 10=number", kinds("for each i in 0..10"))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+}

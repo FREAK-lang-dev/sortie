@@ -1,0 +1,139 @@
+use std::test::{test_assert, test_assert_int}
+use self::canvas::{sumi_begin, sumi_rect, sumi_stroke, sumi_shadow, sumi_vgradient, sumi_text, sumi_clip, sumi_unclip, sumi_text_width, sumi_render_rgba, sumi_paint_band, sumi_band_pixel, sumi_set_band, sumi_command_count, sumi_line, sumi_arc_fine}
+
+task pixel_at(buf: ByteBuffer, w: int, x: int, y: int) -> int {
+    pilot mut b = buf
+    b.seek((y * w + x) * 4)
+    pilot r = b.read_byte()
+    pilot g = b.read_byte()
+    pilot bl = b.read_byte()
+    give back r * 65536 + g * 256 + bl
+}
+
+task main() {
+    -- square rect: exact colours, nothing outside
+    sumi_begin(40, 30, 16777215)
+    sumi_rect(10, 5, 20, 10, 0, 255, 255)
+    sumi_set_band(7)
+    pilot img = sumi_render_rgba()
+    test_assert_int("rgba size", 40 * 30 * 4, img.length())
+    test_assert_int("inside", 255, pixel_at(img, 40, 10, 5))
+    test_assert_int("inside far", 255, pixel_at(img, 40, 29, 14))
+    test_assert_int("outside right", 16777215, pixel_at(img, 40, 30, 14))
+    test_assert_int("outside below", 16777215, pixel_at(img, 40, 10, 15))
+
+    -- odd pixel count, packed output: every byte in place, alpha 255
+    sumi_begin(5, 3, 0)
+    sumi_rect(-2, -2, 9, 9, 0, 1193046, 255)
+    sumi_rect(3, 1, 1, 1, 0, 16711935, 255)
+    sumi_set_band(3)
+    pilot odd = sumi_render_rgba()
+    test_assert_int("odd rgba size", 5 * 3 * 4, odd.length())
+    test_assert_int("cover colour first", 1193046, pixel_at(odd, 5, 0, 0))
+    test_assert_int("cover colour last", 1193046, pixel_at(odd, 5, 4, 2))
+    test_assert_int("after cover", 16711935, pixel_at(odd, 5, 3, 1))
+    pilot mut ob = odd
+    ob.seek(4 * 4 + 3)
+    test_assert_int("alpha high lane", 255, ob.read_byte())
+    ob.seek(14 * 4 + 3)
+    test_assert_int("alpha tail", 255, ob.read_byte())
+
+    -- a clip in force keeps earlier ops alive under a covering rect
+    sumi_begin(6, 2, 0)
+    sumi_rect(0, 0, 6, 2, 0, 255, 255)
+    sumi_clip(0, 0, 3, 2)
+    sumi_rect(0, 0, 6, 2, 0, 65280, 255)
+    sumi_unclip()
+    sumi_set_band(2)
+    pilot clipped = sumi_render_rgba()
+    test_assert_int("clipped cover left", 65280, pixel_at(clipped, 6, 1, 1))
+    test_assert_int("clipped cover right", 255, pixel_at(clipped, 6, 4, 1))
+
+    -- rounded corner: the very corner pixel stays background, the middle is full
+    sumi_begin(40, 40, 0)
+    sumi_rect(0, 0, 40, 40, 12, 16777215, 255)
+    sumi_paint_band(0, 40)
+    test_assert_int("corner clear", 0, sumi_band_pixel(0, 0))
+    test_assert_int("edge mid full", 16777215, sumi_band_pixel(20, 0))
+    test_assert_int("centre full", 16777215, sumi_band_pixel(20, 20))
+    pilot partial = sumi_band_pixel(3, 3) % 256
+    test_assert("corner antialiased", partial > 0 and partial < 255)
+
+    -- half alpha over white
+    sumi_begin(4, 4, 16777215)
+    sumi_rect(0, 0, 4, 4, 0, 0, 128)
+    sumi_paint_band(0, 4)
+    pilot half = sumi_band_pixel(1, 1) % 256
+    test_assert("half alpha", half > 120 and half < 135)
+
+    -- stroke leaves the inside alone
+    sumi_begin(20, 20, 0)
+    sumi_stroke(0, 0, 20, 20, 0, 2, 16711680, 255)
+    sumi_paint_band(0, 20)
+    test_assert_int("stroke edge", 16711680, sumi_band_pixel(1, 10))
+    test_assert_int("stroke inside", 0, sumi_band_pixel(10, 10))
+
+    -- gradient runs top to bottom
+    sumi_begin(4, 11, 0)
+    sumi_vgradient(0, 0, 4, 11, 0, 0, 255, 255)
+    sumi_paint_band(0, 11)
+    test_assert_int("grad top", 0, sumi_band_pixel(0, 0))
+    test_assert_int("grad bottom", 255, sumi_band_pixel(0, 10))
+    pilot mid = sumi_band_pixel(0, 5)
+    test_assert("grad middle", mid > 100 and mid < 155)
+
+    -- shadow fades out
+    sumi_begin(60, 60, 16777215)
+    sumi_shadow(20, 20, 20, 20, 4, 8, 0, 255)
+    sumi_paint_band(0, 60)
+    pilot inside = sumi_band_pixel(30, 30) % 256
+    pilot near = sumi_band_pixel(30, 42) % 256
+    pilot far = sumi_band_pixel(30, 59) % 256
+    test_assert("shadow dark inside", inside < 40)
+    test_assert("shadow fades", near > inside and near < 255)
+    test_assert_int("shadow gone", 255, far)
+
+    -- clip
+    sumi_begin(20, 20, 0)
+    sumi_clip(0, 0, 10, 20)
+    sumi_rect(0, 0, 20, 20, 0, 255, 255)
+    sumi_unclip()
+    sumi_paint_band(0, 20)
+    test_assert_int("clip in", 255, sumi_band_pixel(5, 5))
+    test_assert_int("clip out", 0, sumi_band_pixel(15, 5))
+
+    -- lines
+    sumi_begin(20, 20, 0)
+    sumi_line(2, 2, 17, 17, 2, 16777215, 255)
+    sumi_paint_band(0, 20)
+    test_assert_int("diagonal on", 16777215, sumi_band_pixel(10, 10))
+    test_assert_int("diagonal off", 0, sumi_band_pixel(17, 2))
+    sumi_begin(40, 40, 0)
+    sumi_arc_fine(320, 320, 160, 0, 180, 32, 16777215, 255)
+    sumi_paint_band(0, 40)
+    test_assert("arc bottom", sumi_band_pixel(20, 30) % 256 > 200)
+    test_assert_int("arc top empty", 0, sumi_band_pixel(20, 10))
+
+    -- text
+    pilot wide = sumi_text_width("Hello, world", 14, 0)
+    test_assert("text width sane", wide > 60 and wide < 110)
+    test_assert("bold wider", sumi_text_width("Hello, world", 14, 1) > wide)
+    test_assert_int("empty width", 0, sumi_text_width("", 14, 0))
+    sumi_begin(120, 24, 16777215)
+    sumi_text(4, 17, "Hello, world", 14, 0, 0, 255)
+    test_assert_int("text recorded", 1, sumi_command_count())
+    sumi_paint_band(0, 24)
+    pilot mut ink = 0
+    for each y in 0..24 {
+        for each x in 0..120 {
+            if sumi_band_pixel(x, y) != 16777215 { ink += 1 }
+        }
+    }
+    test_assert("text has ink", ink > 100)
+    pilot mut above = 0
+    for each x in 0..120 {
+        if sumi_band_pixel(x, 0) != 16777215 { above += 1 }
+    }
+    test_assert_int("nothing in row 0", 0, above)
+    say "ink pixels: {ink}"
+}

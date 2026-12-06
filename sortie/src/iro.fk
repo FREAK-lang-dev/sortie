@@ -1,0 +1,191 @@
+-- sortie::iro: FREAK syntax colours, one line at a time.
+--
+-- iro_tokens(line) gives back triples (start byte, end byte, kind). Spaces
+-- between tokens are left out. FREAK has only line comments and single-line
+-- strings, so a line can be coloured without looking at its neighbours.
+
+fixed pilot IRO_PLAIN = 0
+fixed pilot IRO_KEYWORD = 1
+fixed pilot IRO_TYPE = 2
+fixed pilot IRO_STRING = 3
+fixed pilot IRO_NUMBER = 4
+fixed pilot IRO_COMMENT = 5
+fixed pilot IRO_FUNCTION = 6
+fixed pilot IRO_CONSTANT = 7
+fixed pilot IRO_ANNOTATION = 8
+fixed pilot IRO_PUNCT = 9
+fixed pilot IRO_INTERP = 10
+fixed pilot IRO_MODULE = 11
+fixed pilot IRO_ESCAPE = 12
+
+-- Keywords of the V3.5 lexer (src/compiler/v3/lexer.fk) plus the narrative
+-- ones from the bible; padded with spaces so a lookup is one contains().
+pilot iro_keywords = " pilot fixed task say shape impl doctrine launch use as in lend mut move copy break continue if else when repeat times until done for each check got route sadly deus_ex_machina isekai eventually and or not nakama tsundere extern while give back grounded trust me science training arc bringing only on plus ultra final form foreshadow payoff sessions max self test expect to be "
+pilot iro_constants = " true false yes no hai iie nobody some ok err "
+pilot iro_types = " int uint num tiny float float32 big word bool char void maybe result List Map Set Lineup ByteBuffer mood prob power c_int c_uint c_long c_double c_bool usize isize "
+
+task iro_kind_name(kind: int) -> word {
+    if kind == IRO_KEYWORD { give back "keyword" }
+    if kind == IRO_TYPE { give back "type" }
+    if kind == IRO_STRING { give back "string" }
+    if kind == IRO_NUMBER { give back "number" }
+    if kind == IRO_COMMENT { give back "comment" }
+    if kind == IRO_FUNCTION { give back "function" }
+    if kind == IRO_CONSTANT { give back "constant" }
+    if kind == IRO_ANNOTATION { give back "annotation" }
+    if kind == IRO_PUNCT { give back "punct" }
+    if kind == IRO_INTERP { give back "interp" }
+    if kind == IRO_MODULE { give back "module" }
+    if kind == IRO_ESCAPE { give back "escape" }
+    give back "plain"
+}
+
+task iro_ident_start(b: int) -> bool {
+    give back (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b >= 128
+}
+
+task iro_ident_byte(b: int) -> bool {
+    give back iro_ident_start(b) or (b >= 48 and b <= 57)
+}
+
+task iro_digit(b: int) -> bool { give back b >= 48 and b <= 57 }
+
+task iro_push(out: List<int>, a: int, b: int, kind: int) -> void {
+    if b <= a { give back }
+    out.push(a)
+    out.push(b)
+    out.push(kind)
+}
+
+-- Kind of a bare identifier.
+task iro_word_kind(name: word) -> int {
+    pilot padded = " " + name + " "
+    if iro_keywords.contains(padded) { give back IRO_KEYWORD }
+    if iro_constants.contains(padded) { give back IRO_CONSTANT }
+    if iro_types.contains(padded) { give back IRO_TYPE }
+    pilot first = name.byte_at(0)
+    if first >= 65 and first <= 90 { give back IRO_TYPE }
+    give back IRO_PLAIN
+}
+
+task iro_tokens(line: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = line.length()
+    pilot mut i = 0
+    pilot mut after_task = false
+    repeat while i < n {
+        pilot b = line.byte_at(i)
+        if b == 32 or b == 9 {
+            i += 1
+            continue
+        }
+        -- comment
+        if b == 45 and i + 1 < n and line.byte_at(i + 1) == 45 {
+            iro_push(out, i, n, IRO_COMMENT)
+            give back out
+        }
+        -- string with {interpolation} and \escapes
+        if b == 34 {
+            pilot mut j = i + 1
+            pilot mut run = i
+            pilot mut closed = false
+            repeat while j < n and not closed {
+                pilot c = line.byte_at(j)
+                if c == 92 and j + 1 < n {
+                    iro_push(out, run, j, IRO_STRING)
+                    iro_push(out, j, j + 2, IRO_ESCAPE)
+                    j += 2
+                    run = j
+                } else if c == 123 {
+                    iro_push(out, run, j, IRO_STRING)
+                    pilot mut k = j + 1
+                    repeat while k < n and line.byte_at(k) != 125 and line.byte_at(k) != 34 { k += 1 }
+                    if k < n and line.byte_at(k) == 125 { k += 1 }
+                    iro_push(out, j, k, IRO_INTERP)
+                    j = k
+                    run = j
+                } else if c == 34 {
+                    j += 1
+                    closed = true
+                } else {
+                    j += 1
+                }
+            }
+            iro_push(out, run, j, IRO_STRING)
+            i = j
+            after_task = false
+            continue
+        }
+        -- character literal 'a' or '\n'
+        if b == 39 {
+            pilot mut j = i + 1
+            repeat while j < n and j < i + 8 and line.byte_at(j) != 39 {
+                if line.byte_at(j) == 92 { j += 1 }
+                j += 1
+            }
+            if j < n and line.byte_at(j) == 39 {
+                iro_push(out, i, j + 1, IRO_STRING)
+                i = j + 1
+                continue
+            }
+        }
+        -- number (stops before a .. range)
+        if iro_digit(b) {
+            pilot mut j = i + 1
+            repeat while j < n {
+                pilot c = line.byte_at(j)
+                if c == 46 {
+                    if j + 1 < n and line.byte_at(j + 1) == 46 { break }
+                    if j + 1 < n and not iro_digit(line.byte_at(j + 1)) { break }
+                    j += 1
+                } else if iro_ident_byte(c) {
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            iro_push(out, i, j, IRO_NUMBER)
+            i = j
+            after_task = false
+            continue
+        }
+        -- @annotation
+        if b == 64 and i + 1 < n and iro_ident_start(line.byte_at(i + 1)) {
+            pilot mut j = i + 1
+            repeat while j < n and iro_ident_byte(line.byte_at(j)) { j += 1 }
+            iro_push(out, i, j, IRO_ANNOTATION)
+            i = j
+            continue
+        }
+        -- identifier, keyword, type, call, module path
+        if iro_ident_start(b) {
+            pilot mut j = i + 1
+            repeat while j < n and iro_ident_byte(line.byte_at(j)) { j += 1 }
+            pilot name = line.substring(i, j - i)
+            pilot mut kind = iro_word_kind(name)
+            pilot mut k = j
+            repeat while k < n and line.byte_at(k) == 32 { k += 1 }
+            if kind == IRO_PLAIN or kind == IRO_TYPE {
+                if k + 1 < n and line.byte_at(k) == 58 and line.byte_at(k + 1) == 58 { kind = IRO_MODULE }
+                else if after_task { kind = IRO_FUNCTION }
+                else if kind == IRO_PLAIN and k < n and line.byte_at(k) == 40 { kind = IRO_FUNCTION }
+            }
+            iro_push(out, i, j, kind)
+            after_task = name == "task"
+            i = j
+            continue
+        }
+        -- operators and punctuation: a run of symbol bytes
+        pilot mut j = i + 1
+        repeat while j < n {
+            pilot c = line.byte_at(j)
+            if c == 32 or c == 9 or c == 34 or c == 39 or iro_ident_byte(c) { break }
+            if c == 45 and j + 1 < n and line.byte_at(j + 1) == 45 { break }
+            j += 1
+        }
+        iro_push(out, i, j, IRO_PUNCT)
+        i = j
+        after_task = false
+    }
+    give back out
+}

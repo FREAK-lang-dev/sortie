@@ -1,0 +1,10 @@
+[project]
+name = "cockpit-sumi-hello"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[dependencies]
+cockpit-sumi = { path = "../.." }
+cockpit = { path = "/var/tmp/ckr/packages/cockpit" }
+sumi = { path = "../../../sumi" }
