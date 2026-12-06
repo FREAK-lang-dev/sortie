@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_take_text, hq_line_count, hq_line}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_take_text, hq_line_count, hq_line}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -52,9 +52,44 @@ task t4() -> void {
     test_assert_int("find none", 0 - 1, hq_find("abc", "x"))
 }
 
+-- a check of one file leaves other files' problems alone
+task t5() -> void {
+    pilot mut a: List<word> = []
+    a.push("type error: bad a (line 2)")
+    a.push(" --> /p/a.fk:2:1")
+    hq_set_problems(a, "")
+    pilot mut b: List<word> = []
+    b.push("  ok  Type checking (3ms)")
+    hq_merge_problems("/p/b.fk", b, "/p")
+    test_assert_int("a.fk keeps its error", 1, hq_problem_count())
+    test_assert_word("still a.fk", "/p/a.fk", hq_problem_path(0))
+    pilot mut a2: List<word> = []
+    hq_merge_problems("/p/a.fk", a2, "/p")
+    test_assert_int("clean a.fk clears it", 0, hq_problem_count())
+}
+
+-- package and project errors with no location still show up
+task t6() -> void {
+    pilot mut lines: List<word> = []
+    lines.push("Package error: no hangar.toml here")
+    hq_set_problems(lines, "")
+    test_assert_int("lone package error", 1, hq_problem_count())
+    test_assert_word("pathless", "", hq_problem_path(0))
+    pilot mut two: List<word> = []
+    two.push("Project error: no package manifest")
+    two.push("type error: bad (line 4)")
+    two.push(" --> /p/a.fk:4:1")
+    hq_set_problems(two, "")
+    test_assert_int("project error then a located one", 2, hq_problem_count())
+    test_assert_word("project error first", "Project error: no package manifest", hq_problem_msg(0))
+    test_assert_int("located line", 4, hq_problem_line(1))
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
+    t5()
+    t6()
 }
