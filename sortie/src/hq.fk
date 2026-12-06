@@ -25,6 +25,8 @@ pilot mut hq_status: List<int> = [0, 0]
 -- per slot: what ran ("freak run"), the folder it ran in
 pilot mut hq_label: List<word> = ["", ""]
 pilot mut hq_cwd: List<word> = ["", ""]
+-- the file slot 1 checks
+pilot mut hq_check_file: List<word> = [""]
 -- per slot: stdout and stderr text that has no newline yet
 pilot mut hq_tail_out: List<word> = ["", ""]
 pilot mut hq_tail_err: List<word> = ["", ""]
@@ -258,6 +260,7 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     hq_kind[slot] = kind
     hq_label[slot] = "freak " + args.join(" ")
     hq_cwd[slot] = cwd
+    if slot == 1 and args.length() > 1 { hq_check_file[0] = args[1] }
     hq_t0[slot] = hq_now()
     pilot exe = hq_find_freak()
     if exe == "" {
@@ -307,7 +310,7 @@ task hq_finish(slot: int) -> void {
     process::command_release(t)
     hq_live[slot] = 0
     hq_t1[slot] = hq_now()
-    if slot == 1 { hq_set_problems(hq_check_lines, hq_cwd[1]) }
+    if slot == 1 { hq_merge_problems(hq_check_file[0], hq_check_lines, hq_cwd[1]) }
 }
 
 -- Moves running jobs along. Gives back true when something changed (new
@@ -347,24 +350,46 @@ task hq_digits_end(s: word, from: int) -> int {
 -- Turns freak check output into problems:
 --   type error: call to 'add' argument 2 expects int, got word (line 6)
 --    --> /path/src/main.fk:6:1
--- A relative path is taken from cwd.
+-- A relative path is taken from cwd. Replaces every problem.
 task hq_set_problems(lines: List<word>, cwd: word) -> void {
     pr_path.clear()
     pr_line.clear()
     pr_msg.clear()
     pr_sev.clear()
+    hq_merge_problems("", lines, cwd)
+}
+
+-- Same, for a check of one file: only that file's problems (and those of
+-- any file the new output names, and pathless ones) are replaced, so a
+-- clean check of b.fk leaves a.fk's errors alone.
+task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
+    pilot mut np: List<word> = []
+    pilot mut nl: List<int> = []
+    pilot mut nm: List<word> = []
+    pilot mut ns: List<int> = []
     pilot mut msg = ""
     pilot mut sev = 0
     for each i in 0..lines.length() {
         pilot line: word = lines[i]
         pilot e = hq_find(line, "error: ")
         pilot wn = hq_find(line, "warning: ")
-        if not line.starts_with(" ") and e >= 0 {
-            msg = line
-            sev = 1
-        } else if not line.starts_with(" ") and wn >= 0 {
+        pilot header = not line.starts_with(" ") and (e >= 0 or wn >= 0)
+        pilot pathless = line.starts_with("Package") or line.starts_with("Project error")
+        if (header or pathless) and hq_pathless(msg) {
+            -- a package/project error that no location followed
+            np.push("")
+            nl.push(0)
+            nm.push(msg)
+            ns.push(1)
+            msg = ""
+        }
+        if header {
             msg = line
             sev = 2
+            if e >= 0 { sev = 1 }
+        } else if pathless {
+            msg = line
+            sev = 1
         } else if msg != "" and line.starts_with(" --> ") {
             pilot loc = line.substring(5, line.length() - 5).trim()
             -- path:line:col, read from the right (Windows paths have a colon)
@@ -380,19 +405,66 @@ task hq_set_problems(lines: List<word>, cwd: word) -> void {
                 pilot cut = hq_find(msg, " (line ")
                 pilot mut text = msg
                 if cut > 0 and msg.ends_with(")") { text = msg.substring(0, cut) }
-                pr_path.push(path)
-                pr_line.push(num.to_int())
-                pr_msg.push(text)
-                pr_sev.push(sev)
+                np.push(path)
+                nl.push(num.to_int())
+                nm.push(text)
+                ns.push(sev)
             }
             msg = ""
-        } else if line.starts_with("Package") or line.starts_with("Project error") {
-            pr_path.push("")
-            pr_line.push(0)
-            pr_msg.push(line)
-            pr_sev.push(1)
         }
     }
+    if hq_pathless(msg) {
+        np.push("")
+        nl.push(0)
+        nm.push(msg)
+        ns.push(1)
+    }
+    -- keep the old problems this check doesn't speak for
+    pilot mut kp: List<word> = []
+    pilot mut kl: List<int> = []
+    pilot mut km: List<word> = []
+    pilot mut ks: List<int> = []
+    for each j in 0..pr_path.length() {
+        pilot old: word = pr_path[j]
+        pilot mut replaced = old == "" or hq_same_path(old, file)
+        for each k in 0..np.length() {
+            if not replaced and hq_same_path(old, np[k]) { replaced = true }
+        }
+        if not replaced {
+            kp.push(old)
+            kl.push(pr_line[j])
+            km.push(pr_msg[j])
+            ks.push(pr_sev[j])
+        }
+    }
+    pr_path.clear()
+    pr_line.clear()
+    pr_msg.clear()
+    pr_sev.clear()
+    for each a in 0..kp.length() {
+        pr_path.push(kp[a])
+        pr_line.push(kl[a])
+        pr_msg.push(km[a])
+        pr_sev.push(ks[a])
+    }
+    for each b in 0..np.length() {
+        pr_path.push(np[b])
+        pr_line.push(nl[b])
+        pr_msg.push(nm[b])
+        pr_sev.push(ns[b])
+    }
+}
+
+task hq_pathless(msg: word) -> bool {
+    give back msg.starts_with("Package") or msg.starts_with("Project error")
+}
+
+task hq_same_path(a: word, b: word) -> bool {
+    if a == "" or b == "" { give back false }
+    pilot x = a.replace("\\", "/")
+    pilot y = b.replace("\\", "/")
+    if hq_windows() { give back x.to_lower() == y.to_lower() }
+    give back x == y
 }
 
 -- Byte offset of needle in s, or -1.
