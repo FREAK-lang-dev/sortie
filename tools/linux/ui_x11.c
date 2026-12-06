@@ -53,7 +53,7 @@ static GC xgc;
 static XImage* xi;
 static XIM xim;
 static XIC xic;
-static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_prop, a_net_name;
+static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_prop, a_net_name, a_incr;
 static uint32_t* px;
 static int64_t pw, ph;
 static int64_t cl, ct, cr, cb;          /* clip */
@@ -75,6 +75,11 @@ static struct timespec clip_asked_at;   /* when it was asked (or last heard from
 /* A paste that gets no answer for this long gives up, so a stuck owner
    can't block every later paste. */
 #define X_CLIP_WAIT_MS 3000
+/* Big pastes come in INCR chunks; this many bytes at most. */
+#define X_CLIP_MAX (64u << 20)
+static int clip_incr;                   /* 1 while INCR chunks arrive */
+static char* clip_acc;
+static size_t clip_acc_len;
 
 static void reset_clip(void) { cl = 0; ct = 0; cr = pw; cb = ph; }
 
@@ -162,8 +167,9 @@ int64_t freak_ui_create_window_word(freak_word title, int64_t w, int64_t h, int6
     a_targets = XInternAtom(xd, "TARGETS", False);
     a_text = XInternAtom(xd, "TEXT", False);
     a_prop = XInternAtom(xd, "SORTIE_CLIP", False);
+    a_incr = XInternAtom(xd, "INCR", False);
     long mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
-                StructureNotifyMask | ExposureMask | FocusChangeMask;
+                StructureNotifyMask | ExposureMask | FocusChangeMask | PropertyChangeMask;
     xim = XOpenIM(xd, NULL, NULL, NULL);
     if (xim) {
         xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, xw,
@@ -364,8 +370,24 @@ static void got_selection(XSelectionEvent* s) {
     unsigned long count, after;
     unsigned char* data = NULL;
     if (XGetWindowProperty(xd, xw, a_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
-                           &after, &data) != Success || !data || format != 8) {
+                           &after, &data) != Success || !data) {
         if (data) XFree(data);
+        clip_state = -1;
+        return;
+    }
+    if (type == a_incr) {
+        /* Too big for one property: deleting it (done above) tells the
+           owner to send chunks, which arrive as PropertyNotify. */
+        XFree(data);
+        clip_incr = 1;
+        free(clip_acc);
+        clip_acc = NULL;
+        clip_acc_len = 0;
+        clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
+        return;
+    }
+    if (format != 8) {
+        XFree(data);
         clip_state = -1;
         return;
     }
@@ -378,6 +400,45 @@ static void got_selection(XSelectionEvent* s) {
     } else {
         clip_state = -1;
     }
+    XFree(data);
+}
+
+/* One INCR chunk; an empty one ends the transfer. */
+static void got_chunk(void) {
+    Atom type;
+    int format;
+    unsigned long count, after;
+    unsigned char* data = NULL;
+    if (XGetWindowProperty(xd, xw, a_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
+                           &after, &data) != Success) {
+        clip_incr = 0;
+        clip_state = -1;
+        return;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
+    if (count == 0) {
+        if (data) XFree(data);
+        clip_incr = 0;
+        free(clip_got);
+        clip_got = clip_acc ? clip_acc : calloc(1, 1);
+        clip_acc = NULL;
+        clip_state = clip_got ? 2 : -1;
+        return;
+    }
+    char* grown = NULL;
+    if (format == 8 && clip_acc_len + count <= X_CLIP_MAX) grown = realloc(clip_acc, clip_acc_len + count + 1);
+    if (!grown) {
+        if (data) XFree(data);
+        free(clip_acc);
+        clip_acc = NULL;
+        clip_incr = 0;
+        clip_state = -1;
+        return;
+    }
+    memcpy(grown + clip_acc_len, data, count);
+    clip_acc = grown;
+    clip_acc_len += count;
+    clip_acc[clip_acc_len] = 0;
     XFree(data);
 }
 
@@ -466,6 +527,11 @@ static void on_event(XEvent* ev) {
             break;
         case SelectionNotify:
             got_selection(&ev->xselection);
+            break;
+        case PropertyNotify:
+            if (clip_incr && clip_state == 1 && ev->xproperty.window == xw && ev->xproperty.atom == a_prop &&
+                ev->xproperty.state == PropertyNewValue)
+                got_chunk();
             break;
         default:
             break;
@@ -654,6 +720,7 @@ int64_t freak_x11_clip_request(void) {
     }
     if (XGetSelectionOwner(xd, a_clip) == None) { clip_state = -1; return clip_state; }
     XDeleteProperty(xd, xw, a_prop);
+    clip_incr = 0;
     clip_req_time = last_time ? last_time : CurrentTime;
     XConvertSelection(xd, a_clip, a_utf8, a_prop, xw, clip_req_time);
     XFlush(xd);
