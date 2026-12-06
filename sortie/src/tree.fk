@@ -119,6 +119,29 @@ task tree_set_root(root: word) -> void {
     }
 }
 
+-- Lists the root again (files a build made or deleted show up), keeping
+-- open folders open.
+task tree_refresh() -> void {
+    pilot mut opened: List<word> = []
+    for each i in 0..tr_path.length() {
+        if tr_open[i] == 1 { opened.push(tr_path[i]) }
+    }
+    tree_set_root(tr_root[0])
+    pilot mut i = 0
+    repeat while i < tr_path.length() {
+        if tr_kind[i] == 2 {
+            pilot p: word = tr_path[i]
+            pilot mut was = false
+            for each k in 0..opened.length() {
+                pilot o: word = opened[k]
+                if o == p { was = true }
+            }
+            if was { tree_toggle(i) }
+        }
+        i += 1
+    }
+}
+
 -- How many rows under row i belong to it (its open descendants).
 task tree_span(i: int) -> int {
     pilot d = tr_depth[i]
