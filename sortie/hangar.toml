@@ -9,6 +9,7 @@ readme = "README.md"
 shiranui = "src/shiranui.fk"
 iro = "src/iro.fk"
 tree = "src/tree.fk"
+hq = "src/hq.fk"
 app = "src/app.fk"
 
 [exports]
@@ -51,3 +52,4 @@ cockpit-sumi = { path = "../cockpit-sumi" }
 [tests]
 shiranui = "tests/shiranui_test.fk"
 iro = "tests/iro_test.fk"
+hq = "tests/hq_test.fk"

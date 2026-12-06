@@ -1,0 +1,60 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::hq::{hq_plain, hq_set_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_take_text, hq_line_count, hq_line}
+
+-- colour codes and carriage returns go
+task t1() -> void {
+    pilot esc = char_to_word(27)
+    test_assert_word("ansi colours stripped", "type error: oops", hq_plain(esc + "[1;31mtype error" + esc + "[0m: oops\r"))
+    test_assert_word("plain text kept", "hello", hq_plain("hello"))
+}
+
+-- freak check output becomes problems
+task t2() -> void {
+    pilot mut lines: List<word> = []
+    lines.push("  ✓  Parsing (0ms)")
+    lines.push("type error: call to 'add' argument 2 expects int, got word (line 6)")
+    lines.push(" --> /tmp/chk/src/main.fk:6:1")
+    lines.push("6 |     pilot x: int = add(1, \"two\")")
+    lines.push("  | ^")
+    lines.push("error: unexpected 'say' — this token cannot start an expression")
+    lines.push(" --> syn.fk:3:5")
+    lines.push(" --> C:\\work\\a.fk:9:1")
+    hq_set_problems(lines, "/home/x")
+    test_assert_int("two problems", 2, hq_problem_count())
+    test_assert_word("absolute path", "/tmp/chk/src/main.fk", hq_problem_path(0))
+    test_assert_int("line", 6, hq_problem_line(0))
+    test_assert_word("message without (line N)", "type error: call to 'add' argument 2 expects int, got word", hq_problem_msg(0))
+    test_assert_int("error severity", 1, hq_problem_sev(0))
+    test_assert_word("relative path joins cwd", "/home/x/syn.fk", hq_problem_path(1))
+    test_assert_int("line of second", 3, hq_problem_line(1))
+}
+
+-- Windows paths keep their drive colon
+task t3() -> void {
+    pilot mut lines: List<word> = []
+    lines.push("type error: bad (line 9)")
+    lines.push(" --> C:\\work\\a.fk:9:1")
+    hq_set_problems(lines, "")
+    test_assert_word("windows path", "C:\\work\\a.fk", hq_problem_path(0))
+    test_assert_int("windows line", 9, hq_problem_line(0))
+}
+
+-- output arrives in pieces; lines appear once their newline does
+task t4() -> void {
+    hq_take_text(0, "hel", false)
+    test_assert_int("no line yet", 0, hq_line_count())
+    hq_take_text(0, "lo\nwor", false)
+    test_assert_int("one line", 1, hq_line_count())
+    test_assert_word("first line", "hello", hq_line(0))
+    hq_take_text(0, "ld\n", false)
+    test_assert_word("second line", "world", hq_line(1))
+    test_assert_int("find", 3, hq_find("abcdef", "def"))
+    test_assert_int("find none", 0 - 1, hq_find("abc", "x"))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+}
