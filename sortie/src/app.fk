@@ -73,8 +73,9 @@ task iro_color(kind: int) -> int {
 --  row, 34 panel follows new output, 35 command bar mode (0 closed,
 --  1 files, 2 line, 3 find, 4 folder), 36 command bar pick, 37 a run or
 --  build was going last frame, 38 completion open, 39 completion pick,
---  40 when the mouse last moved]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+--  40 when the mouse last moved, 41 tab id a pending paste goes to (-1 the
+--  command bar), 42 command bar opening it goes to, 43 command bar openings]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text]
 pilot mut ap_w: List<word> = ["", "", "", "", ""]
@@ -354,11 +355,35 @@ task sortie_clip_outbox() -> word {
 -- True after Ctrl+V while the host owns the clipboard.
 task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
 
+-- Ctrl+V: pastes now, or asks the host and remembers where the text goes
+-- (the editor tab, or this opening of the command bar), since a system
+-- clipboard answer can arrive frames later.
+task request_paste() -> void {
+    if ap[27] == 0 {
+        paste_text(clip_get())
+        give back
+    }
+    ap[28] = 1
+    if bar_has_focus() {
+        ap[41] = 0 - 1
+        ap[42] = ap[43]
+    } else if ap[1] >= 0 {
+        ap[41] = tb_id[ap[1]]
+    }
+}
+
+-- True when the place that asked for a paste is still the one with focus.
+task paste_target_ok() -> bool {
+    if ap[41] < 0 { give back bar_has_focus() and ap[42] == ap[43] }
+    give back not bar_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
+}
+
 -- Pastes the system clipboard's text (Windows line ends become \n). An
--- empty answer falls back to Sortie's own clipboard.
+-- empty answer falls back to Sortie's own clipboard. An answer for a tab
+-- or bar that has lost focus since Ctrl+V is dropped.
 task sortie_clip_paste(text: word) -> void {
     ap[28] = 0
-    if ap[1] < 0 { give back }
+    if not paste_target_ok() { give back }
     pilot mut t = text
     if t.contains("\r") { t = t.replace("\r\n", "\n").replace("\r", "\n") }
     if t == "" { t = clip_get() }
@@ -495,7 +520,7 @@ task key_command(key: int) -> bool {
             sh_break_group()
         }
     } else if key == 22 {
-        if ap[27] == 1 { ap[28] = 1 } else { paste_text(clip_get()) }
+        request_paste()
     } else if key == 26 {
         if s { pilot r = sh_redo() } else { pilot u = sh_undo() }
     } else if key == 25 {
@@ -1561,6 +1586,7 @@ task bar_has_focus() -> bool {
 
 task pl_open(mode: int) -> void {
     ap[35] = mode
+    ap[43] = ap[43] + 1
     ap[36] = 0
     ap_w[3] = ""
     if mode == PL_FIND {
