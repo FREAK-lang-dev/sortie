@@ -70,6 +70,11 @@ static size_t clip_mine_len;
 static int clip_owned;
 static char* clip_got;
 static int clip_state;                  /* 0 idle, 1 waiting, 2 ready, -1 nothing */
+static Time clip_req_time;              /* the request an answer must match */
+static struct timespec clip_asked_at;   /* when it was asked (or last heard from) */
+/* A paste that gets no answer for this long gives up, so a stuck owner
+   can't block every later paste. */
+#define X_CLIP_WAIT_MS 3000
 
 static void reset_clip(void) { cl = 0; ct = 0; cr = pw; cb = ph; }
 
@@ -348,6 +353,11 @@ static void answer_selection_safely(XSelectionRequestEvent* r) {
 }
 
 static void got_selection(XSelectionEvent* s) {
+    /* an answer to a request that already gave up (or to an older one) */
+    if (clip_state != 1 || s->time != clip_req_time) {
+        if (s->property != None) XDeleteProperty(xd, xw, s->property);
+        return;
+    }
     if (s->property == None) { clip_state = -1; return; }
     Atom type;
     int format;
@@ -644,13 +654,23 @@ int64_t freak_x11_clip_request(void) {
     }
     if (XGetSelectionOwner(xd, a_clip) == None) { clip_state = -1; return clip_state; }
     XDeleteProperty(xd, xw, a_prop);
-    XConvertSelection(xd, a_clip, a_utf8, a_prop, xw, last_time ? last_time : CurrentTime);
+    clip_req_time = last_time ? last_time : CurrentTime;
+    XConvertSelection(xd, a_clip, a_utf8, a_prop, xw, clip_req_time);
     XFlush(xd);
+    clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
     clip_state = 1;
     return clip_state;
 }
 
-int64_t freak_x11_clip_state(void) { return clip_state; }
+int64_t freak_x11_clip_state(void) {
+    if (clip_state == 1) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long ms = (now.tv_sec - clip_asked_at.tv_sec) * 1000L + (now.tv_nsec - clip_asked_at.tv_nsec) / 1000000L;
+        if (ms > X_CLIP_WAIT_MS) clip_state = -1;
+    }
+    return clip_state;
+}
 
 /* The text that arrived (borrowed; valid until the next request). */
 const char* freak_x11_clip_text(void) {
