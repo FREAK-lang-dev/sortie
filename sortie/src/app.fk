@@ -1249,26 +1249,37 @@ task project_of(path: word) -> word {
     give back ""
 }
 
--- Writes every tab with unsaved changes.
-task save_all() -> void {
+-- Writes every tab with unsaved changes. Gives back "" when all were
+-- written, else why the first that failed wasn't (it stays unsaved).
+task save_all() -> word {
+    pilot mut failed = ""
     for each i in 0..tb_path.length() {
         if i == ap[1] {
-            if sh_dirty() { save_active() }
+            if sh_dirty() {
+                save_active()
+                if sh_dirty() and failed == "" { failed = ap_w[1] }
+            }
         } else if tb_dirty[i] == 1 {
             pilot mut text: word = tb_text[i]
             if tb_crlf[i] == 1 { text = text.replace("\n", "\r\n") }
             pilot t = fs::write_checked(tb_path[i], text)
             if fs::result_ok(t) { tb_dirty[i] = 0 }
+            else if failed == "" { failed = "Couldn't save " + tb_path[i] + ": " + fs::result_error(t) }
             fs::result_release(t)
         }
     }
+    give back failed
 }
 
 -- Runs freak in the panel: 2 build, 3 run, 4 test. The project is the
 -- hangar.toml folder above the active file (or the explorer's folder); a
 -- lone .fk file runs on its own.
 task start_job(kind: int) -> void {
-    save_all()
+    pilot unsaved = save_all()
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
     pilot mut target = tree_root()
     if ap[1] >= 0 { target = tb_path[ap[1]] }
     pilot proj = project_of(target)
