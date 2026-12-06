@@ -1,0 +1,43 @@
+Sortie developer preview (Linux x64, X11)
+=========================================
+
+The FREAK IDE: file explorer, tabs, editor with FREAK colours, errors as you
+save, and F5 to run. Agents (wingmen) come later.
+
+Needs
+  An X11 desktop, or Wayland with XWayland (most Wayland desktops have it),
+  glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later), and
+  FREAK 0.16 installed so `freak` is on PATH (or set FREAK_HOME, or point
+  SORTIE_FREAK at the freak executable).
+
+Run it
+  ./sortie                      opens the current folder
+  ./sortie ~/code/my-project    opens that folder
+  ./sortie ~/code/app/main.fk   opens the file and its folder
+  Keep libfreakui_x11.so next to the sortie executable.
+  SORTIE_EVENTS=1 prints every key and mouse event, SORTIE_TIMINGS=1 frame times.
+
+Run and errors
+  F5                   run the project (the folder with hangar.toml above the
+                       open file), or the open .fk file on its own
+  Shift+F5             stop it
+  F7 / Ctrl+Shift+B    build        Ctrl+Shift+T  freak test
+  Ctrl+J               show / hide the output panel
+  Ctrl+Shift+M         problems: saving or opening a .fk file runs freak check;
+                       errors get a red squiggle, and the status bar shows the
+                       message for the line the cursor is on
+  Programs can't read input from the panel yet (no stdin).
+
+Editing
+  Ctrl+S save          Ctrl+W close tab (twice if unsaved)
+  Ctrl+Z / Ctrl+Y      undo / redo
+  Ctrl+A select all    Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
+                       (the system clipboard)
+  Ctrl+D duplicate line
+  Tab / Shift+Tab      indent / outdent
+  Ctrl+Left/Right      word jumps; Shift adds to the selection
+  Home / End / PgUp / PgDn, Ctrl+Home / Ctrl+End
+  Ctrl+B               show / hide the explorer
+  Ctrl+Tab             next tab
+  Double click         select a word
+  Mouse wheel          scroll (Shift+wheel scrolls sideways)
