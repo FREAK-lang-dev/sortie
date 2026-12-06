@@ -1,0 +1,121 @@
+# Sortie quick start (for C# developers)
+
+Sortie is an IDE for FREAK, written in FREAK. This page gets you from zero
+to editing and running a FREAK program in about five minutes.
+
+## 1. Install FREAK
+
+Sortie runs the `freak` command for you, so FREAK 0.16 has to be installed
+first (https://freaklang.dev, or the installers in the Freak-lang repo).
+
+- Windows: `irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.ps1 | iex`
+- Linux: `curl -fsSL https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.sh | bash`
+
+Check with `freak --version`. If Sortie still can't find it, set
+`SORTIE_FREAK` to the full path of `freak` / `freak.exe`.
+
+## 2. Make a project
+
+```
+mkdir hello && cd hello
+freak hangar init
+```
+
+That writes `hangar.toml` (the project file, like a `.csproj`) and
+`src/main.fk`.
+
+## 3. Open it in Sortie
+
+- Windows: unzip `sortie-windows-x64-preview.zip`, run `Sortie.exe`, press
+  **Ctrl+O** and paste the project folder (or drag the folder onto
+  `Sortie.exe`).
+- Linux: untar `sortie-linux-x64-preview.tar.gz`, run `./sortie/sortie ~/hello`.
+
+Press **F5**. Sortie saves, runs `freak run`, and shows the output in the
+panel at the bottom. Saving a `.fk` file checks it: errors get a red
+squiggle, and **Ctrl+Shift+M** lists them.
+
+## Keys you'll reach for
+
+| Visual Studio / VS Code | Sortie |
+|---|---|
+| F5 run, Shift+F5 stop | same |
+| Ctrl+Shift+B build | same (or F7) |
+| Ctrl+P go to file | same |
+| Ctrl+F find, F3 next | same |
+| Ctrl+G go to line | same |
+| F12 go to definition | same, or Ctrl+click |
+| Ctrl+Space completion | shows up as you type |
+| Ctrl+J panel | same |
+| Ctrl+O open | opens a folder |
+
+## FREAK for C# developers
+
+```fk
+-- C# class -> FREAK shape (data) + impl (methods)
+shape Fighter {
+    name: word,
+    power: int
+}
+
+impl Fighter {
+    task greet(self) -> word {
+        give back "I'm {self.name}"
+    }
+}
+
+task add(a: int, b: int) -> int {
+    give back a + b
+}
+
+task main() {
+    pilot f = Fighter { name: "Takeru", power: 9000 }
+    say f.greet()
+    pilot mut total = 0
+    pilot nums: List<int> = [1, 2, 3]
+    for each n in nums {
+        total += n
+    }
+    nums.push(4)
+    when total {
+        6 -> say "six"
+        _ -> say "something else"
+    }
+    if total > 5 and nums.length() == 4 { say "big" } else { say "small" }
+    fixed pilot LIMIT = 10
+    say "sum {add(1, LIMIT)}"
+}
+```
+
+| C# | FREAK |
+|---|---|
+| `var x = 1;` | `pilot x = 1` (immutable) |
+| `int x = 1; x++;` | `pilot mut x = 1` then `x += 1` |
+| `const int Max = 10;` | `fixed pilot MAX = 10` |
+| `string` | `word` |
+| `int`, `long`, `double`, `bool` | `int` (64-bit), `int`, `num`, `bool` |
+| `List<int>`, `.Add`, `.Count` | `List<int>`, `.push`, `.length()` |
+| `static int Add(int a, int b)` | `task add(a: int, b: int) -> int` |
+| `return x;` | `give back x` |
+| `Console.WriteLine($"hi {name}")` | `say "hi {name}"` |
+| `class` / `struct` | `shape` + `impl` |
+| `interface` | `doctrine` |
+| `switch` | `when` (`_` is `default`) |
+| `foreach (var n in xs)` | `for each n in xs` |
+| `for (int i = 0; i < 3; i++)` | `for each i in 0..3` |
+| `while (c)` | `repeat while c` |
+| `&&`, `\|\|`, `!` | `and`, `or`, `not` |
+| `// comment` | `-- comment` |
+| `using System.IO;` | `use std::...`; file calls are `fs::...` |
+| NuGet / `.csproj` | Hangar / `hangar.toml` (`freak hangar add <pkg>`) |
+
+Statements end at the line end, no semicolons. `{name}` inside a string is
+interpolation.
+
+## What this preview doesn't do yet
+
+- Programs can't read keyboard input from the output panel (no stdin yet).
+- No debugger, no integrated terminal, no AI wingmen yet.
+- Errors come from `freak check` when you save, not as you type.
+
+Found something broken? A screenshot and what you pressed helps the most.
