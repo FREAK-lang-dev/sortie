@@ -27,5 +27,5 @@ sumi_event_count = "driver::sumi_event_count"
 sumi_event_field = "driver::sumi_event_field"
 
 [dependencies]
-cockpit = { path = "../../Freak-lang/packages/cockpit" }
-sumi = { path = "../sumi" }
+cockpit = "^0.4.0"
+sumi = "^0.1.0"
