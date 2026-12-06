@@ -1617,8 +1617,8 @@ task pl_open(mode: int) -> void {
         }
         ap_w[4] = ap_w[3]
     }
-    if mode == PL_FILES and scout_root() != tree_root() { scout_index(tree_root()) }
-    if mode == PL_FILES and scout_count() == 0 { scout_index(tree_root()) }
+    -- files may have come or gone since last time; typing reuses this index
+    if mode == PL_FILES { scout_index(tree_root()) }
     if mode == PL_FOLDER { load_recent() }
     pl_refresh()
 }
