@@ -5,8 +5,8 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
-use self::iro::{iro_tokens}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
+use self::iro::{iro_tokens, iro_brackets}
 use self::tree::{tree_set_root, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -35,6 +35,7 @@ fixed pilot C_FAINT = 0x4A4E66
 fixed pilot C_HOVER = 0x1A1B27
 fixed pilot C_PICK = 0x26283E
 fixed pilot C_GUIDE = 0x23253A
+fixed pilot C_MATCH = 0x34375A
 
 task iro_color(kind: int) -> int {
     if kind == 1 { give back 0xFF79C6 }
@@ -790,6 +791,94 @@ task tab_is_freak() -> bool {
     give back path.ends_with(".fk")
 }
 
+-- ── bracket matching ────────────────────────────────────────────────────
+
+-- [tab, line, col, changes] the match was found for, then the match:
+-- [line a, col a, line b, col b] (-1 when the cursor isn't at a bracket)
+pilot mut bm: List<int> = [0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0]
+fixed pilot BM_REACH = 3000
+
+-- Bracket bytes of a line as (offset, byte) pairs.
+task line_brackets(line: word, freak: bool) -> List<int> {
+    if freak { give back iro_brackets(line) }
+    pilot mut out: List<int> = []
+    for each i in 0..line.length() {
+        pilot b = line.byte_at(i)
+        if b == 40 or b == 41 or b == 91 or b == 93 or b == 123 or b == 125 {
+            out.push(i)
+            out.push(b)
+        }
+    }
+    give back out
+}
+
+task bracket_partner(b: int) -> int {
+    if b == 40 { give back 41 }
+    if b == 41 { give back 40 }
+    if b == 91 { give back 93 }
+    if b == 93 { give back 91 }
+    if b == 123 { give back 125 }
+    give back 123
+}
+
+-- Finds the bracket next to the cursor (just before it, else just after)
+-- and its partner, scanning at most BM_REACH lines away.
+task find_bracket_match(freak: bool) -> void {
+    pilot l = sh_cursor_line()
+    pilot c = sh_cursor_col()
+    if bm[0] == ap[1] and bm[1] == l and bm[2] == c and bm[3] == sh_changes() { give back }
+    bm[0] = ap[1]
+    bm[1] = l
+    bm[2] = c
+    bm[3] = sh_changes()
+    bm[4] = 0 - 1
+    pilot here = line_brackets(sh_line(l), freak)
+    pilot mut at = 0 - 1
+    pilot mut k = 0
+    repeat while k < here.length() {
+        if here[k] == c - 1 { at = k }
+        if here[k] == c and at < 0 { at = k }
+        k += 2
+    }
+    if at < 0 { give back }
+    pilot b = here[at + 1]
+    pilot want = bracket_partner(b)
+    pilot forward = b == 40 or b == 91 or b == 123
+    pilot mut depth = 0
+    pilot mut line = l
+    pilot mut list = here
+    pilot mut idx = at
+    repeat while true {
+        if forward { idx += 2 } else { idx -= 2 }
+        repeat while idx < 0 or idx >= list.length() {
+            if forward { line += 1 } else { line -= 1 }
+            if line < 0 or line >= sh_line_count() or line > l + BM_REACH or line < l - BM_REACH { give back }
+            list = line_brackets(sh_line(line), freak)
+            if forward { idx = 0 } else { idx = list.length() - 2 }
+        }
+        pilot x = list[idx + 1]
+        if x == b { depth += 1 }
+        if x == want {
+            if depth == 0 {
+                bm[4] = l
+                bm[5] = here[at]
+                bm[6] = line
+                bm[7] = list[idx]
+                give back
+            }
+            depth -= 1
+        }
+    }
+}
+
+-- A soft box behind a matched bracket on line i.
+task paint_bracket_box(i: int, line: word, tx: int, y: int) -> void {
+    if bm[4] < 0 { give back }
+    pilot cw = cell_w()
+    if i == bm[4] { sumi_rect(tx + sh_cells(line, bm[5]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+    if i == bm[6] { sumi_rect(tx + sh_cells(line, bm[7]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+}
+
 -- One line of code: indent guides, then the coloured tokens (FREAK files)
 -- or the whole line as plain text.
 task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
@@ -847,6 +936,7 @@ task paint_editor() -> void {
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
     pilot freak = tab_is_freak()
+    find_bracket_match(freak)
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -866,6 +956,7 @@ task paint_editor() -> void {
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
+        paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
         if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
         -- line number
