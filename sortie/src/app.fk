@@ -63,8 +63,10 @@ task iro_color(kind: int) -> int {
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
---  second close click, 23 timings on, 24 window w, 25 window h]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0]
+--  second close click, 23 timings on, 24 window w, 25 window h,
+--  26 copy waiting for the host, 27 host owns the clipboard,
+--  28 paste waiting for the host, 29 print events]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard]
 pilot mut ap_w: List<word> = ["", "", ""]
 -- the window, kept between sortie_step calls
@@ -572,6 +574,7 @@ task handle_events() -> void {
         pilot pressed = sumi_event_field(i, 4)
         pilot x = sumi_event_field(i, 5)
         pilot y = sumi_event_field(i, 6)
+        if ap[29] == 1 { say "event kind {kind} key {key} char {ch} button {button} pressed {pressed} at {x},{y}" }
         if kind == 2 {
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
@@ -1135,6 +1138,8 @@ task sortie_begin(target: word) -> void {
         if root == "" { root = "." }
     }
     if process::env("SORTIE_TIMINGS") == "1" { ap[23] = 1 }
+    -- SORTIE_EVENTS=1 prints every window event (Sortie-console.exe on Windows)
+    if process::env("SORTIE_EVENTS") == "1" { ap[29] = 1 }
     pilot p = sortie_sumi("Sortie", 1280, 800, cockpit_theme_dark())
     ap[14] = sumi_glyph_advance(77, FS, MONO)
     if ap[14] < 1 { ap[14] = 8 }
