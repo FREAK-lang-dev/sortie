@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_take_text, hq_line_count, hq_line}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -85,6 +85,20 @@ task t6() -> void {
     test_assert_int("located line", 4, hq_problem_line(1))
 }
 
+-- freak candidates must be startable; links resolve to absolute paths
+task t7() -> void {
+    if hq_windows() { give back }
+    pilot dir = "/tmp/sortie-hq-test"
+    fs::make_dir(dir)
+    fs::write(dir + "/plain", "not a program")
+    test_assert_word("no execute bit, not runnable", "", hq_runnable(dir + "/plain"))
+    test_assert_word("missing file, not runnable", "", hq_runnable(dir + "/nope"))
+    pilot sh = hq_runnable("/bin/sh")
+    test_assert("/bin/sh runs", sh != "")
+    test_assert("absolute path", sh.starts_with("/"))
+    fs::delete(dir + "/plain")
+}
+
 task main() {
     t1()
     t2()
@@ -92,4 +106,5 @@ task main() {
     t4()
     t5()
     t6()
+    t7()
 }
