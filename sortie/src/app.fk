@@ -62,9 +62,9 @@ task iro_color(kind: int) -> int {
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
 --  second close click, 23 timings on, 24 window w, 25 window h]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800]
--- [clipboard, status message]
-pilot mut ap_w: List<word> = ["", ""]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0]
+-- [clipboard, status message, text waiting for the system clipboard]
+pilot mut ap_w: List<word> = ["", "", ""]
 -- the window, kept between sortie_step calls
 pilot mut ap_cockpit: List<Cockpit> = []
 
@@ -288,7 +288,16 @@ task close_tab(i: int) -> void {
 
 -- ── clipboard (inside Sortie for now; the OS clipboard comes next) ──────
 
-task clip_set(text: word) -> void { ap_w[0] = text }
+-- The clipboard. Sortie keeps its own copy; a host that can reach the
+-- system clipboard (sortie_clip_host) picks up copies with
+-- sortie_clip_outbox and answers pastes with sortie_clip_paste.
+task clip_set(text: word) -> void {
+    ap_w[0] = text
+    if ap[27] == 1 {
+        ap_w[2] = text
+        ap[26] = 1
+    }
+}
 task clip_get() -> word { give back ap_w[0] }
 
 task paste_text(text: word) -> void {
@@ -296,6 +305,34 @@ task paste_text(text: word) -> void {
     sh_break_group()
     sh_insert_text(text)
     sh_break_group()
+}
+
+-- The host reads and writes the system clipboard from now on.
+task sortie_clip_host(on: bool) -> void {
+    if on { ap[27] = 1 } else { ap[27] = 0 }
+}
+
+-- Text copied or cut since the last call, for the system clipboard
+-- ("" when nothing was copied).
+task sortie_clip_outbox() -> word {
+    if ap[26] == 0 { give back "" }
+    ap[26] = 0
+    give back ap_w[2]
+}
+
+-- True after Ctrl+V while the host owns the clipboard.
+task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
+
+-- Pastes the system clipboard's text (Windows line ends become \n). An
+-- empty answer falls back to Sortie's own clipboard.
+task sortie_clip_paste(text: word) -> void {
+    ap[28] = 0
+    if ap[1] < 0 { give back }
+    pilot mut t = text
+    if t.contains("\r") { t = t.replace("\r\n", "\n").replace("\r", "\n") }
+    if t == "" { t = clip_get() }
+    paste_text(t)
+    touched()
 }
 
 -- ── input ───────────────────────────────────────────────────────────────
@@ -418,7 +455,7 @@ task key_command(key: int) -> bool {
             sh_break_group()
         }
     } else if key == 22 {
-        paste_text(clip_get())
+        if ap[27] == 1 { ap[28] = 1 } else { paste_text(clip_get()) }
     } else if key == 26 {
         if s { pilot r = sh_redo() } else { pilot u = sh_undo() }
     } else if key == 25 {
@@ -945,8 +982,8 @@ task sortie_run(target: word) -> void {
     sortie_end()
 }
 
--- The same in steps, for a host that does work between frames:
--- sortie_begin, then sortie_step until it says false,
+-- The same in steps, for a host that does work between frames (the
+-- system clipboard): sortie_begin, then sortie_step until it says false,
 -- then sortie_end.
 task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
 
