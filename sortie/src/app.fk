@@ -1887,7 +1887,16 @@ task pl_key(key: int) -> bool {
     -- file) and leaves the rest, such as Ctrl shortcuts, to the editor; the
     -- other bars swallow everything
     if ap[35] == PL_FIND {
-        give back key == K_DELETE or key == K_LEFT or key == K_RIGHT or key == K_HOME or key == K_END or key == K_TAB or key == K_PAGE_UP or key == K_PAGE_DOWN
+        -- Ctrl+X cuts the query, not the match it selected in the file;
+        -- Ctrl+D would duplicate a file line under the bar
+        if key == 24 {
+            clip_set(pl_text())
+            ap_w[3] = ""
+            ap[44] = 0
+            pl_refresh()
+            give back true
+        }
+        give back key == 4 or key == K_DELETE or key == K_LEFT or key == K_RIGHT or key == K_HOME or key == K_END or key == K_TAB or key == K_PAGE_UP or key == K_PAGE_DOWN
     }
     give back key != K_CTRL and key != K_SHIFT and key != K_ALT and not ctrl()
 }
