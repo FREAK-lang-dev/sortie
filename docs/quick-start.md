@@ -32,8 +32,9 @@ That writes `hangar.toml` (the project file, like a `.csproj`) and
 - Linux: untar `sortie-linux-x64-preview.tar.gz`, run `./sortie/sortie ~/hello`.
 
 Press **F5**. Sortie saves, runs `freak run`, and shows the output in the
-panel at the bottom. Saving a `.fk` file checks it: errors get a red
-squiggle, and **Ctrl+Shift+M** lists them.
+panel at the bottom. If the program reads input (`ask("Name: ")`), type it
+in the line under the output and press Enter. Saving a `.fk` file checks
+it: errors get a red squiggle, and **Ctrl+Shift+M** lists them.
 
 ## Keys you'll reach for
 
@@ -47,6 +48,7 @@ squiggle, and **Ctrl+Shift+M** lists them.
 | F12 go to definition | same, or Ctrl+click |
 | Ctrl+Space completion | shows up as you type |
 | Ctrl+J panel | same |
+| Ctrl+` terminal | Ctrl+Shift+J |
 | Ctrl+O open | opens a folder |
 
 ## FREAK for C# developers
@@ -114,8 +116,10 @@ interpolation.
 
 ## What this preview doesn't do yet
 
-- Programs can't read keyboard input from the output panel (no stdin yet).
-- No debugger, no integrated terminal, no AI wingmen yet.
+- The terminal is a shell on a pipe, not a full console: commands that
+  print lines work, full-screen programs (vim, less, top) don't, and there's
+  no prompt.
+- No debugger and no AI wingmen yet.
 - Errors come from `freak check` when you save, not as you type.
 
 Found something broken? A screenshot and what you pressed helps the most.
