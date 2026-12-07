@@ -388,8 +388,9 @@ static int clip_expired(void) {
     return ms > X_CLIP_WAIT_MS;
 }
 
-/* A request that gave up mid-INCR leaves its owner able to write one more
-   chunk into the property; later requests use a new atom in its place. */
+/* A request that gave up (before its reply, or mid-INCR) leaves its owner
+   able to write into the property later; later requests use a new atom in
+   its place. */
 static void retire_clip_prop(void) {
     for (int i = 0; i < X_CLIP_PROPS; i++) {
         if (a_props[i] != clip_prop) continue;
@@ -401,12 +402,10 @@ static void retire_clip_prop(void) {
 
 /* Ends the waiting request without text. */
 static void clip_abandon(void) {
-    if (clip_incr) {
-        retire_clip_prop();
-        free(clip_acc);
-        clip_acc = NULL;
-        clip_acc_len = 0;
-    }
+    retire_clip_prop();
+    free(clip_acc);
+    clip_acc = NULL;
+    clip_acc_len = 0;
     clip_incr = 0;
     clip_state = -1;
 }
