@@ -53,7 +53,13 @@ static GC xgc;
 static XImage* xi;
 static XIM xim;
 static XIC xic;
-static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_prop, a_net_name, a_incr;
+static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_net_name, a_incr;
+/* Each paste request gets its own property (four in turn), so a late
+   answer to an older request can't touch the one a newer request reads. */
+#define X_CLIP_PROPS 4
+static Atom a_props[X_CLIP_PROPS];
+static Atom clip_prop;                  /* the current request's property */
+static unsigned clip_req_n;
 static uint32_t* px;
 static int64_t pw, ph;
 static int64_t cl, ct, cr, cb;          /* clip */
@@ -166,7 +172,12 @@ int64_t freak_ui_create_window_word(freak_word title, int64_t w, int64_t h, int6
     a_clip = XInternAtom(xd, "CLIPBOARD", False);
     a_targets = XInternAtom(xd, "TARGETS", False);
     a_text = XInternAtom(xd, "TEXT", False);
-    a_prop = XInternAtom(xd, "SORTIE_CLIP", False);
+    for (int i = 0; i < X_CLIP_PROPS; i++) {
+        char name[32];
+        snprintf(name, sizeof name, "SORTIE_CLIP_%d", i);
+        a_props[i] = XInternAtom(xd, name, False);
+    }
+    clip_prop = a_props[0];
     a_incr = XInternAtom(xd, "INCR", False);
     long mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                 StructureNotifyMask | ExposureMask | FocusChangeMask | PropertyChangeMask;
@@ -358,10 +369,21 @@ static void answer_selection_safely(XSelectionRequestEvent* r) {
     trap_end();
 }
 
+/* True once the waiting request has heard nothing for X_CLIP_WAIT_MS;
+   it then gives up, here or in freak_x11_clip_state, whichever runs first. */
+static int clip_expired(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long ms = (now.tv_sec - clip_asked_at.tv_sec) * 1000L + (now.tv_nsec - clip_asked_at.tv_nsec) / 1000000L;
+    return ms > X_CLIP_WAIT_MS;
+}
+
 static void got_selection(XSelectionEvent* s) {
-    /* an answer to a request that already gave up (or to an older one) */
-    if (clip_state != 1 || s->time != clip_req_time) {
-        if (s->property != None) XDeleteProperty(xd, xw, s->property);
+    if (clip_state == 1 && clip_expired()) clip_state = -1;
+    /* an answer to a request that already gave up, or to an older one:
+       its property is its own, so dropping it leaves the current one */
+    if (clip_state != 1 || s->time != clip_req_time || (s->property != None && s->property != clip_prop)) {
+        if (s->property != None && s->property != clip_prop) XDeleteProperty(xd, xw, s->property);
         return;
     }
     if (s->property == None) { clip_state = -1; return; }
@@ -369,7 +391,7 @@ static void got_selection(XSelectionEvent* s) {
     int format;
     unsigned long count, after;
     unsigned char* data = NULL;
-    if (XGetWindowProperty(xd, xw, a_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
+    if (XGetWindowProperty(xd, xw, clip_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
                            &after, &data) != Success || !data) {
         if (data) XFree(data);
         clip_state = -1;
@@ -409,7 +431,13 @@ static void got_chunk(void) {
     int format;
     unsigned long count, after;
     unsigned char* data = NULL;
-    if (XGetWindowProperty(xd, xw, a_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
+    if (clip_expired()) {
+        clip_incr = 0;
+        clip_state = -1;
+        XDeleteProperty(xd, xw, clip_prop);
+        return;
+    }
+    if (XGetWindowProperty(xd, xw, clip_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
                            &after, &data) != Success) {
         clip_incr = 0;
         clip_state = -1;
@@ -529,7 +557,7 @@ static void on_event(XEvent* ev) {
             got_selection(&ev->xselection);
             break;
         case PropertyNotify:
-            if (clip_incr && clip_state == 1 && ev->xproperty.window == xw && ev->xproperty.atom == a_prop &&
+            if (clip_incr && clip_state == 1 && ev->xproperty.window == xw && ev->xproperty.atom == clip_prop &&
                 ev->xproperty.state == PropertyNewValue)
                 got_chunk();
             break;
@@ -719,10 +747,11 @@ int64_t freak_x11_clip_request(void) {
         return clip_state;
     }
     if (XGetSelectionOwner(xd, a_clip) == None) { clip_state = -1; return clip_state; }
-    XDeleteProperty(xd, xw, a_prop);
+    clip_prop = a_props[++clip_req_n % X_CLIP_PROPS];
+    XDeleteProperty(xd, xw, clip_prop);
     clip_incr = 0;
     clip_req_time = last_time ? last_time : CurrentTime;
-    XConvertSelection(xd, a_clip, a_utf8, a_prop, xw, clip_req_time);
+    XConvertSelection(xd, a_clip, a_utf8, clip_prop, xw, clip_req_time);
     XFlush(xd);
     clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
     clip_state = 1;
@@ -730,11 +759,9 @@ int64_t freak_x11_clip_request(void) {
 }
 
 int64_t freak_x11_clip_state(void) {
-    if (clip_state == 1) {
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        long ms = (now.tv_sec - clip_asked_at.tv_sec) * 1000L + (now.tv_nsec - clip_asked_at.tv_nsec) / 1000000L;
-        if (ms > X_CLIP_WAIT_MS) clip_state = -1;
+    if (clip_state == 1 && clip_expired()) {
+        clip_state = -1;
+        clip_incr = 0;
     }
     return clip_state;
 }
