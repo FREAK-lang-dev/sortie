@@ -1286,7 +1286,11 @@ task save_all() -> word {
             pilot mut text: word = tb_text[i]
             if tb_crlf[i] == 1 { text = text.replace("\n", "\r\n") }
             pilot t = fs::write_checked(tb_path[i], text)
-            if fs::result_ok(t) { tb_dirty[i] = 0 }
+            if fs::result_ok(t) {
+                tb_dirty[i] = 0
+                -- F12 from another tab must see the saved lines
+                if tb_path[i].ends_with(".fk") { radar_scan(tb_canon[i], tb_text[i]) }
+            }
             else if failed == "" { failed = "Couldn't save " + tb_path[i] + ": " + fs::result_error(t) }
             fs::result_release(t)
         }
