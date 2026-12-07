@@ -2101,13 +2101,8 @@ task typed_prefix() -> word {
     if ap[1] < 0 or sh_has_selection() { give back "" }
     pilot line = sh_line(sh_cursor_line())
     pilot c = sh_cursor_col()
-    pilot mut a = c
-    repeat while a > 0 and (ident_byte(line.byte_at(a - 1)) or line.byte_at(a - 1) == 58) { a -= 1 }
-    -- a single ':' (a type annotation) isn't part of a name
-    repeat while a < c and line.byte_at(a) == 58 { a += 1 }
-    pilot p = line.substring(a, c - a)
-    if p.contains(":") and not p.contains("::") { give back "" }
-    give back p
+    pilot a = name_start(line, c)
+    give back line.substring(a, c - a)
 }
 
 -- Names of identifiers near the cursor that start with prefix (locals and
@@ -2278,11 +2273,30 @@ task paint_completion() -> void {
     sumi_unclip()
 }
 
+-- Where the name ending at byte col starts: back over identifier bytes,
+-- then over each "module::" in front. A single ':' (a type annotation, as
+-- in p:Coord) ends the name.
+task name_start(line: word, col: int) -> int {
+    pilot mut a = col
+    repeat while a > 0 and ident_byte(line.byte_at(a - 1)) { a -= 1 }
+    pilot mut more = true
+    repeat while more {
+        more = false
+        if a >= 2 and line.byte_at(a - 1) == 58 and line.byte_at(a - 2) == 58 {
+            pilot mut m = a - 2
+            repeat while m > 0 and ident_byte(line.byte_at(m - 1)) { m -= 1 }
+            if m < a - 2 {
+                a = m
+                more = true
+            }
+        }
+    }
+    give back a
+}
+
 -- The name (with module::) at a byte of a line, "" if none.
 task name_at(line: word, col: int) -> word {
-    pilot mut a = col
-    repeat while a > 0 and (ident_byte(line.byte_at(a - 1)) or line.byte_at(a - 1) == 58) { a -= 1 }
-    repeat while a < col and line.byte_at(a) == 58 { a += 1 }
+    pilot a = name_start(line, col)
     pilot mut b = col
     repeat while b < line.length() and ident_byte(line.byte_at(b)) { b += 1 }
     if b <= a { give back "" }
