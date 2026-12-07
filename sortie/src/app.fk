@@ -9,7 +9,7 @@ use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
-use self::radar::{radar_scan, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -2067,8 +2067,10 @@ task completion_still_here() -> bool {
 }
 
 -- Reads every .fk file the file index knows (and FREAK's std library)
--- into radar.
+-- into radar, in place of the files read before.
 task index_symbols() -> void {
+    -- a different project folder: none of the last one's definitions
+    radar_forget_files()
     pilot mut bytes = 0
     for each i in 0..scout_count() {
         pilot p = scout_path(i)
