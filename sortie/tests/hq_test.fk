@@ -172,6 +172,8 @@ task wait_term(want: word) -> bool {
 -- the terminal keeps one shell: cd and variables carry over between lines
 task t10() -> void {
     if hq_windows() { give back }
+    -- the commands below are POSIX sh; $SHELL may be fish or another shell
+    process::set_env("SHELL", "/bin/sh")
     test_assert("shell starts", hq_term_start("/tmp"))
     test_assert("shell input open", hq_input_open_at(2))
     test_assert("send a command", hq_send_to(2, "echo sum-$((1+2))", "$ "))
