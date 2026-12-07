@@ -605,7 +605,13 @@ task hq_term_line(i: int) -> word {
     if i == hq_term_lines.length() { give back hq_tidy(hq_plain(hq_tail_out[2])) }
     give back hq_term_lines[i]
 }
-task hq_term_clear() -> void { hq_term_lines.clear() }
+-- Ctrl+L: drops what the terminal shows, the unfinished line too (bytes
+-- already captured stay read, so they don't come back).
+task hq_term_clear() -> void {
+    hq_term_lines.clear()
+    hq_tail_out[2] = ""
+    hq_tail_err[2] = ""
+}
 
 -- ── problems ────────────────────────────────────────────────────────────
 
