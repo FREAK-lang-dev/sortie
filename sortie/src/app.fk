@@ -1815,13 +1815,13 @@ task input_key(key: int) -> bool {
         ap[11] = now()
         give back true
     }
-    if key == K_DELETE or key == K_TAB or key == K_LEFT or key == K_RIGHT or key == K_UP or key == K_DOWN or key == K_HOME or key == K_END or key == K_PAGE_UP or key == K_PAGE_DOWN {
-        give back true
-    }
     -- app shortcuts (save, close tab, sidebar, next tab) still work; the
     -- editor's own (cut, undo, duplicate line, ...) must not edit the file
     -- behind the input line
     if ctrl() and (key == 19 or key == 23 or key == 2 or key == K_TAB) { give back false }
+    if key == K_DELETE or key == K_TAB or key == K_LEFT or key == K_RIGHT or key == K_UP or key == K_DOWN or key == K_HOME or key == K_END or key == K_PAGE_UP or key == K_PAGE_DOWN {
+        give back true
+    }
     give back true
 }
 
