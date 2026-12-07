@@ -1657,6 +1657,8 @@ task press_panel(x: int, y: int) -> void {
 -- The hq slot the focused input line writes to: 0 the run, 2 the
 -- terminal, -1 when no input line has focus.
 task input_slot() -> int {
+    -- an open picker owns typing, Enter and pastes; focus comes back after
+    if bar_has_focus() { give back 0 - 1 }
     if ap[12] == 3 {
         if ap[30] == 1 and ap[32] == 0 and hq_input_open() { give back 0 }
         -- the run ended or the panel went away: typing goes back to the editor
