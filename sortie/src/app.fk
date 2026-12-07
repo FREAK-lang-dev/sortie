@@ -255,7 +255,7 @@ task sortie_open_file(path: word) -> bool {
     ap[11] = now()
     ap[12] = 0
     check_file(path)
-    if path.ends_with(".fk") { radar_scan(tb_canon[ap[1]], text) }
+    if path.ends_with(".fk") { radar_note(tb_canon[ap[1]], text) }
     give back true
 }
 
@@ -271,7 +271,7 @@ task save_active() -> void {
         tb_dirty[a] = 0
         status("Saved " + tb_name[a])
         check_file(path)
-        if path.ends_with(".fk") { radar_scan(tb_canon[a], sh_text()) }
+        if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     } else {
         status("Couldn't save " + path + ": " + fs::result_error(t))
     }
@@ -1316,7 +1316,7 @@ task save_all() -> word {
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
                 -- F12 from another tab must see the saved lines
-                if tb_path[i].ends_with(".fk") { radar_scan(tb_canon[i], tb_text[i]) }
+                if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
             else if failed == "" { failed = "Couldn't save " + tb_path[i] + ": " + fs::result_error(t) }
             fs::result_release(t)
@@ -2103,6 +2103,25 @@ pilot mut cp_at: List<int> = [0 - 1, 0, 0]
 -- click or caret move since).
 task completion_still_here() -> bool {
     give back ap[1] >= 0 and tb_id[ap[1]] == cp_at[0] and sh_cursor_line() == cp_at[1] and sh_cursor_col() == cp_at[2]
+}
+
+-- Rescans a saved or opened file, unless it lies outside the explorer's
+-- folder: a tab left open from another project must not bring its
+-- definitions back into this one's go-to-definition.
+task radar_note(path: word, text: word) -> void {
+    if in_root(path) { radar_scan(path, text) }
+}
+
+task in_root(path: word) -> bool {
+    pilot mut root = canon(tree_root())
+    pilot mut p = path
+    if hq_windows() {
+        root = root.replace("\\", "/").to_lower()
+        p = p.replace("\\", "/").to_lower()
+    }
+    if p == root { give back true }
+    if not root.ends_with("/") { root = root + "/" }
+    give back p.starts_with(root)
 }
 
 -- Reads every .fk file the file index knows (and FREAK's std library)
