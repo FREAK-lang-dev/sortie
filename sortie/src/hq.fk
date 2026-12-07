@@ -502,6 +502,11 @@ task hq_send_to(slot: int, text: word, mark: word) -> bool {
     -- the answer should show quickly
     hq_gap[slot] = HQ_READ_MS
     hq_read_at[slot] = 0
+    if sent == 0 - 3 {
+        -- over 64 MiB still waiting: input stays open for when it drains
+        hq_push_line(slot, "(that line wasn't sent: the program hasn't read what it already got)")
+        give back false
+    }
     if sent != 0 {
         hq_in_open[slot] = 0
         hq_push_line(slot, "(the program isn't reading input any more)")
