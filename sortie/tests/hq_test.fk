@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -157,6 +157,41 @@ task t9() -> void {
     fs::delete(script)
 }
 
+-- polls until the terminal has a line equal to want (or ~5 s pass)
+task wait_term(want: word) -> bool {
+    repeat 500 times {
+        pilot changed = hq_poll()
+        for each i in 0..hq_term_line_count() {
+            if hq_term_line(i) == want { give back true }
+        }
+        time::sleep(10)
+    }
+    give back false
+}
+
+-- the terminal keeps one shell: cd and variables carry over between lines
+task t10() -> void {
+    if hq_windows() { give back }
+    test_assert("shell starts", hq_term_start("/tmp"))
+    test_assert("shell input open", hq_input_open_at(2))
+    test_assert("send a command", hq_send_to(2, "echo sum-$((1+2))", "$ "))
+    test_assert("echoed after the mark", wait_term("$ echo sum-$((1+2))"))
+    test_assert("its output", wait_term("sum-3"))
+    test_assert("cd", hq_send_to(2, "cd / && X=kept", "$ "))
+    test_assert("pwd", hq_send_to(2, "pwd; echo $X", "$ "))
+    test_assert("cd carried over", wait_term("/"))
+    test_assert("variable carried over", wait_term("kept"))
+    test_assert("stderr shows too", hq_send_to(2, "echo oops 1>&2", "$ "))
+    test_assert("stderr line", wait_term("oops"))
+    test_assert("the run slot is untouched", not hq_input_open())
+    test_assert("exit", hq_send_to(2, "exit 3", "$ "))
+    test_assert("shell end is told", wait_term("(the shell ended with exit code 3; Enter starts a new one)"))
+    test_assert("no shell now", not hq_term_live())
+    test_assert("restart", hq_term_start("/tmp"))
+    hq_term_stop()
+    test_assert("stopped", not hq_term_live())
+}
+
 task main() {
     t1()
     t2()
@@ -167,4 +202,5 @@ task main() {
     t7()
     t8()
     t9()
+    t10()
 }
