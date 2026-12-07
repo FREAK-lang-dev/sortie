@@ -661,13 +661,17 @@ task click_tabs(x: int) -> void {
 
 task press(x: int, y: int) -> void {
     if y >= ap[25] - STATUS_H { give back }
+    -- before the palette's outside-click close, so a second click on
+    -- Search closes Go to file instead of reopening it empty
+    if x < ACT_W {
+        pilot slot = act_slot(y)
+        if ap[35] > 0 and slot != ACT_SEARCH { pl_close() }
+        act_press(slot)
+        give back
+    }
     if ap[35] > 0 and press_palette(x, y) { give back }
     if ap[30] == 1 and x >= ed_x() and y >= panel_y() {
         press_panel(x, y)
-        give back
-    }
-    if x < ACT_W {
-        act_press(act_slot(y))
         give back
     }
     if ap[16] == 1 and x < ed_x() {
