@@ -2489,6 +2489,9 @@ task sortie_frame(p: Cockpit) -> bool {
     -- a check cut short by a newer one runs again
     pilot again = hq_take_requeue()
     if again != "" { check_file(again) }
+    -- clicks test against the panel height this frame paints (the window
+    -- may have just shrunk)
+    if ap[30] == 1 { settle_panel() }
     handle_events()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
