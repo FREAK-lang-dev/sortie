@@ -106,6 +106,14 @@ static void push(x_event e) { if (evn < X_MAX_EVENTS) evs[evn++] = e; }
 
 static XImage* make_image(void) {
     XImage* img = XCreateImage(xd, xv, 24, ZPixmap, 0, (char*)px, (unsigned)pw, (unsigned)ph, 32, (int)(pw * 4));
+    /* The buffer holds one 32-bit pixel each; a server that packs depth 24
+       into 24 bits per pixel would show it garbled. */
+    if (img && img->bits_per_pixel != 32) {
+        fprintf(stderr, "Sortie: the X server stores 24-bit color as %d bits per pixel; Sortie needs 32\n", img->bits_per_pixel);
+        img->data = NULL; /* px stays ours */
+        XDestroyImage(img);
+        return NULL;
+    }
     if (img) img->byte_order = LSBFirst;
     return img;
 }
