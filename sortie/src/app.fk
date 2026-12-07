@@ -2047,6 +2047,14 @@ fixed pilot K_F12 = 61
 -- completion rows: the name and what it is
 pilot mut cp_name: List<word> = []
 pilot mut cp_detail: List<word> = []
+-- [tab id, caret line, caret column] the open list was made for
+pilot mut cp_at: List<int> = [0 - 1, 0, 0]
+
+-- True while the caret is still where the list was made (no tab switch,
+-- click or caret move since).
+task completion_still_here() -> bool {
+    give back ap[1] >= 0 and tb_id[ap[1]] == cp_at[0] and sh_cursor_line() == cp_at[1] and sh_cursor_col() == cp_at[2]
+}
 
 -- Reads every .fk file the file index knows (and FREAK's std library)
 -- into radar.
@@ -2177,6 +2185,9 @@ task update_completion() -> void {
     if cp_name.length() > 0 {
         ap[38] = 1
         ap[39] = 0
+        cp_at[0] = tb_id[ap[1]]
+        cp_at[1] = sh_cursor_line()
+        cp_at[2] = sh_cursor_col()
     }
 }
 
@@ -2201,6 +2212,11 @@ task accept_completion() -> void {
 -- Keys while the list is open. Gives back true when it took the key.
 task completion_key(key: int) -> bool {
     if ap[38] != 1 { give back false }
+    -- a list left over from another tab or caret spot only closes
+    if not completion_still_here() {
+        close_completion()
+        give back false
+    }
     pilot n = cp_name.length()
     if key == K_DOWN {
         ap[39] = (ap[39] + 1) % n
@@ -2210,7 +2226,8 @@ task completion_key(key: int) -> bool {
         ap[39] = (ap[39] + n - 1) % n
         give back true
     }
-    if key == K_ENTER or key == K_TAB {
+    -- Ctrl+Tab still switches tabs
+    if key == K_ENTER or (key == K_TAB and not ctrl()) {
         accept_completion()
         give back true
     }
@@ -2230,6 +2247,11 @@ task completion_key(key: int) -> bool {
 
 task paint_completion() -> void {
     if ap[38] != 1 or ap[1] < 0 { give back }
+    -- a click or tab switch moved the caret away: the list is gone
+    if not completion_still_here() {
+        close_completion()
+        give back
+    }
     pilot cw = cell_w()
     pilot l = sh_cursor_line()
     pilot p = typed_prefix()
