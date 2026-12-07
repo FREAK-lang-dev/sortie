@@ -1387,7 +1387,10 @@ task key_global(key: int) -> bool {
     }
     if key == K_F3 {
         if ap[35] != PL_FIND and ap_w[4] != "" {
+            -- a new opening, so a paste still on its way to the bar this
+            -- replaces can't land in Find
             ap[35] = PL_FIND
+            ap[43] = ap[43] + 1
             ap_w[3] = ap_w[4]
         }
         if pl_text() != "" { find_step(s) }
@@ -1802,7 +1805,7 @@ task remember_folder(path: word) -> void {
 -- Opens a folder (or a file and its folder) as the project.
 task open_target(target: word) -> bool {
     pilot mut path = target.trim()
-    if path.starts_with("~/") { path = process::env("HOME") + path.substring(1, path.length() - 1) }
+    path = home_path(path)
     pilot kind = tree_kind_of(path)
     if kind == 0 {
         status("Couldn't find " + path)
@@ -1819,6 +1822,15 @@ task open_target(target: word) -> bool {
     if kind == 1 { pilot opened = sortie_open_file(path) }
     sumi_redraw()
     give back true
+}
+
+-- ~/x as a path in the home folder (HOME, or USERPROFILE on Windows).
+task home_path(path: word) -> word {
+    if not path.starts_with("~/") and not path.starts_with("~\\") { give back path }
+    pilot mut home = process::env("HOME")
+    if home == "" { home = process::env("USERPROFILE") }
+    if home == "" { give back path }
+    give back home + path.substring(1, path.length() - 1)
 }
 
 task pl_accept() -> void {
@@ -1843,7 +1855,7 @@ task pl_accept() -> void {
     } else if mode == PL_FOLDER {
         -- a row you clicked or arrowed to wins; else a typed path that
         -- exists; else the top row
-        pilot mut target = pl_text()
+        pilot mut target = home_path(pl_text().trim())
         pilot has_row = ap[36] < pl_items.length()
         if has_row and (ap[44] == 1 or target == "" or tree_kind_of(target) == 0) { target = recent[pl_items[ap[36]]] }
         if target != "" and open_target(target) { pl_close() }
