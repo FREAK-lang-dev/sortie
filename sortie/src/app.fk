@@ -425,8 +425,10 @@ task sortie_clip_paste(text: word) -> void {
     pilot mut t = text
     if t.contains("\r") { t = t.replace("\r\n", "\n").replace("\r", "\n") }
     if t == "" { t = clip_get() }
+    -- a copy sent to a run can close its input; the copies after it must
+    -- not land in the editor
     repeat copies times {
-        paste_text(t)
+        if paste_target_ok() { paste_text(t) }
     }
     touched()
 }
