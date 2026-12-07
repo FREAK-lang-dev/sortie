@@ -14,9 +14,11 @@ FREAK release has `ui::move_pixels`.
 | `0001-mingw-argv.patch` | `runtime/freak_runtime.c` (`patch -p1`) | command-line args when cross-compiling with mingw |
 | `0002-win32-...patch` | `runtime/ui/win32_backend.c` (`patch -p1`) | Direct3D 11 present, Home/End/PgUp/PgDn key codes 62-65, mouse capture while dragging, signed mouse coords |
 | `0003-win32-child-processes-without-console-window.patch` | `runtime/freak_v35_process.inc` (`patch -p1`) | Sortie.exe has no console, so each `freak check` / `freak run` it starts would flash a console window; children get `CREATE_NO_WINDOW` when the parent has no console |
+| `0004-child-process-stdin-pipes.patch` | Freak-lang repo root (`git am`, after 0000) | `process::command_stdin_pipe` / `command_write` / `command_stdin_pending` / `command_close_stdin`, so the output panel can type into a running program (Freak-lang PR #438, due in 0.16.1) |
 
-0000 changes the compiler, so build a toolchain from the patched Freak-lang;
-0001-0003 patch the runtime folder of that toolchain.
+0000 and 0004 change the compiler, so build a toolchain from the patched
+Freak-lang; 0001-0003 patch the runtime folder of that toolchain. Once a
+FREAK release has 0004 (0.16.1), only 0000-0003 are needed.
 
 ## Linux (X11)
 

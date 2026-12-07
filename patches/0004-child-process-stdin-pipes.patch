@@ -1,0 +1,537 @@
+From 3038df18d75112f7fad0d66da8508423aea527cf Mon Sep 17 00:00:00 2001
+From: TeRiRi <OttoApocalypse69@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:27:42 +0000
+Subject: [PATCH 1/2] Give child processes a stdin pipe in the runtime
+
+- command_stdin_pipe before spawn, command_write queues and sends
+  without blocking, command_stdin_pending, command_close_stdin
+- POSIX: non-blocking pipe, SIGPIPE blocked and swallowed around writes,
+  blocking waits also wake when the pipe has room
+- Windows: PIPE_NOWAIT anonymous pipe, 64 KiB buffer
+- inherit launches refuse a stdin pipe
+---
+ freakc/runtime/freak_llvm_runtime.c  |   6 +
+ freakc/runtime/freak_runtime.h       |   8 +
+ freakc/runtime/freak_v35_process.inc | 212 +++++++++++++++++++++++++--
+ 3 files changed, 215 insertions(+), 11 deletions(-)
+
+diff --git a/freakc/runtime/freak_llvm_runtime.c b/freakc/runtime/freak_llvm_runtime.c
+index 22e3d47..322b070 100644
+--- a/freakc/runtime/freak_llvm_runtime.c
++++ b/freakc/runtime/freak_llvm_runtime.c
+@@ -998,6 +998,12 @@ int64_t freak_llvm_process_command_stderr(int64_t ticket) {
+ int64_t freak_llvm_process_command_stdout_bytes(int64_t ticket) { return freak_process_command_stdout_bytes(ticket); }
+ int64_t freak_llvm_process_command_stderr_bytes(int64_t ticket) { return freak_process_command_stderr_bytes(ticket); }
+ void freak_llvm_process_command_release(int64_t ticket) { freak_process_command_release(ticket); }
++void freak_llvm_process_command_stdin_pipe(int64_t ticket) { freak_process_command_stdin_pipe(ticket); }
++int64_t freak_llvm_process_command_write(int64_t ticket, int64_t text) {
++    return freak_process_command_write(ticket, freak_llvm_word_view(text));
++}
++int64_t freak_llvm_process_command_stdin_pending(int64_t ticket) { return freak_process_command_stdin_pending(ticket); }
++void freak_llvm_process_command_close_stdin(int64_t ticket) { freak_process_command_close_stdin(ticket); }
+ 
+ /* V3.5 checked filesystem adapters use the shared result-ticket owners. */
+ int64_t freak_llvm_fs_read_ticket(int64_t argument0) {
+diff --git a/freakc/runtime/freak_runtime.h b/freakc/runtime/freak_runtime.h
+index 2e6c634..1b4e898 100644
+--- a/freakc/runtime/freak_runtime.h
++++ b/freakc/runtime/freak_runtime.h
+@@ -882,6 +882,10 @@ freak_word freak_process_command_stderr(int64_t ticket);
+ int64_t freak_process_command_stdout_bytes(int64_t ticket);
+ int64_t freak_process_command_stderr_bytes(int64_t ticket);
+ void freak_process_command_release(int64_t ticket);
++void freak_process_command_stdin_pipe(int64_t ticket);
++int64_t freak_process_command_write(int64_t ticket, freak_word text);
++int64_t freak_process_command_stdin_pending(int64_t ticket);
++void freak_process_command_close_stdin(int64_t ticket);
+ int64_t freak_process_command_live(void);
+ int64_t freak_process_command_children(void);
+ int64_t freak_process_command_retained_bytes(void);
+@@ -909,6 +913,10 @@ int64_t freak_llvm_process_command_stderr(int64_t ticket);
+ int64_t freak_llvm_process_command_stdout_bytes(int64_t ticket);
+ int64_t freak_llvm_process_command_stderr_bytes(int64_t ticket);
+ void freak_llvm_process_command_release(int64_t ticket);
++void freak_llvm_process_command_stdin_pipe(int64_t ticket);
++int64_t freak_llvm_process_command_write(int64_t ticket, int64_t text);
++int64_t freak_llvm_process_command_stdin_pending(int64_t ticket);
++void freak_llvm_process_command_close_stdin(int64_t ticket);
+ 
+ /* ------------------------------------------------------------------ */
+ /*  std::thread                                                       */
+diff --git a/freakc/runtime/freak_v35_process.inc b/freakc/runtime/freak_v35_process.inc
+index bc191e8..cd15ccb 100644
+--- a/freakc/runtime/freak_v35_process.inc
++++ b/freakc/runtime/freak_v35_process.inc
+@@ -41,9 +41,16 @@ typedef struct {
+     uint64_t deadline_ms;
+     char error[256];
+     freak_command_capture output, errors;
++    /* stdin pipe (command_stdin_pipe): bytes queued by command_write wait in
++       stdin_queue from stdin_sent on, and go out without blocking whenever
++       the command is serviced. */
++    bool stdin_wanted, stdin_close_asked, stdin_broken;
++    unsigned char *stdin_queue;
++    size_t stdin_sent, stdin_length, stdin_capacity;
+ #ifdef _WIN32
+-    HANDLE process, job, stdout_read, stderr_read;
++    HANDLE process, job, stdout_read, stderr_read, stdin_write;
+ #else
++    int stdin_write;
+     pid_t pid;
+     pid_t terminal_owner;
+     pid_t guardian_pid;
+@@ -172,6 +179,7 @@ int64_t freak_process_command_new(freak_word executable) {
+     command->argc = 1;
+ #ifndef _WIN32
+     command->stdout_read = command->stderr_read = command->family_fd = command->guardian_write = -1;
++    command->stdin_write = -1;
+ #endif
+     freak_commands_live++;
+     return (int64_t)(FREAK_COMMAND_DOMAIN | ((uint64_t)generation << 32) | (slot + 1));
+@@ -282,6 +290,55 @@ static void freak_command_close_pipe(int *descriptor) {
+     *descriptor = -1;
+ }
+ 
++/* write() to a pipe whose reader is gone raises SIGPIPE, which would end
++   the whole program. Block it around the write and swallow one we caused. */
++static ssize_t freak_command_write_quietly(int descriptor, const unsigned char *data, size_t length) {
++    sigset_t blocked, previous, pending;
++    sigemptyset(&blocked); sigaddset(&blocked, SIGPIPE);
++    if (sigprocmask(SIG_BLOCK, &blocked, &previous) != 0) return -1;
++    sigpending(&pending);
++    bool was_pending = sigismember(&pending, SIGPIPE) == 1;
++    ssize_t written;
++    do { written = write(descriptor, data, length); } while (written < 0 && errno == EINTR);
++    int saved = errno;
++    if (written < 0 && saved == EPIPE && !was_pending) {
++        sigpending(&pending);
++        int taken = 0;
++        if (sigismember(&pending, SIGPIPE) == 1) (void)sigwait(&blocked, &taken);
++    }
++    (void)sigprocmask(SIG_SETMASK, &previous, NULL);
++    errno = saved;
++    return written;
++}
++
++static void freak_command_stdin_drop(freak_command_record *command) {
++    freak_command_close_pipe(&command->stdin_write);
++    command->stdin_sent = command->stdin_length = 0;
++}
++
++static void freak_command_stdin_flush(freak_command_record *command) {
++    if (command->stdin_write < 0) return;
++    while (command->stdin_sent < command->stdin_length) {
++        ssize_t count = freak_command_write_quietly(command->stdin_write, command->stdin_queue + command->stdin_sent,
++                command->stdin_length - command->stdin_sent);
++        if (count > 0) { command->stdin_sent += (size_t)count; continue; }
++        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
++        /* EPIPE and friends: the child closed its stdin or exited. */
++        command->stdin_broken = true;
++        freak_command_stdin_drop(command);
++        return;
++    }
++    if (command->stdin_close_asked && command->stdin_sent == command->stdin_length)
++        freak_command_close_pipe(&command->stdin_write);
++}
++
++/* Sends what it can; once the child is gone nobody will read the rest. */
++static void freak_command_stdin_service(freak_command_record *command) {
++    if (command->stdin_write < 0) return;
++    freak_command_stdin_flush(command);
++    if (!command->child_live) freak_command_stdin_drop(command);
++}
++
+ static bool freak_command_pipe(int descriptors[2]) {
+     if (pipe(descriptors) != 0) return false;
+     /* Private descriptors must survive dup2 of child stdio even when the
+@@ -621,7 +678,9 @@ static void freak_command_drain(freak_command_record *command, int *descriptor,
+ }
+ 
+ static void freak_command_service_record(freak_command_record *command,bool blocking) {
++    freak_command_stdin_service(command);
+     while (command->child_live || command->guardian_live || command->stdout_read >= 0 || command->stderr_read >= 0) {
++        freak_command_stdin_service(command);
+         freak_command_drain(command, &command->stdout_read, &command->output);
+         freak_command_drain(command, &command->stderr_read, &command->errors);
+         if (command->child_live) {
+@@ -693,12 +752,15 @@ static void freak_command_service_record(freak_command_record *command,bool bloc
+             freak_command_native_stop(command);
+         }
+         if (!blocking) return;
+-        struct pollfd descriptors[2] = {
++        /* Also wake when a full stdin pipe has room again (poll skips -1). */
++        int waiting_input = command->stdin_sent < command->stdin_length ? command->stdin_write : -1;
++        struct pollfd descriptors[3] = {
+             {command->stdout_read, POLLIN | POLLHUP, 0},
+-            {command->stderr_read, POLLIN | POLLHUP, 0}
++            {command->stderr_read, POLLIN | POLLHUP, 0},
++            {waiting_input, POLLOUT, 0}
+         };
+         int delay = 10;
+-        if (poll(descriptors, 2, delay) < 0 && errno != EINTR) {
++        if (poll(descriptors, 3, delay) < 0 && errno != EINTR) {
+             command->status = FREAK_COMMAND_IO_ERROR;
+             freak_command_set_error(command, "could not poll child output");
+             freak_command_native_stop(command);
+@@ -720,7 +782,8 @@ enum freak_command_launch_stage {
+     FREAK_COMMAND_LAUNCH_STDOUT,
+     FREAK_COMMAND_LAUNCH_STDERR,
+     FREAK_COMMAND_LAUNCH_EXECVE,
+-    FREAK_COMMAND_LAUNCH_GUARDIAN_READY
++    FREAK_COMMAND_LAUNCH_GUARDIAN_READY,
++    FREAK_COMMAND_LAUNCH_STDIN
+ };
+ typedef struct {
+     int32_t error;
+@@ -738,13 +801,14 @@ static const char *freak_command_launch_stage_name(uint32_t stage) {
+         case FREAK_COMMAND_LAUNCH_STDERR: return "stderr";
+         case FREAK_COMMAND_LAUNCH_EXECVE: return "execve";
+         case FREAK_COMMAND_LAUNCH_GUARDIAN_READY: return "guardian-ready";
++        case FREAK_COMMAND_LAUNCH_STDIN: return "stdin";
+         default: return NULL;
+     }
+ }
+ 
+ static bool freak_command_posix_spawn(freak_command_record *command) {
+     int output[2] = {-1, -1}, errors[2] = {-1, -1}, execution[2] = {-1, -1}, guardian[2] = {-1, -1};
+-    int startup[2] = {-1, -1};
++    int startup[2] = {-1, -1}, input[2] = {-1, -1};
+     int *descriptors = NULL; size_t descriptor_count = 0;
+     char **environment = NULL, **executables = NULL;
+     bool family_locked = false;
+@@ -762,6 +826,10 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
+             !freak_command_pipe(startup)) goto failed;
+     if (!command->inherited && (fcntl(output[0], F_SETFL, O_NONBLOCK) < 0 ||
+             fcntl(errors[0], F_SETFL, O_NONBLOCK) < 0)) goto failed;
++    /* Made before the descriptor list, so the guardian closes our writer and
++       the child sees EOF once we close it. */
++    if (command->stdin_wanted && (!freak_command_pipe(input) || fcntl(input[1], F_SETFL, O_NONBLOCK) < 0))
++        goto failed;
+     descriptors = freak_command_open_descriptors(&descriptor_count);
+     if (!descriptors) goto failed;
+     if (!freak_command_family_reserve(command)) goto failed;
+@@ -811,6 +879,14 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
+                 if (dup2(errors[1], STDERR_FILENO) < 0) failure = errno;
+             }
+             close(output[1]); close(errors[1]);
++            if (input[0] >= 0) {
++                close(input[1]);
++                if (!failure) {
++                    stage = FREAK_COMMAND_LAUNCH_STDIN;
++                    if (dup2(input[0], STDIN_FILENO) < 0) failure = errno;
++                }
++                close(input[0]);
++            }
+         }
+         if (!failure) {
+             /* execve never falls back to /bin/sh on ENOEXEC. All strings and
+@@ -896,6 +972,8 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
+     freak_command_close_pipe(&errors[1]);
+     command->stdout_read = output[0]; output[0] = -1;
+     command->stderr_read = errors[0]; errors[0] = -1;
++    freak_command_close_pipe(&input[0]);
++    command->stdin_write = input[1]; input[1] = -1;
+     /* CLOEXEC makes EOF unambiguous: a successfully launched child may still
+        exit 127. A failed child writes one fixed record, smaller than PIPE_BUF.
+        The extra byte rejects an oversized read without accepting its prefix. */
+@@ -946,7 +1024,7 @@ failed:
+         freak_command_free_environment(environment); freak_command_free_environment(executables);
+         for (int index = 0; index < 2; index++) {
+             freak_command_close_pipe(&output[index]); freak_command_close_pipe(&errors[index]); freak_command_close_pipe(&execution[index]); freak_command_close_pipe(&guardian[index]);
+-            freak_command_close_pipe(&startup[index]);
++            freak_command_close_pipe(&startup[index]); freak_command_close_pipe(&input[index]);
+         }
+         freak_command_family_close(command); freak_command_terminal_restore(command); return false;
+     }
+@@ -958,7 +1036,7 @@ failed:
+         freak_command_close_pipe(&output[index]);
+         freak_command_close_pipe(&errors[index]);
+         freak_command_close_pipe(&execution[index]); freak_command_close_pipe(&guardian[index]);
+-        freak_command_close_pipe(&startup[index]);
++        freak_command_close_pipe(&startup[index]); freak_command_close_pipe(&input[index]);
+     }
+     freak_command_family_close(command);
+     freak_command_terminal_restore(command);
+@@ -1070,6 +1148,37 @@ static void freak_command_close_handle(HANDLE *handle) {
+     *handle = NULL;
+ }
+ 
++static void freak_command_stdin_drop(freak_command_record *command) {
++    freak_command_close_handle(&command->stdin_write);
++    command->stdin_sent = command->stdin_length = 0;
++}
++
++/* The write end is in PIPE_NOWAIT mode: WriteFile takes what fits and
++   reports 0 bytes when the pipe is full. */
++static void freak_command_stdin_flush(freak_command_record *command) {
++    if (!command->stdin_write) return;
++    while (command->stdin_sent < command->stdin_length) {
++        size_t left = command->stdin_length - command->stdin_sent;
++        DWORD wanted = left > 65536 ? 65536 : (DWORD)left, count = 0;
++        if (!WriteFile(command->stdin_write, command->stdin_queue + command->stdin_sent, wanted, &count, NULL)) {
++            /* ERROR_NO_DATA / ERROR_BROKEN_PIPE: the child closed its stdin. */
++            command->stdin_broken = true;
++            freak_command_stdin_drop(command);
++            return;
++        }
++        if (!count) break;
++        command->stdin_sent += count;
++    }
++    if (command->stdin_close_asked && command->stdin_sent == command->stdin_length)
++        freak_command_close_handle(&command->stdin_write);
++}
++
++static void freak_command_stdin_service(freak_command_record *command) {
++    if (!command->stdin_write) return;
++    freak_command_stdin_flush(command);
++    if (!command->child_live) freak_command_stdin_drop(command);
++}
++
+ static void freak_command_native_stop(freak_command_record *command) {
+     if (command->child_live && command->job) (void)TerminateJobObject(command->job, 1);
+ }
+@@ -1106,7 +1215,9 @@ static void freak_command_drain(freak_command_record *command, HANDLE *pipe,
+ }
+ 
+ static void freak_command_service_record(freak_command_record *command,bool blocking) {
++    freak_command_stdin_service(command);
+     while (command->child_live || command->stdout_read || command->stderr_read) {
++        freak_command_stdin_service(command);
+         freak_command_drain(command, &command->stdout_read, &command->output);
+         freak_command_drain(command, &command->stderr_read, &command->errors);
+         if (command->child_live) {
+@@ -1180,8 +1291,15 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
+     wchar_t *environment = freak_command_windows_environment(command);
+     DWORD failure = ERROR_NOT_ENOUGH_MEMORY;
+     if (!line || !environment) goto failed;
+-    input = freak_command_inherited_handle(STD_INPUT_HANDLE);
+-    if (!input || input == INVALID_HANDLE_VALUE) goto native_failed;
++    if (command->stdin_wanted) {
++        DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
++        if (!CreatePipe(&input, &command->stdin_write, &security, 65536) ||
++                !SetHandleInformation(command->stdin_write, HANDLE_FLAG_INHERIT, 0) ||
++                !SetNamedPipeHandleState(command->stdin_write, &mode, NULL, NULL)) goto native_failed;
++    } else {
++        input = freak_command_inherited_handle(STD_INPUT_HANDLE);
++        if (!input || input == INVALID_HANDLE_VALUE) goto native_failed;
++    }
+     if (command->inherited) {
+         output_write = freak_command_inherited_handle(STD_OUTPUT_HANDLE);
+         error_write = freak_command_inherited_handle(STD_ERROR_HANDLE);
+@@ -1245,6 +1363,7 @@ failed:
+     freak_command_close_handle(&error_write);
+     freak_command_close_handle(&command->stdout_read);
+     freak_command_close_handle(&command->stderr_read);
++    freak_command_close_handle(&command->stdin_write);
+     freak_command_close_handle(&command->job);
+     free(executable); free(line); free(cwd); free(environment);
+     command->status = FREAK_COMMAND_SPAWN_FAILED;
+@@ -1263,6 +1382,8 @@ static int64_t freak_command_spawn_mode(int64_t ticket, int64_t timeout_ms,
+         freak_command_fail("negative or oversized process limit");
+     command->output.limit = (size_t)stdout_limit;
+     command->errors.limit = (size_t)stderr_limit;
++    if (inherited && command->stdin_wanted)
++        freak_command_fail("command_stdin_pipe needs command_spawn, not the inherit form");
+     command->inherited = inherited;
+     command->deadline_ms = timeout_ms ? freak_command_now_ms() + (uint64_t)timeout_ms : 0;
+     command->status = FREAK_COMMAND_RUNNING;
+@@ -1271,6 +1392,7 @@ static int64_t freak_command_spawn_mode(int64_t ticket, int64_t timeout_ms,
+ #else
+     (void)freak_command_posix_spawn(command);
+ #endif
++    freak_command_stdin_flush(command);
+     return command->status;
+ }
+ 
+@@ -1281,6 +1403,71 @@ int64_t freak_process_command_spawn(int64_t ticket, int64_t timeout_ms,
+ int64_t freak_process_command_spawn_inherit(int64_t ticket, int64_t timeout_ms) {
+     return freak_command_spawn_mode(ticket, timeout_ms, 0, 0, true);
+ }
++
++/* Most bytes command_write keeps waiting for a child that isn't reading. */
++#define FREAK_COMMAND_STDIN_LIMIT ((size_t)64 << 20)
++
++/* Before spawn: give the child a pipe for stdin instead of ours. */
++void freak_process_command_stdin_pipe(int64_t ticket) {
++    freak_command_record *command = freak_command_require(ticket);
++    freak_command_configurable(command);
++    command->stdin_wanted = true;
++}
++
++/* Queues text for the child's stdin and sends what the pipe takes now; the
++   rest goes out as the command is polled. Works before spawn too.
++   0 queued, -1 no stdin pipe was asked for, -2 stdin is closed (asked to
++   close, or the child closed it or exited), -3 more than 64 MiB waiting. */
++int64_t freak_process_command_write(int64_t ticket, freak_word text) {
++    freak_command_record *command = freak_command_require(ticket);
++    if (!command->stdin_wanted) return -1;
++    if (command->stdin_close_asked || command->stdin_broken) return -2;
++    if (command->status != FREAK_COMMAND_READY &&
++#ifdef _WIN32
++            !command->stdin_write
++#else
++            command->stdin_write < 0
++#endif
++            ) return -2;
++    size_t length = (size_t)text.length;
++    if (!length) return 0;
++    if (command->stdin_sent && command->stdin_sent == command->stdin_length)
++        command->stdin_sent = command->stdin_length = 0;
++    size_t waiting = command->stdin_length - command->stdin_sent;
++    if (length > FREAK_COMMAND_STDIN_LIMIT - waiting) return -3;
++    if (command->stdin_sent) {
++        /* move the unsent tail to the front before growing */
++        memmove(command->stdin_queue, command->stdin_queue + command->stdin_sent, waiting);
++        command->stdin_sent = 0;
++        command->stdin_length = waiting;
++    }
++    if (command->stdin_length + length > command->stdin_capacity) {
++        size_t capacity = command->stdin_capacity ? command->stdin_capacity : 4096;
++        while (capacity < command->stdin_length + length) capacity *= 2;
++        unsigned char *grown = realloc(command->stdin_queue, capacity);
++        if (!grown) freak_command_fail("out of memory queueing child stdin");
++        command->stdin_queue = grown;
++        command->stdin_capacity = capacity;
++    }
++    memcpy(command->stdin_queue + command->stdin_length, text.data, length);
++    command->stdin_length += length;
++    freak_command_stdin_flush(command);
++    return 0;
++}
++
++/* Bytes written with command_write that the child hasn't been sent yet. */
++int64_t freak_process_command_stdin_pending(int64_t ticket) {
++    freak_command_record *command = freak_command_require(ticket);
++    return (int64_t)(command->stdin_length - command->stdin_sent);
++}
++
++/* Closes the child's stdin (it reads end-of-file) once queued bytes are
++   sent. */
++void freak_process_command_close_stdin(int64_t ticket) {
++    freak_command_record *command = freak_command_require(ticket);
++    command->stdin_close_asked = true;
++    freak_command_stdin_flush(command);
++}
+ static bool freak_command_pending(freak_command_record *command) {
+ #ifdef _WIN32
+     return command->child_live || command->stdout_read || command->stderr_read;
+@@ -1360,6 +1547,9 @@ void freak_process_command_release(int64_t ticket) {
+     free(command->argv); free(command->cwd);
+     free(command->env_names); free(command->env_values);
+     free(command->output.data); free(command->errors.data);
++    freak_command_stdin_drop(command);
++    free(command->stdin_queue);
++    command->stdin_queue = NULL;
+     command->argv = NULL; command->cwd = NULL;
+     command->env_names = command->env_values = NULL;
+     command->output.data = command->errors.data = NULL;
+@@ -1373,7 +1563,7 @@ int64_t freak_process_command_retained_bytes(void) {
+     for (size_t index = 0; index < freak_commands_count; index++) {
+         freak_command_record *command = &freak_commands[index];
+         if (!command->in_use) continue;
+-        total += command->output.capacity + command->errors.capacity;
++        total += command->output.capacity + command->errors.capacity + command->stdin_capacity;
+         total += command->argv_capacity * sizeof(char *) + command->env_count * 2 * sizeof(char *);
+         for (size_t arg = 0; arg < command->argc; arg++) total += strlen(command->argv[arg]) + 1;
+         for (size_t env = 0; env < command->env_count; env++)
+-- 
+2.43.0
+
+
+From 3b0dd9dca41f5dffb4a8557c2250e8a17b6456ef Mon Sep 17 00:00:00 2001
+From: TeRiRi <OttoApocalypse69@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:27:44 +0000
+Subject: [PATCH 2/2] Register the stdin pipe calls in the V3.5 checker and
+ LLVM emitter
+
+---
+ src/compiler/v3/checker.fk       | 8 ++++++++
+ src/compiler/v3/emit_llvm.fk     | 5 +++++
+ tests/v3_v35_process_builtins.py | 8 ++++++++
+ 3 files changed, 21 insertions(+)
+
+diff --git a/src/compiler/v3/checker.fk b/src/compiler/v3/checker.fk
+index 6365552..244af71 100644
+--- a/src/compiler/v3/checker.fk
++++ b/src/compiler/v3/checker.fk
+@@ -1547,6 +1547,10 @@ task tc_builtin_call_type(name: word) -> word {
+     if name == "process::command_stderr" { give back "word" }
+     if name == "process::command_stdout_bytes" { give back "ByteBuffer" }
+     if name == "process::command_stderr_bytes" { give back "ByteBuffer" }
++    if name == "process::command_stdin_pipe" { give back "void" }
++    if name == "process::command_write" { give back "int" }
++    if name == "process::command_stdin_pending" { give back "int" }
++    if name == "process::command_close_stdin" { give back "void" }
+     if name == "ByteBuffer::new" or name == "ByteBuffer::with_capacity" { give back "ByteBuffer" }
+     if name == "word_from_int" or name == "word_from_bool" or name == "word_concat" or name == "word_join" or name == "char_to_word" { give back "word" }
+     if name == "word_builder::finish" { give back "word" }
+@@ -1761,6 +1765,10 @@ task tc_builtin_call_params(name: word) -> word {
+     if name == "process::command_stderr" { give back "int" }
+     if name == "process::command_stdout_bytes" { give back "int" }
+     if name == "process::command_stderr_bytes" { give back "int" }
++    if name == "process::command_stdin_pipe" { give back "int" }
++    if name == "process::command_write" { give back "int,word" }
++    if name == "process::command_stdin_pending" { give back "int" }
++    if name == "process::command_close_stdin" { give back "int" }
+     if name == "ByteBuffer::new" { give back "" }
+     if name == "ByteBuffer::with_capacity" { give back "int" }
+     if name == "say" { give back "scalar" }
+diff --git a/src/compiler/v3/emit_llvm.fk b/src/compiler/v3/emit_llvm.fk
+index 30e375b..629a7ab 100644
+--- a/src/compiler/v3/emit_llvm.fk
++++ b/src/compiler/v3/emit_llvm.fk
+@@ -4319,6 +4319,10 @@ task llvm_emit_runtime_decls() -> void {
+     ir_declare("i64", "@freak_llvm_process_command_stderr", 1)
+     ir_declare("i64", "@freak_llvm_process_command_stdout_bytes", 1)
+     ir_declare("i64", "@freak_llvm_process_command_stderr_bytes", 1)
++    ir_declare("void", "@freak_llvm_process_command_stdin_pipe", 1)
++    ir_declare("i64", "@freak_llvm_process_command_write", 2)
++    ir_declare("i64", "@freak_llvm_process_command_stdin_pending", 1)
++    ir_declare("void", "@freak_llvm_process_command_close_stdin", 1)
+ 
+     llvm_declared_funcs = "|puts|printf|strlen|freak_llvm_word_from_int|freak_llvm_word_from_bool|freak_llvm_word_concat|freak_llvm_word_eq|freak_llvm_word_neq|freak_llvm_word_length|freak_llvm_word_byte_length|freak_llvm_word_share_or_clone|freak_llvm_word_release_assigned|freak_v3_array_equals|freak_v3_array_contains|freak_llvm_v3_array_join|freak_llvm_v3_word_split|freak_llvm_word_checksum|freak_llvm_word_byte_at|freak_llvm_word_code|freak_llvm_num_to_fixed|freak_llvm_word_snapshot_escape|freak_llvm_word_snapshot_unescape|freak_llvm_word_snapshot_line_count|freak_llvm_word_snapshot_line|freak_llvm_word_snapshot_field_count|freak_llvm_word_snapshot_field_raw|freak_llvm_word_char_at|freak_llvm_word_substring|freak_llvm_word_contains|freak_llvm_word_starts_with|freak_llvm_word_ends_with|freak_llvm_word_to_upper|freak_llvm_word_to_lower|freak_llvm_word_trim|freak_llvm_word_replace|freak_llvm_word_to_int|freak_llvm_say|freak_llvm_print_str|freak_llvm_print_int|freak_llvm_print_newline|freak_llvm_ask|freak_llvm_process_args_count|freak_llvm_process_arg|freak_llvm_process_exit|freak_llvm_process_exec|freak_llvm_process_exec_capture|freak_llvm_panic|freak_llvm_shape_alloc|freak_llvm_shape_get|freak_llvm_shape_set|freak_llvm_setup_args|freak_llvm_word_from_num|freak_llvm_print_num|freak_llvm_int_to_num|freak_llvm_num_to_int|freak_llvm_ui_create_window|freak_llvm_ui_destroy_window|freak_llvm_ui_poll_events|freak_llvm_ui_begin_frame|freak_llvm_ui_end_frame|freak_llvm_ui_event_kind|freak_llvm_ui_event_key|freak_llvm_ui_event_pressed|freak_llvm_ui_event_character|freak_llvm_ui_event_mouse_x|freak_llvm_ui_event_mouse_y|freak_llvm_ui_event_button|freak_llvm_ui_clear|freak_llvm_ui_fill_rect|freak_llvm_ui_stroke_rect|freak_llvm_ui_fill_circle|freak_llvm_ui_draw_line|freak_llvm_ui_draw_text|freak_llvm_ui_measure_text|freak_llvm_math_sqrt|freak_llvm_math_pow|freak_llvm_math_sin|freak_llvm_math_cos|freak_llvm_math_tan|freak_llvm_math_floor|freak_llvm_math_ceil|freak_llvm_parse_num|freak_llvm_word_parse_int|freak_llvm_word_parse_num|freak_parse_status|freak_parse_clear_status|freak_llvm_format_num|freak_llvm_array_new|freak_llvm_array_push|freak_llvm_array_get|freak_llvm_array_len|freak_llvm_array_set|freak_llvm_array_release|freak_llvm_word_compare|freak_llvm_tcp_connect|freak_llvm_tcp_send|freak_llvm_tcp_recv_all|freak_llvm_tcp_recv|freak_llvm_tcp_close|freak_llvm_time_now_ms|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_v3_array_extremum_by|"
+@@ -4330,6 +4334,7 @@ task llvm_emit_runtime_decls() -> void {
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_word_snapshot_lines|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_read_ticket|freak_llvm_fs_read_bytes_ticket|freak_llvm_fs_read_source_ticket|freak_llvm_fs_write_checked|freak_llvm_fs_write_bytes_checked|freak_llvm_fs_append_checked|freak_llvm_fs_rename_checked|freak_llvm_fs_rename_new_checked|freak_llvm_fs_mkdir_checked|freak_llvm_fs_remove_checked|freak_llvm_fs_rmdir_checked|freak_llvm_fs_exclusive_create|freak_llvm_fs_temp_dir|freak_llvm_fs_canonical_path|freak_llvm_fs_stat_checked|freak_llvm_fs_list_dir_checked|freak_llvm_fs_result_ok|freak_llvm_fs_result_word|freak_llvm_fs_result_error|freak_llvm_fs_result_bytes|freak_llvm_fs_result_kind|freak_llvm_fs_result_size|freak_llvm_fs_result_mode|freak_llvm_fs_result_modified_ms|freak_llvm_fs_result_count|freak_llvm_fs_result_entry|freak_llvm_fs_result_release|freak_llvm_fs_sha256_bytes|freak_llvm_process_command_poll|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_command_new|freak_llvm_process_command_arg|freak_llvm_process_command_cwd|freak_llvm_process_command_env|freak_llvm_process_command_unset_env|freak_llvm_process_command_spawn|freak_llvm_process_command_run|freak_llvm_process_command_spawn_inherit|freak_llvm_process_command_run_inherit|freak_llvm_process_command_wait|freak_llvm_process_command_status|freak_llvm_process_command_exit_code|freak_llvm_process_command_signal|freak_llvm_process_command_terminate|freak_llvm_process_command_release|freak_llvm_process_command_error|freak_llvm_process_command_stdout|freak_llvm_process_command_stderr|freak_llvm_process_command_stdout_bytes|freak_llvm_process_command_stderr_bytes|"
++    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_command_stdin_pipe|freak_llvm_process_command_write|freak_llvm_process_command_stdin_pending|freak_llvm_process_command_close_stdin|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_json_document_new|freak_llvm_json_document_parse|freak_llvm_json_document_parse_bytes|freak_llvm_json_document_ok|freak_llvm_json_document_error|freak_llvm_json_document_error_position|freak_llvm_json_document_root|freak_llvm_json_document_set_root|freak_llvm_json_document_release|freak_llvm_json_document_kind|freak_llvm_json_document_count|freak_llvm_json_document_array_get|freak_llvm_json_document_object_get|freak_llvm_json_document_object_get_bytes|freak_llvm_json_document_object_key_bytes|freak_llvm_json_document_bool_value|freak_llvm_json_document_number_text|freak_llvm_json_document_string_word|freak_llvm_json_document_string_bytes|freak_llvm_json_document_make_null|freak_llvm_json_document_make_bool|freak_llvm_json_document_make_number|freak_llvm_json_document_make_string|freak_llvm_json_document_make_string_bytes|freak_llvm_json_document_make_array|freak_llvm_json_document_make_object|freak_llvm_json_document_array_append|freak_llvm_json_document_object_insert|freak_llvm_json_document_object_insert_bytes|freak_llvm_json_document_serialize_word|freak_llvm_json_document_serialize_bytes|freak_llvm_time_sleep|freak_llvm_say_err|freak_llvm_io_write|freak_llvm_io_write_err|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_open_dir_ticket|freak_llvm_fs_read_bytes_limit_ticket|freak_llvm_fs_read_relative_ticket|freak_llvm_fs_read_source_relative_ticket|freak_llvm_fs_read_relative_bytes_ticket|freak_llvm_fs_read_relative_bytes_limit_ticket|freak_llvm_fs_write_relative_bytes_checked|freak_llvm_fs_remove_temp_dir_checked|freak_llvm_fs_publish_temp_dir_checked|freak_llvm_fs_result_completed|freak_llvm_fs_lock_dir_ticket|freak_llvm_fs_private_dir_checked|freak_llvm_fs_lock_dir_new_ticket|freak_llvm_fs_abort_new_lock_checked|freak_llvm_fs_temp_dir_ticket|freak_llvm_fs_remove_relative_file_checked|freak_llvm_fs_mkdir_relative_checked|freak_llvm_fs_open_relative_dir_ticket|freak_llvm_fs_list_dir_ticket|freak_llvm_fs_result_missing|freak_llvm_fs_directory_path_ticket|"
+     llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_directory_identity_ticket|freak_llvm_fs_rename_relative_new_checked|freak_llvm_fs_rename_relative_new_from_workspace_checked|freak_llvm_fs_rename_relative_new_into_workspace_checked|freak_llvm_fs_set_mode_relative_checked|"
+diff --git a/tests/v3_v35_process_builtins.py b/tests/v3_v35_process_builtins.py
+index 35328a1..bf846a5 100644
+--- a/tests/v3_v35_process_builtins.py
++++ b/tests/v3_v35_process_builtins.py
+@@ -41,6 +41,10 @@ PROGRAM = '''task main() {
+     pilot diagnostic: word = process::command_stderr(job)
+     pilot bytes: ByteBuffer = process::command_stdout_bytes(job)
+     pilot errors: ByteBuffer = process::command_stderr_bytes(job)
++    process::command_stdin_pipe(job)
++    pilot queued: int = process::command_write(job, "input line\n")
++    pilot pending: int = process::command_stdin_pending(job)
++    process::command_close_stdin(job)
+     say bytes.length()
+     say errors.length()
+     bytes.release()
+@@ -56,6 +60,7 @@ OPERATIONS = (
+     "new", "arg", "cwd", "env", "unset_env", "spawn", "run", "spawn_inherit", "run_inherit",
+     "wait", "poll", "status", "exit_code", "signal", "error", "stdout", "stderr",
+     "stdout_bytes", "stderr_bytes", "terminate", "release",
++    "stdin_pipe", "write", "stdin_pending", "close_stdin",
+ )
+ 
+ NEGATIVE = {
+@@ -107,6 +112,9 @@ NEGATIVE = {
+     "getter_ticket_type": (
+         'process::command_stdout("ticket")', "argument 1 expects int, got word", False,
+     ),
++    "write_text_type": (
++        'process::command_write(1, 2)', "argument 2 expects word, got int", False,
++    ),
+     "unsupported_prefix": (
+         'process::command_magic(1)', "unknown callable 'process::command_magic'", False,
+     ),
+-- 
+2.43.0
+
