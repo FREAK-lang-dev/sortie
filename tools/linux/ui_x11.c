@@ -58,7 +58,9 @@ static Atom a_delete, a_clip, a_utf8, a_targets, a_text, a_net_name, a_incr;
    answer to an older request can't touch the one a newer request reads. */
 #define X_CLIP_PROPS 4
 static Atom a_props[X_CLIP_PROPS];
-static Atom clip_prop;                  /* the current request's property */
+static Atom clip_prop;
+static Atom clip_target;                /* UTF8_STRING, or STRING after a refusal */
+static unsigned clip_fresh_n = X_CLIP_PROPS; /* names past SORTIE_CLIP_3 */                  /* the current request's property */
 static unsigned clip_req_n;
 static uint32_t* px;
 static int64_t pw, ph;
@@ -386,15 +388,72 @@ static int clip_expired(void) {
     return ms > X_CLIP_WAIT_MS;
 }
 
+/* A request that gave up mid-INCR leaves its owner able to write one more
+   chunk into the property; later requests use a new atom in its place. */
+static void retire_clip_prop(void) {
+    for (int i = 0; i < X_CLIP_PROPS; i++) {
+        if (a_props[i] != clip_prop) continue;
+        char name[32];
+        snprintf(name, sizeof name, "SORTIE_CLIP_%u", clip_fresh_n++);
+        a_props[i] = XInternAtom(xd, name, False);
+    }
+}
+
+/* Ends the waiting request without text. */
+static void clip_abandon(void) {
+    if (clip_incr) {
+        retire_clip_prop();
+        free(clip_acc);
+        clip_acc = NULL;
+        clip_acc_len = 0;
+    }
+    clip_incr = 0;
+    clip_state = -1;
+}
+
+/* The pasted text as UTF-8: a STRING answer is Latin-1 (ICCCM). Takes
+   ownership of bytes. */
+static void clip_finish(char* bytes, size_t len) {
+    if (bytes && clip_target == XA_STRING) {
+        char* wide = malloc(len * 2 + 1);
+        size_t n = 0;
+        if (wide) {
+            for (size_t i = 0; i < len; i++) {
+                unsigned char b = (unsigned char)bytes[i];
+                if (b == 0) continue;
+                if (b < 0x80) wide[n++] = (char)b;
+                else { wide[n++] = (char)(0xC0 | (b >> 6)); wide[n++] = (char)(0x80 | (b & 0x3F)); }
+            }
+            wide[n] = 0;
+        }
+        free(bytes);
+        bytes = wide;
+    }
+    free(clip_got);
+    clip_got = bytes;
+    clip_state = clip_got ? 2 : -1;
+}
+
 static void got_selection(XSelectionEvent* s) {
-    if (clip_state == 1 && clip_expired()) clip_state = -1;
+    if (clip_state == 1 && clip_expired()) clip_abandon();
     /* an answer to a request that already gave up, or to an older one:
        its property is its own, so dropping it leaves the current one */
     if (clip_state != 1 || s->time != clip_req_time || (s->property != None && s->property != clip_prop)) {
         if (s->property != None && s->property != clip_prop) XDeleteProperty(xd, xw, s->property);
         return;
     }
-    if (s->property == None) { clip_state = -1; return; }
+    if (s->property == None) {
+        /* refused UTF-8: older programs may still offer Latin-1 STRING */
+        if (clip_target == a_utf8 && !clip_incr) {
+            clip_target = XA_STRING;
+            XConvertSelection(xd, a_clip, XA_STRING, clip_prop, xw, clip_req_time);
+            XFlush(xd);
+            clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
+            return;
+        }
+        clip_abandon();
+        return;
+    }
     Atom type;
     int format;
     unsigned long count, after;
@@ -421,16 +480,13 @@ static void got_selection(XSelectionEvent* s) {
         clip_state = -1;
         return;
     }
-    free(clip_got);
-    clip_got = malloc(count + 1);
-    if (clip_got) {
-        memcpy(clip_got, data, count);
-        clip_got[count] = 0;
-        clip_state = 2;
-    } else {
-        clip_state = -1;
+    char* text = malloc(count + 1);
+    if (text) {
+        memcpy(text, data, count);
+        text[count] = 0;
     }
     XFree(data);
+    clip_finish(text, count);
 }
 
 /* One INCR chunk; an empty one ends the transfer. */
@@ -440,35 +496,30 @@ static void got_chunk(void) {
     unsigned long count, after;
     unsigned char* data = NULL;
     if (clip_expired()) {
-        clip_incr = 0;
-        clip_state = -1;
-        XDeleteProperty(xd, xw, clip_prop);
+        clip_abandon();
         return;
     }
     if (XGetWindowProperty(xd, xw, clip_prop, 0, LONG_MAX / 4, True, AnyPropertyType, &type, &format, &count,
                            &after, &data) != Success) {
-        clip_incr = 0;
-        clip_state = -1;
+        clip_abandon();
         return;
     }
     clock_gettime(CLOCK_MONOTONIC, &clip_asked_at);
     if (count == 0) {
         if (data) XFree(data);
         clip_incr = 0;
-        free(clip_got);
-        clip_got = clip_acc ? clip_acc : calloc(1, 1);
+        char* done = clip_acc ? clip_acc : calloc(1, 1);
+        size_t len = clip_acc ? clip_acc_len : 0;
         clip_acc = NULL;
-        clip_state = clip_got ? 2 : -1;
+        clip_acc_len = 0;
+        clip_finish(done, len);
         return;
     }
     char* grown = NULL;
     if (format == 8 && clip_acc_len + count <= X_CLIP_MAX) grown = realloc(clip_acc, clip_acc_len + count + 1);
     if (!grown) {
         if (data) XFree(data);
-        free(clip_acc);
-        clip_acc = NULL;
-        clip_incr = 0;
-        clip_state = -1;
+        clip_abandon();
         return;
     }
     memcpy(grown + clip_acc_len, data, count);
@@ -758,6 +809,7 @@ int64_t freak_x11_clip_request(void) {
     clip_prop = a_props[++clip_req_n % X_CLIP_PROPS];
     XDeleteProperty(xd, xw, clip_prop);
     clip_incr = 0;
+    clip_target = a_utf8;
     clip_req_time = last_time ? last_time : CurrentTime;
     XConvertSelection(xd, a_clip, a_utf8, clip_prop, xw, clip_req_time);
     XFlush(xd);
@@ -767,10 +819,7 @@ int64_t freak_x11_clip_request(void) {
 }
 
 int64_t freak_x11_clip_state(void) {
-    if (clip_state == 1 && clip_expired()) {
-        clip_state = -1;
-        clip_incr = 0;
-    }
+    if (clip_state == 1 && clip_expired()) clip_abandon();
     return clip_state;
 }
 
