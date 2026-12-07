@@ -590,6 +590,33 @@ task click_editor(x: int, y: int) -> void {
     touched()
 }
 
+-- Re-reads the tree; the picked row follows its file, wherever the new
+-- listing puts it (none if it's gone).
+task refresh_tree() -> void {
+    pilot mut picked = ""
+    if ap[10] >= 0 and ap[10] < tree_count() { picked = tree_path(ap[10]) }
+    tree_refresh()
+    ap[10] = 0 - 1
+    if picked == "" { give back }
+    for each row in 0..tree_count() {
+        if tree_path(row) == picked { ap[10] = row }
+    }
+}
+
+-- Re-reads the file index; an open Quick Open list is rebuilt from it at
+-- once (keeping the picked file), so Enter never opens a file by a stale
+-- position.
+task refresh_files() -> void {
+    pilot mut picked = ""
+    if ap[35] == PL_FILES and ap[36] < pl_items.length() { picked = scout_path(pl_items[ap[36]]) }
+    scout_index(tree_root())
+    if ap[35] != PL_FILES { give back }
+    pl_refresh()
+    for each i in 0..pl_items.length() {
+        if scout_path(pl_items[i]) == picked { ap[36] = i }
+    }
+}
+
 task click_tree(y: int) -> void {
     ap[12] = 1
     if y < TREE_Y { give back }
@@ -725,7 +752,7 @@ task handle_events() -> void {
             wheel(sumi_event_field(i, 7))
         } else if kind == 7 and pressed != 0 {
             -- back from another app: files may have changed
-            tree_refresh()
+            refresh_tree()
         } else if kind == 7 and pressed == 0 {
             ap[18] = 0
             ap[19] = 0
@@ -2455,8 +2482,8 @@ task sortie_frame(p: Cockpit) -> bool {
     pilot moved = hq_poll()
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
-        tree_refresh()
-        scout_index(tree_root())
+        refresh_tree()
+        refresh_files()
     }
     if hq_busy(0) { ap[37] = 1 } else { ap[37] = 0 }
     -- a check cut short by a newer one runs again
