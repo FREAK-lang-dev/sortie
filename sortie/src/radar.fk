@@ -75,6 +75,22 @@ task radar_forget(path: word) -> void {
         pilot p: word = rd_path[i]
         if p != path { keep.push(i) }
     }
+    rd_keep(keep)
+}
+
+-- Drops every definition read from a file, keeping the built-ins: a new
+-- project folder then indexes its own files without the old project's.
+task radar_forget_files() -> void {
+    pilot mut keep: List<int> = []
+    for each i in 0..rd_path.length() {
+        pilot p: word = rd_path[i]
+        if p == "" { keep.push(i) }
+    }
+    rd_keep(keep)
+}
+
+-- Keeps only the entries at these indexes, in order.
+task rd_keep(keep: List<int>) -> void {
     if keep.length() == rd_path.length() { give back }
     pilot mut n1: List<word> = []
     pilot mut n2: List<word> = []
