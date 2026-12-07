@@ -1687,6 +1687,12 @@ task find_step(back: bool) -> void {
     pilot mut line = sh_cursor_line()
     pilot mut col = sh_cursor_col()
     if back and sh_has_selection() { col = sh_selection()[1] }
+    -- the next match may overlap the selected one (ana in banana): look
+    -- from one byte past its start, not from its end
+    if not back and sh_has_selection() {
+        line = sh_selection()[0]
+        col = sh_selection()[1] + 1
+    }
     pilot mut tries = 0
     repeat while tries <= n {
         pilot text = sh_line(line)
