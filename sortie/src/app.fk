@@ -396,6 +396,12 @@ task request_paste() -> void {
 }
 
 -- True when the place that asked for a paste is still the one with focus.
+-- A new run or shell in slot: a clipboard answer still on its way to that
+-- slot's input line was asked for by the old one, so it is dropped.
+task drop_input_paste(slot: int) -> void {
+    if ap[28] == 1 and ap[41] == 0 - 2 - slot / 2 { ap[41] = 0 - 1000 }
+}
+
 task paste_target_ok() -> bool {
     if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() / 2 }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == ap[43] }
@@ -1369,6 +1375,7 @@ task start_job(kind: int) -> void {
     ap[32] = 0
     ap[34] = 1
     ap_w[5] = ""
+    drop_input_paste(0)
     pilot started = hq_start(0, kind, args, cwd)
     -- a run may ask for input: typing goes to it until Esc or a click
     if started and kind == 3 { ap[12] = 3 }
@@ -1711,6 +1718,7 @@ task term_start() -> void {
     -- the project folder (hangar.toml) when there is one, so freak commands work
     pilot mut cwd = project_of(tree_root())
     if cwd == "" { cwd = tree_root() }
+    drop_input_paste(2)
     pilot started = hq_term_start(cwd)
 }
 
