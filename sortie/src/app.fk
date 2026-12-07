@@ -75,8 +75,10 @@ task iro_color(kind: int) -> int {
 --  build was going last frame, 38 completion open, 39 completion pick,
 --  40 when the mouse last moved, 41 tab id a pending paste goes to (-1 the
 --  command bar), 42 command bar opening it goes to, 43 command bar openings,
---  44 a row was picked by click or arrow key since the last typing]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0]
+--  44 a row was picked by click or arrow key since the last typing,
+--  45 more Ctrl+V presses for the same place while a paste waits,
+--  46 the waiting answer was asked for a place that lost focus: drop it]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text]
 pilot mut ap_w: List<word> = ["", "", "", "", ""]
@@ -358,13 +360,23 @@ task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
 
 -- Ctrl+V: pastes now, or asks the host and remembers where the text goes
 -- (the editor tab, or this opening of the command bar), since a system
--- clipboard answer can arrive frames later.
+-- clipboard answer can arrive frames later. Another Ctrl+V while it waits
+-- pastes once more in the same place, or, somewhere else, drops the
+-- waiting answer and asks again for the new place.
 task request_paste() -> void {
     if ap[27] == 0 {
         paste_text(clip_get())
         give back
     }
+    if ap[28] == 1 and paste_target_ok() {
+        ap[45] = ap[45] + 1
+        give back
+    }
+    if ap[28] == 1 {
+        ap[46] = 1
+    }
     ap[28] = 1
+    ap[45] = 0
     if bar_has_focus() {
         ap[41] = 0 - 1
         ap[42] = ap[43]
@@ -381,14 +393,24 @@ task paste_target_ok() -> bool {
 
 -- Pastes the system clipboard's text (Windows line ends become \n). An
 -- empty answer falls back to Sortie's own clipboard. An answer for a tab
--- or bar that has lost focus since Ctrl+V is dropped.
+-- or bar that has lost focus since Ctrl+V is dropped. An answer to a
+-- request that a later Ctrl+V elsewhere replaced is dropped too, and the
+-- paste stays wanted so the host asks again.
 task sortie_clip_paste(text: word) -> void {
+    if ap[46] == 1 {
+        ap[46] = 0
+        give back
+    }
     ap[28] = 0
+    pilot copies = ap[45] + 1
+    ap[45] = 0
     if not paste_target_ok() { give back }
     pilot mut t = text
     if t.contains("\r") { t = t.replace("\r\n", "\n").replace("\r", "\n") }
     if t == "" { t = clip_get() }
-    paste_text(t)
+    repeat copies times {
+        paste_text(t)
+    }
     touched()
 }
 
