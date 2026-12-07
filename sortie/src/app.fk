@@ -399,7 +399,7 @@ task request_paste() -> void {
 task paste_target_ok() -> bool {
     if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() / 2 }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == ap[43] }
-    give back not bar_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
+    give back not bar_has_focus() and not input_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
 }
 
 -- Pastes the system clipboard's text (Windows line ends become \n). An
