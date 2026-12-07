@@ -48,7 +48,13 @@ task t3() -> void {
         fs::result_release(sub)
     }
     pilot files: List<word> = ["/a/deep/app.fk", "/a/notes.txt", "/b/main.fk", "/README.md", "/hangar_modules/x/app.fk", "/.git/app.fk"]
-    for each j in 0..files.length() { fs::write(root + files[j], "x") }
+    -- every fixture, the skipped ones included, must really exist, or the
+    -- skip rules would pass untested
+    for each j in 0..files.length() {
+        pilot w = fs::write_checked(root + files[j], "x")
+        test_assert_word("write " + files[j], "", fs::result_error(w))
+        fs::result_release(w)
+    }
     scout_index(root)
     test_assert_int("four files", 4, scout_count())
     pilot best = scout_best("app", 5)
