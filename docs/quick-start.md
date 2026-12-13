@@ -55,6 +55,12 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+Shift+B build | same (or F7) |
 | Ctrl+P go to file | same |
 | Ctrl+F find, F3 next | same |
+| Ctrl+H replace | same |
+| Ctrl+Shift+F find in files, Ctrl+Shift+H replace in files | same; Alt+C match case, Alt+R regex |
+| Alt+Up/Down move line, Shift+Alt+Up/Down copy line | same |
+| Ctrl+Shift+K delete line | same |
+| Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
+| Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+G go to line | same |
 | F12 go to definition | same, or Ctrl+click |
 | Ctrl+Space completion | shows up as you type |
