@@ -7,9 +7,9 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute}
+use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
-use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
@@ -1704,6 +1704,14 @@ task key_global(key: int) -> bool {
         sumi_redraw()
         give back true
     }
+    if c and s and key == 15 {
+        pl_open(PL_SYMBOL)
+        give back true
+    }
+    if c and not s and key == 20 {
+        pl_open(PL_WSYMBOL)
+        give back true
+    }
     if c and not s and key == 16 {
         pl_open(PL_FILES)
         give back true
@@ -2320,6 +2328,9 @@ fixed pilot PL_FOLDER = 4
 -- a name to type (new file, new folder, rename, typed paths), and a yes/no
 fixed pilot PL_NAME = 5
 fixed pilot PL_ASK = 6
+-- go to a definition: in this file (Ctrl+Shift+O) or the whole folder (Ctrl+T)
+fixed pilot PL_SYMBOL = 7
+fixed pilot PL_WSYMBOL = 8
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -2375,12 +2386,79 @@ task pl_refresh() -> void {
     if ap[35] == PL_FILES {
         pilot best = scout_best(pl_text(), PL_ROWS)
         for each i in 0..best.length() { pl_items.push(best[i]) }
+    } else if ap[35] == PL_SYMBOL or ap[35] == PL_WSYMBOL {
+        pl_symbols()
     } else if ap[35] == PL_FOLDER {
         for each i in 0..recent.length() {
             pilot r: word = recent[i]
             if pl_text() == "" or scout_score(pl_text(), r) >= 0 { pl_items.push(i) }
         }
     }
+}
+
+-- Definitions for Go to Symbol: this file's in line order, or the
+-- folder's best matches for the text.
+task pl_symbols() -> void {
+    pilot q = pl_text().trim()
+    pilot mut mine = ""
+    if ap[1] >= 0 { mine = tb_canon[ap[1]] }
+    pilot root = tree_root()
+    pilot mut score: List<int> = []
+    for each d in 0..radar_count() {
+        pilot path = radar_path(d)
+        pilot k = radar_kind(d)
+        pilot mut keep = path != "" and k >= 1 and k <= 5
+        if keep and ap[35] == PL_SYMBOL { keep = mine != "" and same_path(path, mine) }
+        if keep and ap[35] == PL_WSYMBOL { keep = root != "" and hq_under(path, root) }
+        pilot mut sc = 0
+        if keep and q != "" {
+            sc = scout_score(q, radar_name(d))
+            keep = sc >= 0
+        }
+        if keep {
+            -- insertion keeps the list sorted: by line in a file, by score
+            -- (then name) across the folder
+            pl_items.push(d)
+            score.push(sc)
+            pilot mut at = pl_items.length() - 1
+            repeat while at > 0 and sym_before(d, sc, pl_items[at - 1], score[at - 1]) {
+                pl_items[at] = pl_items[at - 1]
+                score[at] = score[at - 1]
+                at -= 1
+            }
+            pl_items[at] = d
+            score[at] = sc
+            -- across the folder only the best rows are shown: keep the list short
+            if ap[35] == PL_WSYMBOL and pl_items.length() > PL_ROWS {
+                pl_items.pop()
+                pilot gone = score.pop()
+            }
+        }
+    }
+}
+
+task sym_before(a: int, sa: int, b: int, sb: int) -> bool {
+    if ap[35] == PL_SYMBOL {
+        if pl_text().trim() != "" and sa != sb { give back sa > sb }
+        give back radar_line(a) < radar_line(b)
+    }
+    if sa != sb { give back sa > sb }
+    give back radar_name(a).length() < radar_name(b).length()
+}
+
+task sym_kind(k: int) -> word {
+    if k == 1 { give back "task" }
+    if k == 2 { give back "shape" }
+    if k == 3 { give back "doctrine" }
+    if k == 4 { give back "route" }
+    give back "pilot"
+}
+
+-- The first row the bar shows: lists longer than PL_ROWS (a big file's
+-- symbols) scroll so the picked row stays in view.
+task pl_first() -> int {
+    if ap[36] < PL_ROWS { give back 0 }
+    give back ap[36] - PL_ROWS + 1
 }
 
 -- Lower-case query = case-insensitive find; any capital makes it exact.
@@ -2761,6 +2839,12 @@ task pl_accept() -> void {
             pilot opened = sortie_open_file(scout_path(pl_items[ap[36]]))
         }
         pl_close()
+    } else if mode == PL_SYMBOL or mode == PL_WSYMBOL {
+        if ap[36] < pl_items.length() {
+            pilot d = pl_items[ap[36]]
+            pl_close()
+            open_at(radar_path(d), radar_line(d) + 1)
+        } else { pl_close() }
     } else if mode == PL_LINE {
         pilot n = pl_text().trim().to_int()
         if n > 0 and ap[1] >= 0 {
@@ -2939,11 +3023,16 @@ task paint_palette() -> void {
     pilot x = ex + (ew - w) / 2
     pilot y = ed_y() + 8
     pilot mut rows = pl_items.length()
+    if rows > PL_ROWS { rows = PL_ROWS }
     if mode == PL_LINE { rows = 0 }
+    pilot first = pl_first()
     pilot mut hint = ""
     if mode == PL_FILES and scout_count() == 0 { hint = "No files in this folder." }
     if mode == PL_FILES and scout_count() > 0 and rows == 0 { hint = "No file matches." }
     if mode == PL_FOLDER and rows == 0 { hint = "Type or paste a folder path, then Enter. Recent folders show up here." }
+    if mode == PL_SYMBOL and rows == 0 { hint = "No definitions in this file match." }
+    if mode == PL_SYMBOL and ap[1] < 0 { hint = "Open a file first; Ctrl+T looks in the whole folder." }
+    if mode == PL_WSYMBOL and rows == 0 { hint = "No definitions in the folder match." }
     if mode == PL_LINE {
         pilot total = sh_line_count()
         hint = "Type a line number (1 to " + word_from_int(total) + "), then Enter."
@@ -2958,6 +3047,8 @@ task paint_palette() -> void {
     pilot mut prompt = "Go to file"
     if mode == PL_LINE { prompt = "Go to line" }
     if mode == PL_FOLDER { prompt = "Open folder" }
+    if mode == PL_SYMBOL { prompt = "Go to symbol in this file" }
+    if mode == PL_WSYMBOL { prompt = "Go to symbol in the folder" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
@@ -2971,7 +3062,8 @@ task paint_palette() -> void {
     if mode != PL_ASK { sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255) }
     sumi_unclip()
     pilot mut ry = y + 44
-    for each i in 0..rows {
+    for each r in 0..rows {
+        pilot i = first + r
         if i == ap[36] { sumi_rect(x + 6, ry, w - 12, PL_ROW_H, 4, C_PICK, 255) }
         pilot mut name = ""
         pilot mut where_at = ""
@@ -2979,6 +3071,10 @@ task paint_palette() -> void {
             pilot rel = scout_rel(pl_items[i])
             name = tree_base(rel)
             where_at = rel
+        } else if mode == PL_SYMBOL or mode == PL_WSYMBOL {
+            pilot d = pl_items[i]
+            name = radar_name(d)
+            where_at = sym_kind(radar_kind(d)) + "   " + tree_base(radar_path(d)) + ":" + word_from_int(radar_line(d) + 1)
         } else {
             pilot r: word = recent[pl_items[i]]
             name = tree_base(r)
@@ -3012,8 +3108,8 @@ task press_palette(x: int, y: int) -> bool {
     if w > ew - 40 { w = ew - 40 }
     pilot bx = ex + (ew - w) / 2
     pilot by = ed_y() + 8
-    pilot row = (y - by - 44) / PL_ROW_H
-    if x >= bx and x < bx + w and y >= by + 44 and row >= 0 and row < pl_items.length() {
+    pilot row = (y - by - 44) / PL_ROW_H + pl_first()
+    if x >= bx and x < bx + w and y >= by + 44 and row >= 0 and row < pl_items.length() and row < pl_first() + PL_ROWS {
         ap[36] = row
         ap[44] = 1
         pl_accept()
@@ -3870,7 +3966,7 @@ task menu_items(m: int) -> List<word> {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
     }
     if m == 4 {
-        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
+        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
         give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
@@ -4678,6 +4774,8 @@ task do_action(act: word) -> void {
     else if act == "terminal" { term_open() }
     else if act == "stop_terminal" { hq_term_stop() }
     else if act == "goto_file" { pl_open(PL_FILES) }
+    else if act == "goto_symbol" { pl_open(PL_SYMBOL) }
+    else if act == "goto_wsymbol" { pl_open(PL_WSYMBOL) }
     else if act == "goto_line" { pl_open(PL_LINE) }
     else if act == "goto_def" { goto_definition() }
     else if act == "next_problem" { next_problem(true) }
