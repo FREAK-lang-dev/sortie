@@ -5,7 +5,7 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
@@ -612,6 +612,16 @@ task key_editor(key: int) -> void {
     if ap[1] < 0 { give back }
     pilot c = ctrl()
     pilot s = shift()
+    if c and alt() and not s and (key == K_UP or key == K_DOWN) {
+        add_caret_line(key == K_UP)
+        touched()
+        give back
+    }
+    if alt() and not c and not s and key == 10 {
+        add_next_match()
+        touched()
+        give back
+    }
     if alt() and not c and (key == K_UP or key == K_DOWN) {
         -- Alt+Up/Down moves the lines, Shift+Alt+Up/Down copies them
         if s { sh_copy_lines(key == K_UP) } else { sh_move_lines(key == K_UP) }
@@ -654,7 +664,9 @@ task key_editor(key: int) -> void {
     } else if key == K_DELETE {
         sh_delete_forward(c)
     } else if key == K_ESCAPE {
-        if sh_has_selection() { sh_set_cursor(sh_cursor_line(), sh_cursor_col(), false) }
+        -- Esc first drops the other carets, then the selection
+        if sh_caret_count() > 1 { sh_single() }
+        else if sh_has_selection() { sh_set_cursor(sh_cursor_line(), sh_cursor_col(), false) }
     } else {
         give back
     }
@@ -693,10 +705,14 @@ task key_command(key: int) -> bool {
     if key == 1 {
         sh_select_all()
     } else if key == 3 {
-        if sh_has_selection() { clip_set(sh_selected_text()) }
+        if sh_caret_count() > 1 { clip_set(sh_all_selected_text()) }
+        else if sh_has_selection() { clip_set(sh_selected_text()) }
         else { clip_set(sh_line(sh_cursor_line()) + "\n") }
     } else if key == 24 {
-        if sh_has_selection() {
+        if sh_caret_count() > 1 {
+            clip_set(sh_all_selected_text())
+            sh_cut_selections()
+        } else if sh_has_selection() {
             clip_set(sh_selected_text())
             sh_backspace(false)
         } else {
@@ -720,6 +736,8 @@ task key_command(key: int) -> bool {
         open_replace()
     } else if key == K_SLASH {
         comment_lines(0)
+    } else if key == 12 and s {
+        select_all_matches()
     } else if key == 11 and s {
         sh_delete_lines()
     } else if key == K_ENTER {
@@ -729,6 +747,129 @@ task key_command(key: int) -> bool {
     }
     touched()
     give back true
+}
+
+-- ── more carets ──
+
+-- More carets than this from one command would slow every keystroke down.
+fixed pilot MAX_CARETS = 1000
+
+-- Ctrl+Alt+Up / Ctrl+Alt+Down: a caret on the line above or below the main
+-- one, at the same screen column.
+task add_caret_line(up: bool) -> void {
+    pilot l = sh_cursor_line()
+    pilot mut t = l + 1
+    if up { t = l - 1 }
+    if t < 0 or t >= sh_line_count() { give back }
+    if sh_caret_count() >= MAX_CARETS { give back }
+    pilot cells = sh_cells(sh_line(l), sh_cursor_col())
+    pilot col = sh_col_at(sh_line(t), cells)
+    sh_add_caret(t, col, t, col)
+}
+
+-- What Alt+J and Ctrl+Shift+L look for: the main selection, or the word
+-- at the caret (then selected first). "" when there is nothing to look for.
+task match_needle() -> word {
+    if not sh_has_selection() {
+        if sh_caret_count() > 1 { give back "" }
+        sh_select_word(sh_cursor_line(), sh_cursor_col())
+        -- a word picked this way matches whole words only (Alt+J on "a"
+        -- skips the "a" in "say")
+        pilot w = sh_selection()
+        mc_word[0] = 1
+        mc_word[1] = w[0]
+        mc_word[2] = w[1]
+        mc_word[3] = w[3]
+        give back ""
+    }
+    -- a selection made some other way matches anywhere
+    pilot s0 = sh_selection()
+    if sh_caret_count() == 1 and (s0[0] != mc_word[1] or s0[1] != mc_word[2] or s0[3] != mc_word[3]) { mc_word[0] = 0 }
+    pilot t = sh_selected_text()
+    if t.contains("\n") {
+        status("More carets work with a selection inside one line.")
+        give back ""
+    }
+    give back t
+}
+
+-- [1 when Alt+J / Ctrl+Shift+L match whole words, line, start, end of the
+--  word they picked]
+pilot mut mc_word: List<int> = [0, 0 - 1, 0, 0]
+
+-- The next match of q in text from byte `from` (whole words only when
+-- mc_word says so), or -1.
+task match_from(text: word, q: word, from: int) -> int {
+    pilot mut at = scout_find_from(text, q, from, false)
+    if mc_word[0] == 0 { give back at }
+    repeat while at >= 0 {
+        pilot left_ok = at == 0 or not ident_byte(text.byte_at(at - 1))
+        pilot end = at + q.length()
+        pilot right_ok = end >= text.length() or not ident_byte(text.byte_at(end))
+        if left_ok and right_ok { give back at }
+        at = scout_find_from(text, q, at + 1, false)
+    }
+    give back 0 - 1
+}
+
+-- True when some caret's selection starts at (line, col).
+task caret_starts_at(line: int, col: int) -> bool {
+    for each k in 0..sh_caret_count() {
+        pilot c = sh_caret(k)
+        if (c[0] == line and c[1] == col) or (c[2] == line and c[3] == col) { give back true }
+    }
+    give back false
+}
+
+-- Alt+J: selects the next match of the selection too (wraps around).
+task add_next_match() -> void {
+    pilot q = match_needle()
+    if q == "" { give back }
+    if sh_caret_count() >= MAX_CARETS { give back }
+    pilot sel = sh_selection()
+    pilot n = sh_line_count()
+    pilot mut line = sel[2]
+    pilot mut from = sel[3]
+    for each step in 0..n + 1 {
+        pilot text = sh_line(line)
+        pilot mut at = match_from(text, q, from)
+        repeat while at >= 0 and caret_starts_at(line, at) { at = match_from(text, q, at + 1) }
+        if at >= 0 {
+            sh_add_caret(line, at + q.length(), line, at)
+            give back
+        }
+        line = (line + 1) % n
+        from = 0
+    }
+    status("No more matches of " + short_word(q, 24) + ".")
+}
+
+-- Ctrl+Shift+L: a caret on every match of the selection.
+task select_all_matches() -> void {
+    pilot mut q = match_needle()
+    -- no selection: the word at the caret was just picked; use it
+    if q == "" and sh_has_selection() and sh_caret_count() == 1 { q = match_needle() }
+    if q == "" { give back }
+    pilot sel = sh_selection()
+    pilot mut added = 0
+    for each line in 0..sh_line_count() {
+        pilot text = sh_line(line)
+        pilot mut at = match_from(text, q, 0)
+        repeat while at >= 0 {
+            if added + 1 >= MAX_CARETS {
+                sh_merge_carets()
+                status("Stopped at " + word_from_int(MAX_CARETS) + " carets.")
+                give back
+            }
+            if not (line == sel[0] and at == sel[1]) {
+                sh_push_caret(line, at + q.length(), line, at)
+                added += 1
+            }
+            at = match_from(text, q, at + q.length())
+        }
+    }
+    sh_merge_carets()
+    status(word_from_int(sh_caret_count()) + " carets")
 }
 
 -- Comments (1), uncomments (2) or toggles (0) the selected lines.
@@ -747,6 +888,14 @@ task click_editor(x: int, y: int) -> void {
     ap[7] = t
     ap[8] = p[0]
     sh_break_group()
+    -- Alt+click adds a caret (no drag selection from it)
+    if alt() and not ctrl() and not shift() and x >= text_x() {
+        if sh_caret_count() < MAX_CARETS { sh_add_caret(p[0], p[1], p[0], p[1]) }
+        ap[9] = 0
+        close_completion()
+        touched()
+        give back
+    }
     if x < text_x() or ap[9] >= 3 {
         -- gutter click or triple click: the whole line
         sh_set_cursor(p[0], 0, false)
@@ -1434,6 +1583,22 @@ task paint_editor() -> void {
     find_bracket_match(freak)
     pilot here_word = word_at_cursor()
     pilot marks = active_problems()
+    -- the other carets' selections, [l1, c1, l2, c2] each in text order
+    pilot mut more_sel: List<int> = []
+    for each k in 1..sh_caret_count() {
+        pilot c = sh_caret(k)
+        if c[0] < c[2] or (c[0] == c[2] and c[1] < c[3]) {
+            more_sel.push(c[0])
+            more_sel.push(c[1])
+            more_sel.push(c[2])
+            more_sel.push(c[3])
+        } else {
+            more_sel.push(c[2])
+            more_sel.push(c[3])
+            more_sel.push(c[0])
+            more_sel.push(c[1])
+        }
+    }
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
@@ -1452,6 +1617,17 @@ task paint_editor() -> void {
             pilot mut b = sh_cells(line, line.length()) + 1
             if i == sel[2] { b = sh_cells(line, sel[3]) }
             if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
+        }
+        pilot mut ms = 0
+        repeat while ms < more_sel.length() {
+            if i >= more_sel[ms] and i <= more_sel[ms + 2] and (more_sel[ms] != more_sel[ms + 2] or more_sel[ms + 1] != more_sel[ms + 3]) {
+                pilot mut a2 = 0
+                if i == more_sel[ms] { a2 = sh_cells(line, more_sel[ms + 1]) }
+                pilot mut b2 = sh_cells(line, line.length()) + 1
+                if i == more_sel[ms + 2] { b2 = sh_cells(line, more_sel[ms + 3]) }
+                if b2 > a2 { sumi_rect(tx + a2 * cw, y, (b2 - a2) * cw, LH, 2, C_SEL, 255) }
+            }
+            ms += 4
         }
         paint_find_boxes(line, tx, y)
         paint_word_boxes(line, here_word, tx, y)
@@ -1483,6 +1659,12 @@ task paint_editor() -> void {
         pilot cx = tx + sh_cells(sh_line(cl), sh_cursor_col()) * cw
         pilot cy = y0 + cl * LH - ap[4]
         if cx >= x0 + gw - 1 { sumi_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
+        for each k in 1..sh_caret_count() {
+            pilot c = sh_caret(k)
+            pilot kx = tx + sh_cells(sh_line(c[0]), c[1]) * cw
+            pilot ky = y0 + c[0] * LH - ap[4]
+            if kx >= x0 + gw - 1 and ky + LH >= y0 and ky < y0 + h { sumi_rect(kx, ky + 1, 2, LH - 2, 0, C_ACCENT, 255) }
+        }
     }
     sumi_unclip()
     -- scroll thumb (outside the layer: it stays put while the text moves)
@@ -3889,6 +4071,8 @@ task update_completion() -> void {
     cp_name.clear()
     cp_detail.clear()
     ap[38] = 0
+    -- completion inserts at one caret: none while there are more
+    if sh_caret_count() > 1 { give back }
     pilot p = typed_prefix()
     if p.length() < 2 and not p.contains("::") { give back }
     pilot hits = radar_complete(p, CP_ROWS)
@@ -4213,7 +4397,7 @@ task menu_items(m: int) -> List<word> {
         give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "settings|Settings and Keys|", "-", "exit|Exit|"]
     }
     if m == 2 {
-        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
+        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
@@ -4242,7 +4426,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -5050,6 +5234,18 @@ task do_action(act: word) -> void {
     }
     else if act == "dup_line" {
         sh_duplicate_line()
+        touched()
+    }
+    else if act == "caret_above" or act == "caret_below" {
+        add_caret_line(act == "caret_above")
+        touched()
+    }
+    else if act == "next_match" {
+        add_next_match()
+        touched()
+    }
+    else if act == "all_matches" {
+        select_all_matches()
         touched()
     }
     else if act == "toggle_comment" { comment_lines(0) }

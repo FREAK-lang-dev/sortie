@@ -652,6 +652,16 @@ task sh_add_caret(line: int, col: int, aline: int, acol: int) -> void {
     sh_merge_carets()
 }
 
+-- Adds another caret without making it the main one and without merging:
+-- call sh_merge_carets after adding many.
+task sh_push_caret(line: int, col: int, aline: int, acol: int) -> void {
+    sh_more.push(line)
+    sh_more.push(col)
+    sh_more.push(aline)
+    sh_more.push(acol)
+    sh_more.push(0 - 1)
+}
+
 -- Position order: true when (l1, c1) comes before (l2, c2).
 task sh_before(l1: int, c1: int, l2: int, c2: int) -> bool { give back l1 < l2 or (l1 == l2 and c1 < c2) }
 
@@ -751,12 +761,13 @@ task sh_touched(l: int, c: int, bytes: int) -> void {
 }
 
 -- One edit at one caret: 1 type text, 2 Enter, 3 Backspace, 4 Delete
--- (flag: a whole word for 3 and 4).
+-- (flag: a whole word for 3 and 4), 5 delete the selection if any.
 task sh_edit_one(op: int, text: word, flag: bool) -> void {
     if op == 1 { sh_insert_one(text) }
     else if op == 2 { sh_newline_one() }
     else if op == 3 { sh_backspace_one(flag) }
-    else { sh_delete_forward_one(flag) }
+    else if op == 4 { sh_delete_forward_one(flag) }
+    else { pilot removed = sh_delete_selection() }
 }
 
 -- Runs an edit at every caret, from the last one in the text to the first,
@@ -924,6 +935,14 @@ task sh_backspace(whole_word: bool) -> void {
 }
 task sh_delete_forward(whole_word: bool) -> void {
     if sh_caret_count() > 1 { sh_edit_all(4, "", whole_word) } else { sh_delete_forward_one(whole_word) }
+}
+-- Cut: removes every caret's selection (carets without one stay put).
+task sh_cut_selections() -> void {
+    if sh_caret_count() > 1 { sh_edit_all(5, "", false) } else {
+        sh_break_group()
+        pilot removed = sh_delete_selection()
+        sh_break_group()
+    }
 }
 task sh_move(how: int, lines: int, extend: bool) -> void {
     if sh_caret_count() > 1 { sh_move_all(how, lines, extend) } else { sh_move_one(how, lines, extend) }
