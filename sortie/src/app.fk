@@ -894,8 +894,17 @@ task match_needle() -> word {
     }
     -- a selection made some other way matches anywhere
     pilot s0 = sh_selection()
-    if sh_caret_count() == 1 and (s0[0] != mc_word[1] or s0[1] != mc_word[2] or s0[3] != mc_word[3]) { mc_word[0] = 0 }
     pilot t = sh_selected_text()
+    -- still the picked word when the selection is that word, or another
+    -- whole-word copy of it (the main caret after Alt+J)
+    if mc_word[0] == 1 and not (s0[0] == mc_word[1] and s0[1] == mc_word[2] and s0[3] == mc_word[3]) {
+        pilot line = sh_line(s0[0])
+        pilot picked = sh_line(mc_word[1])
+        pilot same = mc_word[1] >= 0 and mc_word[1] < sh_line_count() and mc_word[3] <= picked.length() and picked.substring(mc_word[2], mc_word[3] - mc_word[2]) == t
+        pilot left_ok = s0[1] == 0 or not sh_is_word_byte(line.byte_at(s0[1] - 1))
+        pilot right_ok = s0[3] >= line.length() or not sh_is_word_byte(line.byte_at(s0[3]))
+        if not (same and s0[0] == s0[2] and left_ok and right_ok) { mc_word[0] = 0 }
+    }
     if t.contains("\n") {
         status("More carets work with a selection inside one line.")
         give back ""
@@ -975,6 +984,8 @@ task add_next_match() -> void {
 
 -- Ctrl+Shift+L: a caret on every match of the selection.
 task select_all_matches() -> void {
+    -- start over from the main selection: earlier carets don't stay
+    sh_single()
     pilot mut q = match_needle()
     -- no selection: the word at the caret was just picked; use it
     if q == "" and sh_has_selection() and sh_caret_count() == 1 { q = match_needle() }
