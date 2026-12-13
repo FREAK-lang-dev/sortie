@@ -33,7 +33,7 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 
 Sortie 0.1.0 Developer Preview: `sortie-0.1.0-windows-x64.zip` and
 `sortie-0.1.0-linux-x64.tar.gz` (or build them, BUILD.md). Run
-`Sortie.exe C:\path\to\project` or `./sortie ~/code/project`. FREAK 0.16
+`Sortie.exe C:\path\to\project` or `./sortie/sortie ~/code/project`. FREAK 0.16
 must be installed; [docs/quick-start.md](docs/quick-start.md) is the
 five-minute tour for C# developers, and [CHANGELOG.md](CHANGELOG.md) lists
 what's in the release.
