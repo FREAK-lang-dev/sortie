@@ -219,6 +219,18 @@ task fold_follow(tab: int) -> void {
         }
         i -= 1
     }
+    -- two folds can follow their text onto the same line: keep one
+    pilot mut j = fd_tab.length() - 1
+    repeat while j > 0 {
+        if fd_tab[j] == tab {
+            pilot mut twin = false
+            for each k in 0..j {
+                if fd_tab[k] == tab and fd_start[k] == fd_start[j] { twin = true }
+            }
+            if twin { fold_drop(j) }
+        }
+        j -= 1
+    }
 }
 
 -- ── rows ────────────────────────────────────────────────────────────────
