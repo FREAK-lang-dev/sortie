@@ -24,7 +24,7 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 
 | Folder | What |
 |---|---|
-| `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/app.fk` (the app) |
+| `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/deck.fk` (file operations, system dialogs, trash), `src/hq.fk` (jobs, problems), `src/scout.fk` (file index), `src/radar.fk` (definitions), `src/app.fk` (the app) |
 | `sortie/examples/window/` | the executable (`src/main.fk`), headless scripts `tour.txt` / `big.txt` |
 | `cockpit-sumi/` | cockpit window + sumi ink, with raw key/mouse events for the editor |
 | `patches/` | runtime patches the toolchain needs (see BUILD.md) |
@@ -32,8 +32,9 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 ## Try it
 
 Sortie 0.1.0 Developer Preview: `sortie-0.1.0-windows-x64.zip` and
-`sortie-0.1.0-linux-x64.tar.gz` (or build them, BUILD.md). Run
-`Sortie.exe C:\path\to\project` or `./sortie/sortie ~/code/project`. FREAK 0.16
+`sortie-0.1.0-linux-x64.tar.gz` (or build them, BUILD.md). Run `Sortie.exe`
+or `./sortie/sortie` for the start page (Open Folder, recent folders), or
+pass a folder: `Sortie.exe C:\path\to\project`. FREAK 0.16
 must be installed; [docs/quick-start.md](docs/quick-start.md) is the
 five-minute tour for C# developers, and [CHANGELOG.md](CHANGELOG.md) lists
 what's in the release.
