@@ -3646,6 +3646,7 @@ task replace_in_files() -> void {
     pilot mut open_changed = 0
     pilot mut failed = 0
     pilot mut moved = 0
+    pilot mut unsynced = 0
     for each k in 0..paths.length() {
         pilot p: word = paths[k]
         pilot t = tab_of(p)
@@ -3676,9 +3677,12 @@ task replace_in_files() -> void {
                 pilot n2 = sr_replaced()
                 if n2 > 0 {
                     pilot wr = fs::write_checked(p, changed)
-                    if fs::result_ok(wr) {
+                    -- a write that landed but whose folder sync failed is
+                    -- still a write: count it, and warn about the sync
+                    if fs::result_ok(wr) or fs::result_completed(wr) {
                         total += n2
                         files += 1
+                        if not fs::result_ok(wr) { unsynced += 1 }
                     } else { failed += 1 }
                     fs::result_release(wr)
                 }
@@ -3690,6 +3694,7 @@ task replace_in_files() -> void {
     if open_changed > 0 { msg = msg + "; " + word_from_int(open_changed) + " open file(s) changed in the editor, not saved yet" }
     if moved > 0 { msg = msg + "; " + word_from_int(moved) + " file(s) changed since the search were left alone (search again)" }
     if failed > 0 { msg = msg + "; " + word_from_int(failed) + " file(s) couldn't be read or written" }
+    if unsynced > 0 { msg = msg + "; " + word_from_int(unsynced) + " written file(s) couldn't have their folder synced, so they may not survive a crash yet" }
     status(msg)
     run_search()
     after_files_changed("")
