@@ -10,7 +10,7 @@ use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -102,8 +102,9 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  the path the name or yes/no box is about, the yes/no question, the
 --  explorer clipboard's path, the replace text, the search view's query,
 --  its replace text, the query its results are for, why that regex isn't
---  valid ("" when it is), the open tabs the session file last saved]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  valid ("" when it is), the open tabs the session file last saved, the
+--  folder the search results are for]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -2567,55 +2568,67 @@ task replace_all() -> void {
     touched()
 }
 
--- Replaces every match of q in the active buffer as one undo step; gives
--- back how many it replaced.
+-- Puts the pieces between [start, end) spans of line i and repl together
+-- and swaps the line for it in one edit: many matches on a long line cost
+-- one rebuild, not one per match.
+task replace_spans(i: int, spans: List<int>, repl: word) -> void {
+    pilot line = sh_line(i)
+    pilot mut parts: List<word> = []
+    pilot mut from = 0
+    pilot mut k = 0
+    repeat while k < spans.length() {
+        parts.push(line.substring(from, spans[k] - from))
+        parts.push(repl)
+        from = spans[k + 1]
+        k += 2
+    }
+    parts.push(line.substring(from, line.length() - from))
+    sh_raw_delete(i, spans[0], i, spans[spans.length() - 1])
+    pilot joined = parts.join("")
+    -- only the changed middle goes in: the line's start and end stay
+    sh_raw_insert(i, spans[0], joined.substring(spans[0], joined.length() - spans[0] - (line.length() - spans[spans.length() - 1])))
+}
+
 -- Replaces every match of the search view's regex in the file (one undo
--- step).
+-- step); gives back how many it replaced.
 task buffer_replace_regex(repl: word) -> int {
     pilot mut count = 0
     sh_break_group()
-    pilot mut i = sh_line_count() - 1
-    repeat while i >= 0 {
+    for each i in 0..sh_line_count() {
         pilot spans = sr_spans(sh_line(i))
-        pilot mut k = spans.length() - 2
-        repeat while k >= 0 {
-            sh_raw_delete(i, spans[k], i, spans[k + 1])
-            sh_raw_insert(i, spans[k], repl)
-            count += 1
-            k -= 2
+        if spans.length() > 0 {
+            replace_spans(i, spans, repl)
+            count += spans.length() / 2
         }
-        i -= 1
     }
     sh_break_group()
     give back count
 }
 
+-- Replaces every match of q in the active buffer as one undo step; gives
+-- back how many it replaced.
 task buffer_replace_all(q: word, repl: word, fold: bool) -> int {
     pilot mut count = 0
     sh_break_group()
-    pilot mut i = sh_line_count() - 1
-    repeat while i >= 0 {
+    for each i in 0..sh_line_count() {
         pilot line = sh_line(i)
         if line.length() >= q.length() {
-            -- matches that don't overlap, replaced right to left
+            -- matches that don't overlap, left to right
             pilot all = scout_find_all(line, q, fold)
-            pilot mut keep: List<int> = []
+            pilot mut spans: List<int> = []
             pilot mut next_free = 0
             for each k in 0..all.length() {
                 if all[k] >= next_free {
-                    keep.push(all[k])
+                    spans.push(all[k])
+                    spans.push(all[k] + q.length())
                     next_free = all[k] + q.length()
                 }
             }
-            pilot mut k2 = keep.length() - 1
-            repeat while k2 >= 0 {
-                sh_raw_delete(i, keep[k2], i, keep[k2] + q.length())
-                sh_raw_insert(i, keep[k2], repl)
-                count += 1
-                k2 -= 1
+            if spans.length() > 0 {
+                replace_spans(i, spans, repl)
+                count += spans.length() / 2
             }
         }
-        i -= 1
     }
     sh_break_group()
     give back count
@@ -2812,6 +2825,7 @@ task open_target(target: word) -> bool {
     -- the folder being left keeps its session
     save_session()
     tree_set_root(root)
+    forget_search()
     scout_index(root)
     index_symbols()
     ap[3] = 0
@@ -3192,37 +3206,50 @@ task run_search() -> void {
     sr_clear()
     ap[64] = 0
     ap_w[13] = q
+    ap_w[16] = tree_root()
     pilot fold = search_fold(q)
     ap_w[14] = sr_prepare(q, ap[66] == 1, fold)
     if q == "" or not folder_open() or ap_w[14] != "" {
         sr_finish()
         give back
     }
-    pilot mut live: List<word> = []
-    pilot mut more = true
-    for each i in 0..tb_path.length() {
-        pilot p: word = tb_path[i]
-        pilot mut dirty = tb_dirty[i] == 1
-        if i == ap[1] { dirty = sh_dirty() }
-        if p != "" and dirty {
-            pilot mut text: word = tb_text[i]
-            if i == ap[1] { text = sh_text() }
-            live.push(p)
-            if more { more = sr_scan(p, text, q, fold) }
-        }
-    }
+    -- the folder's files (.gitignore rules applied); an open file is
+    -- searched as the editor shows it, unsaved edits and all
     scout_index(tree_root())
+    pilot mut more = true
     pilot mut f = 0
     repeat while more and f < scout_count() {
         pilot p = scout_path(f)
-        pilot mut skip = false
-        for each k in 0..live.length() {
-            if live[k] == p { skip = true }
-        }
-        if not skip { more = sr_scan_file(p, q, fold) }
+        pilot t = open_tab_of(p)
+        if t >= 0 {
+            pilot mut text: word = tb_text[t]
+            if t == ap[1] { text = sh_text() }
+            more = sr_scan(p, text, q, fold)
+        } else { more = sr_scan_file(p, q, fold) }
         f += 1
     }
     sr_finish()
+}
+
+-- tab_of for a path from the file index, without resolving every indexed
+-- path: only one whose name matches an open tab's is looked at closely.
+task open_tab_of(p: word) -> int {
+    pilot base = tree_base(p)
+    for each i in 0..tb_path.length() {
+        pilot c: word = tb_canon[i]
+        pilot have: word = tb_path[i]
+        if have == p or (c != "" and tree_base(c) == base) { give back tab_of(p) }
+    }
+    give back 0 - 1
+}
+
+-- Results from another folder (or none) are dropped when the folder changes.
+task forget_search() -> void {
+    sr_clear()
+    sr_finish()
+    ap_w[13] = ""
+    ap_w[16] = ""
+    ap[64] = 0
 }
 
 task search_type(text: word) -> void {
@@ -3426,10 +3453,15 @@ task open_hit(i: int) -> void {
 }
 
 task ask_replace_in_files() -> void {
-    if ap_w[11] != ap_w[13] or ap_w[13] == "" { run_search() }
+    if ap_w[11] != ap_w[13] or ap_w[13] == "" or ap_w[16] != tree_root() { run_search() }
     pilot n = sr_hit_count()
     if n == 0 {
         status("Nothing to replace: no results for " + ap_w[11])
+        give back
+    }
+    -- the list stops at the limit: a confirm from it would undercount
+    if sr_cut_short() {
+        status("More than " + word_from_int(sr_max_hits()) + " matches: too many to replace in one go. Narrow the search first.")
         give back
     }
     pilot mut files = word_from_int(sr_file_count()) + " file"
@@ -3445,29 +3477,47 @@ task ask_replace_in_files() -> void {
 task replace_in_files() -> void {
     pilot q = ap_w[13]
     if q == "" { give back }
+    if ap_w[16] != tree_root() or sr_cut_short() {
+        status("The search results are out of date; search again before replacing.")
+        give back
+    }
     pilot repl = ap_w[12]
     pilot fold = search_fold(q)
+    -- open files that changed on disk and have no unsaved edits reload
+    -- first, so no edit lands on an old copy
+    ap[67] = 0
+    watch_disk()
     pilot mut paths: List<word> = []
+    pilot mut firsts: List<int> = []
     for each i in 0..sr_hit_count() {
         pilot p = sr_hit_path(i)
-        if paths.length() == 0 or paths[paths.length() - 1] != p { paths.push(p) }
+        if paths.length() == 0 or paths[paths.length() - 1] != p {
+            paths.push(p)
+            firsts.push(i)
+        }
     }
     pilot back = ap[1]
     pilot mut total = 0
     pilot mut files = 0
     pilot mut open_changed = 0
     pilot mut failed = 0
+    pilot mut moved = 0
     for each k in 0..paths.length() {
         pilot p: word = paths[k]
         pilot t = tab_of(p)
         if t >= 0 {
             activate(t)
-            pilot mut n = 0
-            if sr_regex() { n = buffer_replace_regex(repl) } else { n = buffer_replace_all(q, repl, fold) }
-            if n > 0 {
-                total += n
-                files += 1
-                open_changed += 1
+            -- only the matches that were confirmed: text that changed since
+            -- the search is left alone
+            if not sr_still_same(firsts[k], sh_text(), q, fold) { moved += 1 }
+            else {
+                pilot mut n = 0
+                if sr_regex() { n = buffer_replace_regex(repl) } else { n = buffer_replace_all(q, repl, fold) }
+                if n > 0 {
+                    total += n
+                    files += 1
+                    open_changed += 1
+                }
             }
         } else {
             pilot rd = fs::read_ticket(p)
@@ -3475,7 +3525,9 @@ task replace_in_files() -> void {
             pilot was_read = fs::result_ok(rd)
             if was_read { text = fs::result_word(rd) }
             fs::result_release(rd)
-            if was_read {
+            if not was_read { failed += 1 }
+            else if not sr_still_same(firsts[k], text, q, fold) { moved += 1 }
+            else {
                 pilot changed = sr_replace_in(text, q, repl, fold)
                 pilot n2 = sr_replaced()
                 if n2 > 0 {
@@ -3486,12 +3538,13 @@ task replace_in_files() -> void {
                     } else { failed += 1 }
                     fs::result_release(wr)
                 }
-            } else { failed += 1 }
+            }
         }
     }
     if back >= 0 and back < tb_path.length() { activate(back) }
     pilot mut msg = "Replaced " + word_from_int(total) + " match(es) in " + word_from_int(files) + " file(s)"
     if open_changed > 0 { msg = msg + "; " + word_from_int(open_changed) + " open file(s) changed in the editor, not saved yet" }
+    if moved > 0 { msg = msg + "; " + word_from_int(moved) + " file(s) changed since the search were left alone (search again)" }
     if failed > 0 { msg = msg + "; " + word_from_int(failed) + " file(s) couldn't be read or written" }
     status(msg)
     run_search()
@@ -4887,6 +4940,7 @@ task close_folder() -> void {
     }
     if kept > 0 { status(word_from_int(kept) + " unsaved untitled file(s) stay open.") }
     tree_set_root("")
+    forget_search()
     scout_index("")
     -- the closed project's definitions go; FREAK's std stays
     index_symbols()
