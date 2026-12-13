@@ -5,7 +5,7 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
@@ -133,6 +133,8 @@ fixed pilot K_HOME = 62
 fixed pilot K_END = 63
 fixed pilot K_PAGE_UP = 64
 fixed pilot K_PAGE_DOWN = 65
+-- the / key (Sortie's backends: patch 0002 on Windows, ui_x11.c on Linux)
+fixed pilot K_SLASH = 66
 
 -- ── geometry ────────────────────────────────────────────────────────────
 
@@ -494,6 +496,12 @@ task key_editor(key: int) -> void {
     if ap[1] < 0 { give back }
     pilot c = ctrl()
     pilot s = shift()
+    if alt() and not c and (key == K_UP or key == K_DOWN) {
+        -- Alt+Up/Down moves the lines, Shift+Alt+Up/Down copies them
+        if s { sh_copy_lines(key == K_UP) } else { sh_move_lines(key == K_UP) }
+        touched()
+        give back
+    }
     if key == K_LEFT {
         if c { sh_move(9, 1, s) } else { sh_move(1, 1, s) }
     } else if key == K_RIGHT {
@@ -592,11 +600,24 @@ task key_command(key: int) -> bool {
         pilot r2 = sh_redo()
     } else if key == 4 {
         sh_duplicate_line()
+    } else if key == K_SLASH {
+        comment_lines(0)
+    } else if key == 11 and s {
+        sh_delete_lines()
+    } else if key == K_ENTER {
+        sh_open_line(s)
     } else {
         give back false
     }
     touched()
     give back true
+}
+
+-- Comments (1), uncomments (2) or toggles (0) the selected lines.
+task comment_lines(mode: int) -> void {
+    if ap[1] < 0 { give back }
+    sh_comment_lines("--", mode)
+    touched()
 }
 
 task click_editor(x: int, y: int) -> void {
@@ -2967,7 +2988,7 @@ task menu_items(m: int) -> List<word> {
         give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "exit|Exit|"]
     }
     if m == 2 {
-        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D"]
+        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
@@ -2996,7 +3017,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "select_all" or act == "dup_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "select_all" or act == "dup_line" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -3746,6 +3767,23 @@ task do_action(act: word) -> void {
         sh_duplicate_line()
         touched()
     }
+    else if act == "toggle_comment" { comment_lines(0) }
+    else if act == "move_up" {
+        sh_move_lines(true)
+        touched()
+    }
+    else if act == "move_down" {
+        sh_move_lines(false)
+        touched()
+    }
+    else if act == "copy_down" {
+        sh_copy_lines(false)
+        touched()
+    }
+    else if act == "delete_line" {
+        sh_delete_lines()
+        touched()
+    }
     else if act == "explorer" { act_press(ACT_EXPLORER) }
     else if act == "problems" {
         ap[30] = 1
@@ -4120,7 +4158,9 @@ task file_key(key: int) -> bool {
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
             else if key == 6 { do_action("close_folder") }
-            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S or Ctrl+K F).") }
+            else if key == 3 { comment_lines(1) }
+            else if key == 21 { comment_lines(2) }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C or Ctrl+K Ctrl+U).") }
             give back true
         }
     }
