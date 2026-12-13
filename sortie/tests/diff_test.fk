@@ -1,0 +1,161 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at}
+
+task hunks_text(h: List<int>) -> word {
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < h.length() {
+        parts.push(word_from_int(h[i]) + "," + word_from_int(h[i + 1]) + "," + word_from_int(h[i + 2]) + "," + word_from_int(h[i + 3]))
+        i += 4
+    }
+    give back parts.join(" ")
+}
+
+-- applies the hunks to a, taking new lines from b
+task apply(a: List<word>, b: List<word>, h: List<int>) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut at = 0
+    pilot mut i = 0
+    repeat while i < h.length() {
+        repeat while at < h[i] {
+            out.push(a[at])
+            at += 1
+        }
+        for each j in h[i + 2]..(h[i + 2] + h[i + 3]) { out.push(b[j]) }
+        at += h[i + 1]
+        i += 4
+    }
+    repeat while at < a.length() {
+        out.push(a[at])
+        at += 1
+    }
+    give back out
+}
+
+-- lines deleted + added, which a shortest edit script keeps minimal
+task edits(h: List<int>) -> int {
+    pilot mut n = 0
+    pilot mut i = 0
+    repeat while i < h.length() {
+        n += h[i + 1] + h[i + 3]
+        i += 4
+    }
+    give back n
+}
+
+-- the minimal number of deletions + additions, by LCS table
+task lcs_edits(a: List<word>, b: List<word>) -> int {
+    pilot n = a.length()
+    pilot m = b.length()
+    pilot mut t: List<int> = []
+    for each i in 0..((n + 1) * (m + 1)) { t.push(0) }
+    pilot mut i = n - 1
+    repeat while i >= 0 {
+        pilot mut j = m - 1
+        repeat while j >= 0 {
+            if a[i] == b[j] { t[i * (m + 1) + j] = t[(i + 1) * (m + 1) + j + 1] + 1 }
+            else {
+                pilot r = t[(i + 1) * (m + 1) + j]
+                pilot dn = t[i * (m + 1) + j + 1]
+                if r > dn { t[i * (m + 1) + j] = r } else { t[i * (m + 1) + j] = dn }
+            }
+            j -= 1
+        }
+        i -= 1
+    }
+    give back n + m - 2 * t[0]
+}
+
+task letters(s: word) -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..s.length() { out.push(s.substring(i, 1)) }
+    give back out
+}
+
+-- simple cases
+task t1() -> void {
+    test_assert_word("same", "", hunks_text(dl_diff(letters("abc"), letters("abc"))))
+    test_assert_word("added in the middle", "1,0,1,2", hunks_text(dl_diff(letters("ac"), letters("axyc"))))
+    test_assert_word("deleted at the end", "2,1,2,0", hunks_text(dl_diff(letters("abc"), letters("ab"))))
+    test_assert_word("changed", "1,1,1,1", hunks_text(dl_diff(letters("abc"), letters("axc"))))
+    test_assert_word("from nothing", "0,0,0,2", hunks_text(dl_diff(letters(""), letters("ab"))))
+    test_assert_word("two hunks", "0,1,0,0 3,0,2,1", hunks_text(dl_diff(letters("abcd"), letters("bcxd"))))
+}
+
+-- every diff rebuilds b and is minimal (LCS), over many small pairs
+task t2() -> void {
+    pilot mut seed = 12345
+    for each round in 0..400 {
+        pilot mut a: List<word> = []
+        pilot mut b: List<word> = []
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        pilot na = seed % 9
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        pilot nb = seed % 9
+        for each i in 0..na {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            a.push(word_from_int(seed % 3))
+        }
+        for each i in 0..nb {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            b.push(word_from_int(seed % 3))
+        }
+        pilot h = dl_diff(a, b)
+        pilot built = apply(a, b, h)
+        test_assert_word("rebuilds b (round " + word_from_int(round) + ")", b.join(","), built.join(","))
+        test_assert_int("minimal (round " + word_from_int(round) + ")", lcs_edits(a, b), edits(h))
+    }
+}
+
+-- lines, marks and hunk lookup
+task t3() -> void {
+    test_assert_int("final newline adds no line", 2, dl_lines("a\nb\n").length())
+    test_assert_word("crlf trimmed", "a|b", dl_lines("a\r\nb").join("|"))
+    test_assert_int("empty text, no lines", 0, dl_lines("").length())
+    pilot a = letters("abcdef")
+    pilot b = letters("aXcdNNf")
+    -- b vs a: b changed to X, e changed to NN
+    pilot h = dl_diff(a, b)
+    test_assert_word("marks", "0,2,0,0,2,2,0", word_marks(dl_marks(h, b.length())))
+    pilot h2 = dl_diff(letters("abc"), letters("ac"))
+    test_assert_word("deleted above c", "0,3", word_marks(dl_marks(h2, 2)))
+    pilot h3 = dl_diff(letters("abc"), letters("ab"))
+    test_assert_word("deleted at the end", "0,4", word_marks(dl_marks(h3, 2)))
+    pilot h4 = dl_diff(letters("ab"), letters("aXYb"))
+    test_assert_word("added", "0,1,1,0", word_marks(dl_marks(h4, 4)))
+    test_assert_int("hunk at the added line", 0, dl_hunk_at(h4, 2, 4))
+    test_assert_int("no hunk at a", 0 - 1, dl_hunk_at(h4, 0, 4))
+    test_assert_int("deletion hunk at the line below", 0, dl_hunk_at(h2, 1, 2))
+    test_assert_int("end deletion at the last line", 0, dl_hunk_at(h3, 1, 2))
+}
+
+task word_marks(m: List<int>) -> word {
+    pilot mut parts: List<word> = []
+    for each i in 0..m.length() { parts.push(word_from_int(m[i])) }
+    give back parts.join(",")
+}
+
+-- a big file with a few edits stays fast and exact
+task t4() -> void {
+    pilot mut a: List<word> = []
+    for each i in 0..20000 { a.push("line " + word_from_int(i)) }
+    pilot mut b: List<word> = []
+    for each i in 0..20000 {
+        if i == 100 { b.push("new") }
+        if i != 5000 { b.push(a[i]) }
+    }
+    b[15000] = "changed"
+    pilot t0 = time::now_ms()
+    pilot h = dl_diff(a, b)
+    pilot ms = time::now_ms() - t0
+    test_assert_word("three hunks", "100,0,100,1 5000,1,5001,0 15000,1,15000,1", hunks_text(h))
+    test_assert("fast (" + word_from_int(ms) + " ms)", ms < 2000)
+}
+
+task main() -> void {
+    t1()
+    t2()
+    t3()
+    t4()
+    say "diff tests passed"
+}
