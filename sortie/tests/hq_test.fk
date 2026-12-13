@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems, hq_forget_gone}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems, hq_forget_gone, hq_slashes}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -259,7 +259,26 @@ task t12() -> void {
     fs::delete(root)
 }
 
+-- \ separates folders only on Windows; on Linux it is part of a name
+task t13() -> void {
+    if hq_windows() {
+        test_assert_word("Windows separator", "C:/a/b.fk", hq_slashes("C:\\a\\b.fk"))
+    } else {
+        test_assert_word("kept on Linux", "/p/a\\b.fk", hq_slashes("/p/a\\b.fk"))
+        pilot mut lines: List<word> = []
+        lines.push("type error: bad (line 2)")
+        lines.push(" --> /p/a\\b.fk:2:1")
+        hq_set_problems(lines, "")
+        test_assert_int("one problem", 1, hq_problem_count())
+        hq_forget_problems("/p/a")
+        test_assert_int("a\\b.fk isn't inside a/", 1, hq_problem_count())
+        hq_forget_problems("/p/a\\b.fk")
+        test_assert_int("but is itself", 0, hq_problem_count())
+    }
+}
+
 task main() {
+    t13()
     t1()
     t2()
     t3()

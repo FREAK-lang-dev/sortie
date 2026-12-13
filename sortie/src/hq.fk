@@ -820,10 +820,17 @@ task hq_missing(p: word) -> bool {
     give back gone
 }
 
+-- p with \ read as a separator on Windows; elsewhere \ is a normal
+-- character of a file name ("a\b.fk").
+task hq_slashes(p: word) -> word {
+    if hq_windows() { give back p.replace("\\", "/") }
+    give back p
+}
+
 task hq_under(p: word, dir: word) -> bool {
     if p == "" or dir == "" { give back false }
-    pilot mut x = p.replace("\\", "/")
-    pilot mut y = dir.replace("\\", "/")
+    pilot mut x = hq_slashes(p)
+    pilot mut y = hq_slashes(dir)
     if hq_windows() {
         x = x.to_lower()
         y = y.to_lower()
@@ -838,8 +845,8 @@ task hq_pathless(msg: word) -> bool {
 
 task hq_same_path(a: word, b: word) -> bool {
     if a == "" or b == "" { give back false }
-    pilot x = a.replace("\\", "/")
-    pilot y = b.replace("\\", "/")
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
     if hq_windows() { give back x.to_lower() == y.to_lower() }
     give back x == y
 }

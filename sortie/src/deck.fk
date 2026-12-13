@@ -8,7 +8,7 @@
 -- the window polls it each frame (deck_poll), so a dialog never freezes
 -- Sortie.
 
-use self::hq::{hq_windows, hq_in_dir}
+use self::hq::{hq_windows, hq_in_dir, hq_slashes}
 use self::tree::{tree_join, tree_base, tree_kind_of, tree_gone}
 
 -- what the running helper is for
@@ -341,8 +341,8 @@ task deck_new_folder(path: word) -> word {
 
 -- True when b is a or inside it (a folder can't move into itself).
 task deck_inside(a: word, b: word) -> bool {
-    pilot x = a.replace("\\", "/")
-    pilot y = b.replace("\\", "/")
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
     if hq_windows() {
         pilot xl = x.to_lower()
         pilot yl = y.to_lower()
@@ -355,7 +355,7 @@ task deck_inside(a: word, b: word) -> bool {
 -- A change of letter case alone is allowed. Gives back "" or why not.
 task deck_move(from: word, to: word) -> word {
     if from == to { give back "" }
-    if deck_inside(from, to) and from.replace("\\", "/").to_lower() != to.replace("\\", "/").to_lower() { give back "A folder can't go inside itself." }
+    if deck_inside(from, to) and hq_slashes(from).to_lower() != hq_slashes(to).to_lower() { give back "A folder can't go inside itself." }
     pilot same_but_case = from.to_lower() == to.to_lower()
     if tree_kind_of(to) != 0 and not same_but_case { give back tree_base(to) + " already exists there." }
     pilot why = deck_make_dirs(deck_parent(to))

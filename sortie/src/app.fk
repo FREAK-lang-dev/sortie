@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
+use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
@@ -1429,8 +1429,8 @@ task canon_entry(p: word) -> word {
 }
 
 task same_path(a: word, b: word) -> bool {
-    pilot x = a.replace("\\", "/")
-    pilot y = b.replace("\\", "/")
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
     if hq_windows() { give back x.to_lower() == y.to_lower() }
     give back x == y
 }
@@ -3508,8 +3508,8 @@ task ask_box(kind: int, target: word, question: word) -> void {
 
 -- The project-relative form of a path ("src/main.fk").
 task rel_path(p: word) -> word {
-    pilot root = tree_root().replace("\\", "/")
-    pilot x = p.replace("\\", "/")
+    pilot root = hq_slashes(tree_root())
+    pilot x = hq_slashes(p)
     if root != "" and x.starts_with(root + "/") { give back x.substring(root.length() + 1, x.length() - root.length() - 1) }
     give back tree_base(p)
 }
@@ -3546,15 +3546,15 @@ task tree_reveal(path: word) -> void {
 task tabs_moved(from: word, from_canon: word, to: word) -> void {
     hq_forget_problems(from)
     hq_forget_problems(from_canon)
-    pilot f = from.replace("\\", "/")
-    pilot fc = from_canon.replace("\\", "/")
+    pilot f = hq_slashes(from)
+    pilot fc = hq_slashes(from_canon)
     for each i in 0..tb_path.length() {
         pilot p: word = tb_path[i]
         pilot c: word = tb_canon[i]
         if p == "" { continue }
         pilot mut rest = ""
-        if deck_inside(from, p) { rest = p.replace("\\", "/").substring(f.length(), p.length() - f.length()) }
-        else if fc != "" and c != "" and deck_inside(from_canon, c) { rest = c.replace("\\", "/").substring(fc.length(), c.length() - fc.length()) }
+        if deck_inside(from, p) { rest = hq_slashes(p).substring(f.length(), p.length() - f.length()) }
+        else if fc != "" and c != "" and deck_inside(from_canon, c) { rest = hq_slashes(c).substring(fc.length(), c.length() - fc.length()) }
         else { continue }
         pilot mut np = to + rest
         if hq_windows() { np = np.replace("/", "\\") }
