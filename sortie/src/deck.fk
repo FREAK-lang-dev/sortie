@@ -199,8 +199,7 @@ task deck_poll() -> bool {
     -- drop only the line end the helper adds (the Windows picker adds
     -- none); a path may begin or end with a space
     pilot mut picked = raw
-    if picked.ends_with("\n") { picked = picked.substring(0, picked.length() - 1) }
-    if picked.ends_with("\r") { picked = picked.substring(0, picked.length() - 1) }
+    if not hq_windows() and picked.ends_with("\n") { picked = picked.substring(0, picked.length() - 1) }
     dk_w[0] = picked
     pilot st = process::command_status(t)
     dk[3] = process::command_exit_code(t)
