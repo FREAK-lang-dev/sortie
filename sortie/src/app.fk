@@ -2939,12 +2939,12 @@ task pl_key(key: int) -> bool {
     if ap[35] == PL_FIND {
         -- Ctrl+X cuts the query, not the match it selected in the file;
         -- Ctrl+D would duplicate a file line under the bar
-        if key == 24 and ap[12] == 5 {
+        if key == 24 and ctrl() and ap[12] == 5 {
             clip_set(ap_w[10])
             ap_w[10] = ""
             give back true
         }
-        if key == 24 {
+        if key == 24 and ctrl() {
             clip_set(pl_text())
             ap_w[3] = ""
             ap[44] = 0
