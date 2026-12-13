@@ -1285,12 +1285,18 @@ task paint_editor() -> void {
     }
 }
 
+-- The release shown on the welcome screen. Keep it equal to `version` in
+-- sortie/hangar.toml: the pack scripts name the zip and tarball from that.
+task sortie_version() -> word {
+    give back "0.1.0"
+}
+
 task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot cx = x0 + w / 2
     pilot cy = y0 + h / 2 - 60
     pilot title = "SORTIE"
     sumi_text_snapped(cx - sumi_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
-    pilot sub = "FREAK IDE  -  developer preview"
+    pilot sub = "FREAK IDE  -  " + sortie_version() + " developer preview"
     sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
     pilot mut y = cy + 72
     pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "Open folder", "Ctrl+O", "Go to file", "Ctrl+P", "Find", "Ctrl+F", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
