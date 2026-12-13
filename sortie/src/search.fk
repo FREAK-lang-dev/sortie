@@ -39,6 +39,7 @@ task sr_clear() -> void {
 task sr_hit_count() -> int { give back sr_path.length() }
 task sr_file_count() -> int { give back sr_meta[0] }
 task sr_cut_short() -> bool { give back sr_meta[1] == 1 }
+task sr_max_hits() -> int { give back SR_MAX_HITS }
 task sr_hit_path(i: int) -> word { give back sr_path[i] }
 task sr_hit_line(i: int) -> int { give back sr_line[i] }
 task sr_hit_col(i: int) -> int { give back sr_col[i] }
@@ -137,6 +138,51 @@ task sr_scan_regex(path: word, text: word) -> bool {
         }
     }
     if found { sr_meta[0] = sr_meta[0] + 1 }
+    give back true
+}
+
+-- Every hit of q in text as [line, column, length, ...], found the way
+-- sr_scan finds them (no hit limit).
+task sr_hits_of(text: word, q: word, fold: bool) -> List<int> {
+    pilot mut out: List<int> = []
+    if q == "" { give back out }
+    pilot lines = text.split("\n")
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        if sr_meta[3] == 1 {
+            pilot spans = sr_spans(line)
+            pilot mut k = 0
+            repeat while k < spans.length() {
+                out.push(i)
+                out.push(spans[k])
+                out.push(spans[k + 1] - spans[k])
+                k += 2
+            }
+        } else {
+            pilot mut at = scout_find_from(line, q, 0, fold)
+            repeat while at >= 0 {
+                out.push(i)
+                out.push(at)
+                out.push(q.length())
+                at = scout_find_from(line, q, at + 1, fold)
+            }
+        }
+    }
+    give back out
+}
+
+-- True when text still has exactly the hits the last scan found for the
+-- file whose first hit is `first` (same lines, columns and lengths), so a
+-- replace confirmed from those results changes nothing else.
+task sr_still_same(first: int, text: word, q: word, fold: bool) -> bool {
+    pilot now = sr_hits_of(text, q, fold)
+    pilot n = sr_hits_in(first)
+    if now.length() != n * 3 { give back false }
+    for each k in 0..n {
+        pilot h = first + k
+        if now[k * 3] != sr_line[h] or now[k * 3 + 1] != sr_col[h] or now[k * 3 + 2] != sr_len[h] { give back false }
+    }
     give back true
 }
 
