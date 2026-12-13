@@ -1459,6 +1459,7 @@ fixed pilot PROB_H = 24
 fixed pilot K_F5 = 54
 fixed pilot K_F7 = 56
 fixed pilot K_F3 = 52
+fixed pilot K_F8 = 57
 fixed pilot C_ERR = 0xFF5F7A
 fixed pilot C_WARN = 0xF9C97C
 fixed pilot C_OK = 0x7FD99A
@@ -1638,6 +1639,10 @@ task key_global(key: int) -> bool {
     }
     if key == K_F12 {
         goto_definition()
+        give back true
+    }
+    if key == K_F8 {
+        next_problem(not s)
         give back true
     }
     if key == K_F3 {
@@ -1823,6 +1828,70 @@ task goto_problem(i: int) -> void {
     center_on(line)
     ap[12] = 0
     touched()
+}
+
+-- The problem of a file with the lowest line (first) or highest line (not first).
+task problem_edge(path: word, first: bool) -> int {
+    pilot mut best = 0 - 1
+    for each i in 0..hq_problem_count() {
+        if hq_problem_path(i) != "" and same_path(hq_problem_path(i), path) {
+            pilot l = hq_problem_line(i)
+            if best < 0 { best = i }
+            else if first and l < hq_problem_line(best) { best = i }
+            else if not first and l > hq_problem_line(best) { best = i }
+        }
+    }
+    give back best
+}
+
+-- F8 / Shift+F8: the next (previous) problem after (before) the caret in
+-- this file, then the first (last) one of the next (previous) file in the
+-- problems list, wrapping around.
+task next_problem(forward: bool) -> void {
+    pilot n = hq_problem_count()
+    if n == 0 {
+        status("No problems")
+        give back
+    }
+    pilot mut mine = ""
+    pilot mut cur = 0
+    if ap[1] >= 0 {
+        mine = tb_canon[ap[1]]
+        cur = sh_cursor_line() + 1
+    }
+    pilot mut best = 0 - 1
+    pilot mut anchor = 0 - 1
+    if not forward { anchor = n }
+    for each i in 0..n {
+        pilot p = hq_problem_path(i)
+        if mine != "" and p != "" and same_path(p, mine) {
+            pilot l = hq_problem_line(i)
+            if forward and l > cur and (best < 0 or l < hq_problem_line(best)) { best = i }
+            if not forward and l < cur and (best < 0 or l > hq_problem_line(best)) { best = i }
+            if forward { anchor = i }
+            else if anchor == n { anchor = i }
+        }
+    }
+    if best < 0 {
+        for each k in 0..n {
+            if best < 0 {
+                pilot mut j = anchor + k + 1
+                if not forward { j = anchor - k - 1 }
+                if j >= n { j = j - n }
+                if j < 0 { j = j + n }
+                pilot p = hq_problem_path(j)
+                if p != "" and (mine == "" or not same_path(p, mine)) { best = problem_edge(p, forward) }
+            }
+        }
+    }
+    -- only this file has problems: wrap around inside it
+    if best < 0 and mine != "" { best = problem_edge(mine, forward) }
+    if best < 0 {
+        status("No problems in files")
+        give back
+    }
+    goto_problem(best)
+    status(hq_problem_msg(best))
 }
 
 task press_panel(x: int, y: int) -> void {
@@ -3552,7 +3621,7 @@ task menu_items(m: int) -> List<word> {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
     }
     if m == 4 {
-        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_def|Go to Definition|F12", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
+        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
         give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
@@ -4360,6 +4429,8 @@ task do_action(act: word) -> void {
     else if act == "goto_file" { pl_open(PL_FILES) }
     else if act == "goto_line" { pl_open(PL_LINE) }
     else if act == "goto_def" { goto_definition() }
+    else if act == "next_problem" { next_problem(true) }
+    else if act == "prev_problem" { next_problem(false) }
     else if act == "next_tab" {
         pilot n = tb_path.length()
         if n > 1 { activate((ap[1] + 1) % n) }
