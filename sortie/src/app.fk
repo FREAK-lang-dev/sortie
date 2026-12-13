@@ -12,6 +12,7 @@ use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, s
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -416,6 +417,7 @@ task close_tab(i: int) -> void {
     pilot was_active = i == ap[1]
     if was_active { ap[1] = 0 - 1 }
     sh_forget(tb_id[i])
+    fold_forget(tb_id[i])
     drop_w(tb_path, i)
     drop_w(tb_name, i)
     drop_w(tb_text, i)
@@ -582,12 +584,101 @@ task set_mod(bit: int, down: bool) -> void {
 }
 
 -- Scrolls so line sits a third of the way down, when it's out of view.
+-- ── folding ──
+
+-- Brings the fold tables up to date for the open tab; a caret that ended
+-- up inside a folded block (an undo, a find, a paste) opens it.
+task sync_folds() -> void {
+    if ap[1] < 0 { give back }
+    pilot tab = tb_id[ap[1]]
+    fold_sync(tab, tab_is_freak())
+    if fold_count(tab) == 0 { give back }
+    pilot mut opened = false
+    for each k in 0..sh_caret_count() {
+        pilot c = sh_caret(k)
+        if fold_hidden(c[0]) and fold_reveal(tab, c[0]) { opened = true }
+    }
+    if opened { fold_sync(tab, tab_is_freak()) }
+}
+
+-- The fold arrow in the gutter: always on a folded line, on others while
+-- the mouse is over the gutter.
+task paint_fold_mark(tab: int, line: int, x: int, y: int) -> void {
+    if fold_end(line) < 0 { give back }
+    pilot folded = fold_is_folded(tab, line)
+    pilot over = ap[20] >= ed_x() and ap[20] < ed_x() + gutter_w() and ap[21] >= ed_y()
+    if not folded and not over { give back }
+    pilot mut c = C_DIM
+    if folded { c = C_ACCENT }
+    pilot cy = y + LH / 2
+    if folded {
+        -- pointing right
+        ln(x + 4, cy - 4, x + 8, cy, 22, c)
+        ln(x + 8, cy, x + 4, cy + 4, 22, c)
+    } else {
+        -- pointing down
+        ln(x + 2, cy - 2, x + 6, cy + 2, 22, c)
+        ln(x + 6, cy + 2, x + 10, cy - 2, 22, c)
+    }
+}
+
+-- After folding: a caret on a line the new fold hides goes to the end of
+-- the fold's first line (other carets are dropped), so the fold stays.
+task caret_out_of_folds() -> void {
+    pilot tab = tb_id[ap[1]]
+    fold_sync(tab, tab_is_freak())
+    pilot cl = sh_cursor_line()
+    if fold_hidden(cl) {
+        pilot r = fold_line_at(fold_row_of(cl))
+        sh_set_cursor(r, sh_line(r).length(), false)
+    } else if sh_caret_count() > 1 {
+        pilot mut hidden = false
+        for each k in 1..sh_caret_count() {
+            if fold_hidden(sh_caret(k)[0]) { hidden = true }
+        }
+        if hidden { sh_single() }
+    }
+    sync_folds()
+}
+
+-- Ctrl+K Ctrl+L (or a click on the arrow): folds or unfolds at line.
+task toggle_fold_at(line: int) -> void {
+    if ap[1] < 0 { give back }
+    pilot s = fold_toggle(tb_id[ap[1]], line)
+    if s < 0 {
+        status("No block to fold here.")
+        give back
+    }
+    caret_out_of_folds()
+    sumi_redraw()
+}
+
 task center_on(line: int) -> void {
-    pilot y = line * LH
+    -- a jump into a folded block opens it
+    if ap[1] >= 0 and fold_reveal(tb_id[ap[1]], line) { sync_folds() }
+    pilot y = fold_row_of(line) * LH
     if y < ap[4] or y + LH > ap[4] + ed_h() {
         ap[4] = y - ed_h() / 3
         if ap[4] < 0 { ap[4] = 0 }
     }
+}
+
+-- Up/Down (d rows, negative is up): folded blocks count as one row, so the
+-- caret steps over them instead of into them.
+task move_rows(d: int, extend: bool) -> void {
+    pilot cl = sh_cursor_line()
+    if ap[1] < 0 or fold_count(tb_id[ap[1]]) == 0 or sh_caret_count() > 1 {
+        if d < 0 { sh_move(3, 0 - d, extend) } else { sh_move(4, d, extend) }
+        give back
+    }
+    pilot mut r = fold_row_of(cl) + d
+    if r < 0 { r = 0 }
+    if r > fold_rows() - 1 { r = fold_rows() - 1 }
+    pilot t = fold_line_at(r)
+    if t < cl { sh_move(3, cl - t, extend) }
+    else if t > cl { sh_move(4, t - cl, extend) }
+    else if d < 0 { sh_move(3, 1, extend) }
+    else { sh_move(6, 1, extend) }
 }
 
 task touched() -> void {
@@ -597,8 +688,10 @@ task touched() -> void {
 
 -- Buffer position under a window point: [line, col].
 task pos_at(x: int, y: int) -> List<int> {
-    pilot mut line = (y - ed_y() + ap[4]) / LH
-    if y < ed_y() { line = (ap[4] - 1) / LH }
+    pilot mut row = (y - ed_y() + ap[4]) / LH
+    if y < ed_y() { row = (ap[4] - 1) / LH }
+    if row < 0 { row = 0 }
+    pilot mut line = fold_line_at(row)
     if line < 0 { line = 0 }
     if line >= sh_line_count() { line = sh_line_count() - 1 }
     pilot cw = cell_w()
@@ -637,22 +730,22 @@ task key_editor(key: int) -> void {
             ap[4] = ap[4] - LH
             give back
         }
-        sh_move(3, 1, s)
+        move_rows(0 - 1, s)
     } else if key == K_DOWN {
         if c {
             ap[4] = ap[4] + LH
             give back
         }
-        sh_move(4, 1, s)
+        move_rows(1, s)
     } else if key == K_HOME {
         if c { sh_move(7, 1, s) } else { sh_move(5, 1, s) }
     } else if key == K_END {
         if c { sh_move(8, 1, s) } else { sh_move(6, 1, s) }
     } else if key == K_PAGE_UP {
-        sh_move(3, page_lines(), s)
+        move_rows(0 - page_lines(), s)
         ap[4] = ap[4] - page_lines() * LH
     } else if key == K_PAGE_DOWN {
-        sh_move(4, page_lines(), s)
+        move_rows(page_lines(), s)
         ap[4] = ap[4] + page_lines() * LH
     } else if key == K_ENTER {
         sh_newline()
@@ -896,6 +989,12 @@ task click_editor(x: int, y: int) -> void {
         touched()
         give back
     }
+    -- the fold arrow at the gutter's right edge
+    if x >= ed_x() + gutter_w() - 18 and x < ed_x() + gutter_w() - 2 and fold_end(p[0]) >= 0 {
+        toggle_fold_at(p[0])
+        ap[9] = 0
+        give back
+    }
     if x < text_x() or ap[9] >= 3 {
         -- gutter click or triple click: the whole line
         sh_set_cursor(p[0], 0, false)
@@ -1132,8 +1231,9 @@ task handle_events() -> void {
 
 -- Keeps the scroll inside the document and the caret in view.
 task settle_scroll() -> void {
+    sync_folds()
     if ap[15] == 1 and ap[1] >= 0 {
-        pilot cy = sh_cursor_line() * LH
+        pilot cy = fold_row_of(sh_cursor_line()) * LH
         if cy < ap[4] { ap[4] = cy }
         if cy + LH > ap[4] + ed_h() { ap[4] = cy + LH - ed_h() }
         pilot cx = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) * cell_w()
@@ -1142,7 +1242,7 @@ task settle_scroll() -> void {
         if cx > ap[5] + tw { ap[5] = cx - tw + 8 * cell_w() }
     }
     ap[15] = 0
-    pilot max_y = (sh_line_count() - 1) * LH
+    pilot max_y = (fold_rows() - 1) * LH
     if ap[4] > max_y { ap[4] = max_y }
     if ap[4] < 0 { ap[4] = 0 }
     if ap[5] < 0 { ap[5] = 0 }
@@ -1576,6 +1676,7 @@ task paint_editor() -> void {
     pilot mut first = ap[4] / LH - 1
     if first < 0 { first = 0 }
     pilot last = (ap[4] + h) / LH + 2
+    pilot tab_id = tb_id[ap[1]]
     pilot cl = sh_cursor_line()
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
@@ -1602,9 +1703,10 @@ task paint_editor() -> void {
     -- Everything between the clip and the unclip is the scroll layer's
     -- content: sumi moves it with ui::move_pixels, so no nested clips here
     -- (text is kept out of the gutter by painting the gutter after it).
-    pilot mut i = first
-    repeat while i <= last and i < sh_line_count() {
-        pilot y = y0 + i * LH - ap[4]
+    pilot mut row = first
+    repeat while row <= last and row < fold_rows() {
+        pilot i = fold_line_at(row)
+        pilot y = y0 + row * LH - ap[4]
         pilot line = sh_line(i)
         pilot mut row_bg = C_EDITOR
         if i == cl and not has_sel {
@@ -1633,6 +1735,14 @@ task paint_editor() -> void {
         paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
+        -- a folded block: a box where its lines are, then its closing line
+        if fold_is_folded(tab_id, i) {
+            pilot fx = tx + (sh_cells(line, line.length()) + 1) * cw
+            sumi_rect(fx, y + 3, 3 * cw + 6, LH - 6, 3, C_BORDER, 255)
+            sumi_text_snapped(fx + 3, y + 15, "...", FS, MONO, C_DIM, 255)
+            pilot close = sh_line(fold_end(i)).trim()
+            if close != "" { paint_code_line(close, fx + 3 * cw + 12, y + 15, freak) }
+        }
         pilot sev = problem_sev_at(marks, i)
         if sev > 0 {
             pilot mut sc = C_ERR
@@ -1651,24 +1761,25 @@ task paint_editor() -> void {
         pilot mut nc = C_FAINT
         if i == cl { nc = C_TEXT }
         sumi_text_snapped(nx, y + 15, num, FS, MONO, nc, 255)
-        i += 1
+        paint_fold_mark(tab_id, i, x0 + gw - 16, y)
+        row += 1
     }
     -- caret
     pilot blink = ((now() - ap[11]) / 530) % 2 == 0
     if blink and ap[12] == 0 {
         pilot cx = tx + sh_cells(sh_line(cl), sh_cursor_col()) * cw
-        pilot cy = y0 + cl * LH - ap[4]
+        pilot cy = y0 + fold_row_of(cl) * LH - ap[4]
         if cx >= x0 + gw - 1 { sumi_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
         for each k in 1..sh_caret_count() {
             pilot c = sh_caret(k)
             pilot kx = tx + sh_cells(sh_line(c[0]), c[1]) * cw
-            pilot ky = y0 + c[0] * LH - ap[4]
+            pilot ky = y0 + fold_row_of(c[0]) * LH - ap[4]
             if kx >= x0 + gw - 1 and ky + LH >= y0 and ky < y0 + h { sumi_rect(kx, ky + 1, 2, LH - 2, 0, C_ACCENT, 255) }
         }
     }
     sumi_unclip()
     -- scroll thumb (outside the layer: it stays put while the text moves)
-    pilot total = sh_line_count() * LH + h - LH
+    pilot total = fold_rows() * LH + h - LH
     if total > h {
         pilot th = h * h / total + 16
         pilot ty = y0 + (h - th) * ap[4] / (total - h)
@@ -4173,13 +4284,13 @@ task paint_completion() -> void {
     pilot p = typed_prefix()
     pilot col_cells = sh_cells(sh_line(l), sh_cursor_col() - p.length())
     pilot mut x = text_x() - ap[5] + col_cells * cw - 8
-    pilot mut y = ed_y() + (l + 1) * LH - ap[4] + 2
+    pilot mut y = ed_y() + (fold_row_of(l) + 1) * LH - ap[4] + 2
     pilot n = cp_name.length()
     pilot h = n * CP_ROW_H + 8
     pilot w = 520
     if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
     if x < ed_x() { x = ed_x() }
-    if y + h > ed_y() + ed_h() { y = ed_y() + l * LH - ap[4] - h - 2 }
+    if y + h > ed_y() + ed_h() { y = ed_y() + fold_row_of(l) * LH - ap[4] - h - 2 }
     sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
     sumi_rect(x, y, w, h, 6, C_SIDE, 255)
     sumi_clip(x, y, w, h)
@@ -4316,9 +4427,9 @@ task paint_hover() -> void {
     if w > 720 { w = 720 }
     pilot h = rows.length() * 20 + 12
     pilot mut x = mx + 8
-    pilot mut y = ed_y() + (p[0] + 1) * LH - ap[4] + 2
+    pilot mut y = ed_y() + (fold_row_of(p[0]) + 1) * LH - ap[4] + 2
     if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
-    if y + h > ap[25] - STATUS_H { y = ed_y() + p[0] * LH - ap[4] - h - 2 }
+    if y + h > ap[25] - STATUS_H { y = ed_y() + fold_row_of(p[0]) * LH - ap[4] - h - 2 }
     sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
     sumi_rect(x, y, w, h, 6, C_SIDE, 255)
     sumi_clip(x, y, w, h)
@@ -4400,7 +4511,7 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
+        give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
@@ -4426,7 +4537,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -5240,6 +5351,17 @@ task do_action(act: word) -> void {
         add_caret_line(act == "caret_above")
         touched()
     }
+    else if act == "fold" { toggle_fold_at(sh_cursor_line()) }
+    else if act == "fold_all" {
+        fold_all(tb_id[ap[1]])
+        caret_out_of_folds()
+        touched()
+    }
+    else if act == "unfold_all" {
+        unfold_all(tb_id[ap[1]])
+        sync_folds()
+        touched()
+    }
     else if act == "next_match" {
         add_next_match()
         touched()
@@ -5647,6 +5769,13 @@ task file_key(key: int) -> bool {
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
             else if key == 6 { do_action("close_folder") }
+            else if (key == 12 or key == 27 or key == 10) and editor_has_focus() {
+                -- folding: Ctrl+K Ctrl+L at the caret, Ctrl+K Ctrl+0 all,
+                -- Ctrl+K Ctrl+J unfold all
+                if key == 12 { do_action("fold") }
+                else if key == 27 { do_action("fold_all") }
+                else { do_action("unfold_all") }
+            }
             else if key == 3 or key == 21 {
                 -- (un)commenting is for the editor: not from a search
                 -- field, the explorer or a bar
@@ -5654,7 +5783,7 @@ task file_key(key: int) -> bool {
                     if key == 3 { comment_lines(1) } else { comment_lines(2) }
                 }
             }
-            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C or Ctrl+K Ctrl+U).") }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C, Ctrl+K Ctrl+U or Ctrl+K Ctrl+L).") }
             give back true
         }
     }
