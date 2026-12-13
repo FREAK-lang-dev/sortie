@@ -5,7 +5,7 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
@@ -680,6 +680,8 @@ task move_rows(d: int, extend: bool) -> void {
     pilot cl = sh_cursor_line()
     if ap[1] < 0 or fold_count(tb_id[ap[1]]) == 0 or sh_caret_count() > 1 {
         if d < 0 { sh_move(3, 0 - d, extend) } else { sh_move(4, d, extend) }
+        -- more carets move line by line; any that end up in a fold step out
+        carets_around_folds(d > 0, true, extend)
         give back
     }
     pilot mut r = fold_row_of(cl) + d
@@ -690,6 +692,36 @@ task move_rows(d: int, extend: bool) -> void {
     else if t > cl { sh_move(4, t - cl, extend) }
     else if d < 0 { sh_move(3, 1, extend) }
     else { sh_move(6, 1, extend) }
+}
+
+-- After an arrow key: a caret that landed on a line a fold hides steps
+-- out of the fold instead of opening it. Going forward it goes to the next
+-- shown line, going back to the fold's first line (up and down keep the
+-- column as far as the line allows; left and right go to the line's start
+-- or end).
+task carets_around_folds(forward: bool, vertical: bool, extend: bool) -> void {
+    if ap[1] < 0 or fold_count(tb_id[ap[1]]) == 0 { give back }
+    fold_sync(tb_id[ap[1]], tab_is_freak())
+    pilot n = sh_line_count()
+    pilot mut moved = false
+    for each k in 0..sh_caret_count() {
+        pilot c = sh_caret(k)
+        if fold_hidden(c[0]) {
+            pilot row = fold_row_of(c[0])
+            pilot head = fold_line_at(row)
+            pilot next = fold_line_at(row + 1)
+            pilot mut line = head
+            pilot mut col = sh_line(head).length()
+            if forward and next < n {
+                line = next
+                col = 0
+            }
+            if vertical and c[1] < sh_line(line).length() { col = c[1] }
+            sh_put_caret(k, line, col, extend)
+            moved = true
+        }
+    }
+    if moved { sh_merge_carets() }
 }
 
 task touched() -> void {
@@ -734,8 +766,10 @@ task key_editor(key: int) -> void {
     }
     if key == K_LEFT {
         if c { sh_move(9, 1, s) } else { sh_move(1, 1, s) }
+        carets_around_folds(false, false, s)
     } else if key == K_RIGHT {
         if c { sh_move(10, 1, s) } else { sh_move(2, 1, s) }
+        carets_around_folds(true, false, s)
     } else if key == K_UP {
         if c {
             ap[4] = ap[4] - LH

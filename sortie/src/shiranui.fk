@@ -634,6 +634,27 @@ task sh_caret(i: int) -> List<int> {
     give back [sh_more[k], sh_more[k + 1], sh_more[k + 2], sh_more[k + 3]]
 }
 
+-- Moves caret i (0 = the main one) to (line, col); extend keeps where its
+-- selection started.
+task sh_put_caret(i: int, line: int, col: int, extend: bool) -> void {
+    if i == 0 {
+        sh_cur[0] = line
+        sh_cur[1] = col
+        if not extend {
+            sh_cur[2] = line
+            sh_cur[3] = col
+        }
+        give back
+    }
+    pilot k = (i - 1) * 5
+    sh_more[k] = line
+    sh_more[k + 1] = col
+    if not extend {
+        sh_more[k + 2] = line
+        sh_more[k + 3] = col
+    }
+}
+
 -- Back to the main caret only.
 task sh_single() -> void { sh_more.clear() }
 
