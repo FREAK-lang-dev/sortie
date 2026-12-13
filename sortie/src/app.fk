@@ -906,8 +906,12 @@ fixed pilot MAX_CARETS = 1000
 -- one, at the same screen column.
 task add_caret_line(up: bool) -> void {
     pilot l = sh_cursor_line()
-    pilot mut t = l + 1
-    if up { t = l - 1 }
+    -- by shown rows: a folded block is one row, not lines to land in
+    if ap[1] >= 0 { fold_sync(tb_id[ap[1]], tab_is_freak()) }
+    pilot mut r = fold_row_of(l) + 1
+    if up { r = fold_row_of(l) - 1 }
+    if r < 0 or r >= fold_rows() { give back }
+    pilot t = fold_line_at(r)
     if t < 0 or t >= sh_line_count() { give back }
     if sh_caret_count() >= MAX_CARETS { give back }
     pilot cells = sh_cells(sh_line(l), sh_cursor_col())
