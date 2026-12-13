@@ -774,6 +774,14 @@ task key_editor(key: int) -> void {
     touched()
 }
 
+-- The text every caret selects, joined, when there is more than one caret
+-- and any of them selects something; "" means copy and cut work on the
+-- main caret like with one caret (its selection or its line).
+task multi_selected_text() -> word {
+    if sh_caret_count() < 2 { give back "" }
+    give back sh_all_selected_text()
+}
+
 -- Ctrl shortcuts. Letters are 1..26.
 task key_command(key: int) -> bool {
     pilot s = shift()
@@ -805,12 +813,14 @@ task key_command(key: int) -> bool {
     if key == 1 {
         sh_select_all()
     } else if key == 3 {
-        if sh_caret_count() > 1 { clip_set(sh_all_selected_text()) }
+        pilot multi = multi_selected_text()
+        if multi != "" { clip_set(multi) }
         else if sh_has_selection() { clip_set(sh_selected_text()) }
         else { clip_set(sh_line(sh_cursor_line()) + "\n") }
     } else if key == 24 {
-        if sh_caret_count() > 1 {
-            clip_set(sh_all_selected_text())
+        pilot multi = multi_selected_text()
+        if multi != "" {
+            clip_set(multi)
             sh_cut_selections()
         } else if sh_has_selection() {
             clip_set(sh_selected_text())
