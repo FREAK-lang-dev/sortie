@@ -128,6 +128,9 @@ pilot mut tb_crlf: List<int> = []
 -- "size:modified ms" of the file when it was opened, saved or reloaded;
 -- "" for untitled tabs, "gone" once it was deleted on disk
 pilot mut tb_stamp: List<word> = []
+-- 1 when the file changed on disk while the tab had unsaved changes:
+-- auto save leaves it alone until the user saves it (or it reloads)
+pilot mut tb_clash: List<int> = []
 -- canonical paths, to match freak's file names
 pilot mut tb_canon: List<word> = []
 -- where each tab was painted last frame: x0, x1 per tab
@@ -231,7 +234,7 @@ task stash() -> void {
 -- text file): auto_save = focus saves a named file first. Not part of
 -- stash(), which also runs when nothing is left (saving the session).
 task leave_tab() -> void {
-    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and prefs_get("auto_save") == "focus" { save_active() }
+    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and tb_clash[ap[1]] == 0 and prefs_get("auto_save") == "focus" { save_active() }
 }
 
 task activate(i: int) -> void {
@@ -294,6 +297,7 @@ task sortie_open_file(path: word) -> bool {
     if text.contains("\r\n") { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push(canon(path))
     tb_stamp.push(disk_stamp(tb_canon[tb_canon.length() - 1]))
+    tb_clash.push(0)
     sh_load(text, id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -321,6 +325,7 @@ task save_active() -> void {
         sh_mark_saved()
         tb_dirty[a] = 0
         tb_stamp[a] = disk_stamp(tb_canon[a])
+        tb_clash[a] = 0
         status("Saved " + tb_name[a])
         pilot was_prefs = prefs_saved(path)
         check_file(path)
@@ -368,14 +373,16 @@ task watch_disk() -> void {
 task disk_changed(i: int, st: word) -> void {
     if st == "gone" {
         tb_stamp[i] = st
-        status(tb_name[i] + " was deleted outside Sortie; Save writes it again")
+        tb_clash[i] = 1
+        status(tb_name[i] + " was deleted outside Sortie; Save writes it again (auto save won't)")
         give back
     }
     pilot mut dirty = tb_dirty[i] == 1
     if i == ap[1] { dirty = sh_dirty() }
     if dirty {
         tb_stamp[i] = st
-        status(tb_name[i] + " changed outside Sortie; your unsaved changes are kept (Saving overwrites the other version)")
+        tb_clash[i] = 1
+        status(tb_name[i] + " changed outside Sortie; your unsaved changes are kept (Saving overwrites the other version; auto save won't)")
         give back
     }
     pilot t = fs::read_ticket(tb_canon[i])
@@ -387,6 +394,7 @@ task disk_changed(i: int, st: word) -> void {
     pilot raw = fs::result_word(t)
     fs::result_release(t)
     tb_stamp[i] = st
+    tb_clash[i] = 0
     if raw.contains("\r\n") { tb_crlf[i] = 1 } else { tb_crlf[i] = 0 }
     pilot text = raw.replace("\r\n", "\n").replace("\r", "\n")
     if i == ap[1] {
@@ -437,6 +445,7 @@ task close_tab(i: int) -> void {
     drop_i(tb_crlf, i)
     drop_w(tb_canon, i)
     drop_w(tb_stamp, i)
+    drop_i(tb_clash, i)
     if was_active {
         pilot mut next = i
         if next >= tb_path.length() { next = tb_path.length() - 1 }
@@ -2018,10 +2027,13 @@ task project_of(path: word) -> word {
 
 -- Writes every tab with unsaved changes. Gives back "" when all were
 -- written, else why the first that failed wasn't (it stays unsaved).
-task save_all() -> word {
+-- Auto save (auto) skips files that changed on disk since (tb_clash).
+task save_all(auto: bool) -> word {
     pilot mut failed = ""
     for each i in 0..tb_path.length() {
-        if i == ap[1] {
+        if auto and tb_clash[i] == 1 {
+            -- the user decides about the other version
+        } else if i == ap[1] {
             -- new tabs with no file stay as they are (Save As names them)
             if sh_dirty() and tb_path[i] != "" {
                 save_active()
@@ -2034,6 +2046,7 @@ task save_all() -> word {
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
                 tb_stamp[i] = disk_stamp(tb_canon[i])
+                tb_clash[i] = 0
                 pilot was_prefs = prefs_saved(tb_path[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
@@ -2049,7 +2062,7 @@ task save_all() -> word {
 -- hangar.toml folder above the active file (or the explorer's folder); a
 -- lone .fk file runs on its own.
 task start_job(kind: int) -> void {
-    pilot unsaved = save_all()
+    pilot unsaved = save_all(false)
     if unsaved != "" {
         status(unsaved + ", so nothing was started.")
         give back
@@ -3244,10 +3257,10 @@ task auto_save_tick() -> void {
     for each i in 0..tb_path.length() {
         pilot mut dirty = tb_dirty[i] == 1
         if i == ap[1] { dirty = sh_dirty() }
-        if dirty and tb_path[i] != "" { waiting = true }
+        if dirty and tb_path[i] != "" and tb_clash[i] == 0 { waiting = true }
     }
     if not waiting { give back }
-    pilot why = save_all()
+    pilot why = save_all(true)
     if why != "" { status(why) }
     -- a failed save tries again after another delay, not every frame
     ap[69] = now()
@@ -5148,6 +5161,7 @@ task save_to(path: word) -> bool {
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
     tb_stamp[a] = disk_stamp(tb_canon[a])
+    tb_clash[a] = 0
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
@@ -5185,6 +5199,7 @@ task new_text_file() -> void {
     if hq_windows() { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push("")
     tb_stamp.push("")
+    tb_clash.push(0)
     sh_load("", id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -5427,7 +5442,7 @@ task do_action(act: word) -> void {
     else if act == "save" { save_active() }
     else if act == "save_as" { ask_save_as() }
     else if act == "save_all" {
-        pilot why = save_all()
+        pilot why = save_all(false)
         pilot left = untitled_unsaved()
         if why != "" { status(why) }
         else if left > 0 { status("Saved files; " + word_from_int(left) + " untitled tab(s) still need Save As (Ctrl+Shift+S).") }
@@ -5611,7 +5626,7 @@ task untitled_unsaved() -> int {
 }
 
 task close_folder() -> void {
-    pilot why = save_all()
+    pilot why = save_all(false)
     if why != "" {
         status(why + ", so the folder stays open.")
         give back
