@@ -321,7 +321,7 @@ task save_active() -> void {
         tb_dirty[a] = 0
         tb_stamp[a] = disk_stamp(tb_canon[a])
         status("Saved " + tb_name[a])
-        prefs_saved(path)
+        pilot was_prefs = prefs_saved(path)
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     } else {
@@ -1992,7 +1992,7 @@ task save_all() -> word {
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
                 tb_stamp[i] = disk_stamp(tb_canon[i])
-                prefs_saved(tb_path[i])
+                pilot was_prefs = prefs_saved(tb_path[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -3120,12 +3120,14 @@ task load_prefs() -> void {
     }
 }
 
-task prefs_saved(path: word) -> void {
+-- Reloads the settings when `path` is settings.txt (true then).
+task prefs_saved(path: word) -> bool {
     pilot sp = settings_path()
     -- by real path, so a link or another spelling of the folder counts too
-    if sp == "" or not same_path(canon(path), canon(sp)) { give back }
+    if sp == "" or not same_path(canon(path), canon(sp)) { give back false }
     load_prefs()
     if prefs_error_count() == 0 { status("Settings applied") }
+    give back true
 }
 
 task open_settings() -> void {
@@ -5100,12 +5102,18 @@ task save_to(path: word) -> bool {
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
     tb_stamp[a] = disk_stamp(tb_canon[a])
-    prefs_saved(path)
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
-    if written { status("Saved " + tb_name[a]) }
-    else { status("Saved " + tb_name[a] + ", but its folder couldn't be synced (" + why + "); it may not survive a crash yet.") }
+    -- after the save message, so a settings.txt mistake stays on show
+    if written {
+        status("Saved " + tb_name[a])
+        pilot was_prefs = prefs_saved(path)
+    } else {
+        pilot mut msg = "Saved " + tb_name[a] + ", but its folder couldn't be synced (" + why + "); it may not survive a crash yet."
+        if prefs_saved(path) and prefs_error_count() > 0 { msg = msg + " settings.txt " + prefs_error(0) }
+        status(msg)
+    }
     check_file(path)
     if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     refresh_tree()
