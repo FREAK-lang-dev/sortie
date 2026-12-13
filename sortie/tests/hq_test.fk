@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -194,6 +194,30 @@ task t10() -> void {
     test_assert("stopped", not hq_term_live())
 }
 
+-- a deleted or moved file (or folder) takes its problems with it
+task t11() -> void {
+    pilot mut lines: List<word> = []
+    lines.push("type error: bad a (line 2)")
+    lines.push(" --> /p/src/a.fk:2:1")
+    lines.push("type error: bad ab (line 3)")
+    lines.push(" --> /p/src/ab.fk:3:1")
+    lines.push("type error: bad b (line 4)")
+    lines.push(" --> /p/lib/b.fk:4:1")
+    hq_set_problems(lines, "")
+    pilot mut pkg: List<word> = []
+    pkg.push("Package binding error: selected source is not declared")
+    hq_merge_problems("/p/lib/c.fk", pkg, "/p")
+    test_assert_int("four problems", 4, hq_problem_count())
+    hq_forget_problems("/p/src/a.fk")
+    test_assert_int("a.fk's error gone, ab.fk's kept", 3, hq_problem_count())
+    test_assert_word("ab.fk stays", "/p/src/ab.fk", hq_problem_path(0))
+    hq_forget_problems("/p/lib")
+    test_assert_int("folder takes its files and their checks", 1, hq_problem_count())
+    test_assert_word("only ab.fk left", "/p/src/ab.fk", hq_problem_path(0))
+    hq_forget_problems("")
+    test_assert_int("empty path forgets nothing", 1, hq_problem_count())
+}
+
 task main() {
     t1()
     t2()
@@ -205,4 +229,5 @@ task main() {
     t8()
     t9()
     t10()
+    t11()
 }

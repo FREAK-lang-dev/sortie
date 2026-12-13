@@ -738,6 +738,54 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
     }
 }
 
+-- Drops the problems of a file, or of everything under a folder, that was
+-- deleted, moved or renamed (and the pathless ones its checks reported).
+task hq_forget_problems(path: word) -> void {
+    pilot mut kp: List<word> = []
+    pilot mut kl: List<int> = []
+    pilot mut km: List<word> = []
+    pilot mut ks: List<int> = []
+    pilot mut ko: List<word> = []
+    for each j in 0..pr_path.length() {
+        pilot old: word = pr_path[j]
+        pilot owner: word = pr_owner[j]
+        pilot mut gone = hq_under(old, path)
+        if old == "" and hq_under(owner, path) { gone = true }
+        if not gone {
+            kp.push(old)
+            kl.push(pr_line[j])
+            km.push(pr_msg[j])
+            ks.push(pr_sev[j])
+            ko.push(owner)
+        }
+    }
+    pr_path.clear()
+    pr_line.clear()
+    pr_msg.clear()
+    pr_sev.clear()
+    pr_owner.clear()
+    for each a in 0..kp.length() {
+        pr_path.push(kp[a])
+        pr_line.push(kl[a])
+        pr_msg.push(km[a])
+        pr_sev.push(ks[a])
+        pr_owner.push(ko[a])
+    }
+}
+
+-- True when p is dir itself or lies somewhere under it.
+task hq_under(p: word, dir: word) -> bool {
+    if p == "" or dir == "" { give back false }
+    pilot mut x = p.replace("\\", "/")
+    pilot mut y = dir.replace("\\", "/")
+    if hq_windows() {
+        x = x.to_lower()
+        y = y.to_lower()
+    }
+    if y.ends_with("/") { give back x.starts_with(y) }
+    give back x == y or x.starts_with(y + "/")
+}
+
 task hq_pathless(msg: word) -> bool {
     give back msg.starts_with("Package") or msg.starts_with("Project error")
 }
