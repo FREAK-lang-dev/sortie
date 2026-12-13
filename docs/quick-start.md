@@ -59,6 +59,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+Shift+F find in files, Ctrl+Shift+H replace in files | same; Alt+C match case, Alt+R regex |
 | Alt+Up/Down move line, Shift+Alt+Up/Down copy line | same |
 | Ctrl+Shift+K delete line | same |
+| Alt+click, Ctrl+Alt+Up/Down add a cursor; Ctrl+D (VS Code) / Shift+Alt+. (VS) next occurrence; Ctrl+Shift+L all occurrences | same, but next occurrence is Alt+J (JetBrains), since Ctrl+D duplicates the line like Visual Studio; Esc goes back to one cursor |
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+G go to line | same |

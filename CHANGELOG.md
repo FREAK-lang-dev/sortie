@@ -9,6 +9,12 @@ Editing
   (Ctrl+/, or the Visual Studio chords Ctrl+K Ctrl+C / Ctrl+K Ctrl+U).
 - Replace in the find bar (Ctrl+H); Ctrl+Enter replaces every match as one
   undo step.
+- More cursors: Alt+click, Ctrl+Alt+Up/Down, Alt+J (next occurrence) and
+  Ctrl+Shift+L (all occurrences). Typing, Enter, Backspace, Delete and the
+  arrow keys work at every cursor as one undo step; copy joins the
+  selections, and a paste with one line per cursor gives each its line.
+  Esc goes back to one cursor.
+- Menus taller than the window scroll (wheel or arrow keys).
 
 Search
 - Search view (Ctrl+Shift+F, or the search icon): find and replace in every
