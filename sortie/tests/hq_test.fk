@@ -242,13 +242,19 @@ task t12() -> void {
     pilot mut pkg: List<word> = []
     pkg.push("Package binding error: selected source is not declared")
     hq_merge_problems(a, pkg, root)
-    test_assert_int("b's error and a's pathless one", 2, hq_problem_count())
+    -- a stat that fails without saying "missing" (here: a file used as a
+    -- folder) doesn't prove the file is gone
+    pilot odd = b + "/inner.fk"
+    pilot mut more: List<word> = []
+    more.push("Package binding error: odd path")
+    hq_merge_problems(odd, more, root)
+    test_assert_int("b's error, a's and odd's pathless ones", 3, hq_problem_count())
     fs::delete(a)
     hq_forget_gone(root)
-    test_assert_int("only the gone file's problem goes", 1, hq_problem_count())
+    test_assert_int("only the gone file's problem goes", 2, hq_problem_count())
     test_assert_word("b.fk keeps its error", b, hq_problem_path(0))
     hq_forget_gone("")
-    test_assert_int("empty path forgets nothing", 1, hq_problem_count())
+    test_assert_int("empty path forgets nothing", 2, hq_problem_count())
     fs::delete(b)
     fs::delete(root)
 }

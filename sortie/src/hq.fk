@@ -811,11 +811,13 @@ task hq_forget_gone(dir: word) -> void {
     for each g in 0..gone.length() { hq_forget_problems(gone[g]) }
 }
 
+-- Only a stat that says "no such file" counts as gone; any other failure
+-- (no permission, a file where a folder should be) keeps the file's state.
 task hq_missing(p: word) -> bool {
     pilot t = fs::stat_checked(p)
-    pilot there = fs::result_ok(t)
+    pilot gone = not fs::result_ok(t) and fs::result_missing(t)
     fs::result_release(t)
-    give back not there
+    give back gone
 }
 
 task hq_under(p: word, dir: word) -> bool {
