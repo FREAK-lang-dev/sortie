@@ -3547,14 +3547,36 @@ task tabs_moved(from: word, from_canon: word, to: word) -> void {
     }
 }
 
+-- Drops problems (and pending checks) for files on path that are gone.
+-- When the whole path went, everything under it goes; after a delete that
+-- stopped half way, only the files that really went lose theirs.
+task forget_gone(path: word, path_canon: word) -> void {
+    if tree_kind_of(path) == 0 {
+        hq_forget_problems(path)
+        hq_forget_problems(path_canon)
+        give back
+    }
+    pilot mut gone: List<word> = []
+    for each i in 0..hq_problem_count() {
+        pilot f: word = hq_problem_path(i)
+        pilot mut hit = f != "" and deck_inside(path, f)
+        if not hit and f != "" and path_canon != "" and deck_inside(path_canon, f) { hit = true }
+        if hit and tree_kind_of(f) == 0 { gone.push(f) }
+    }
+    for each t in 0..tb_path.length() {
+        pilot f: word = tb_path[t]
+        if f != "" and deck_inside(path, f) and tree_kind_of(f) == 0 { gone.push(f) }
+    }
+    for each g in 0..gone.length() { hq_forget_problems(gone[g]) }
+}
+
 -- Tabs on path (or inside it, for a folder) whose file is gone close.
 -- path_canon is path's real path, taken before the delete. A tab with
 -- unsaved changes stays open as an unsaved untitled tab, so its text isn't
 -- lost; a file still on disk (a delete that stopped half way) keeps its
 -- tab. Gives back how many tabs were kept as untitled.
 task tabs_gone(path: word, path_canon: word) -> int {
-    hq_forget_problems(path)
-    hq_forget_problems(path_canon)
+    forget_gone(path, path_canon)
     pilot mut kept = 0
     pilot mut i = tb_path.length() - 1
     repeat while i >= 0 {
