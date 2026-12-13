@@ -1,0 +1,492 @@
+-- sortie::deck: the flight deck, where files and folders get made, moved,
+-- copied and thrown out, plus the system dialogs that pick them.
+--
+-- File work is done here with the fs calls. The system's own pickers (Open
+-- File, Open Folder, Save As), the Recycle Bin / trash and "show in file
+-- manager" are other programs: PowerShell on Windows; zenity or kdialog,
+-- gio and xdg-open on Linux. One of those runs at a time (deck_ask), and
+-- the window polls it each frame (deck_poll), so a dialog never freezes
+-- Sortie.
+
+use self::hq::{hq_windows, hq_in_dir, hq_slashes}
+use self::tree::{tree_join, tree_base, tree_kind_of, tree_gone}
+
+-- what the running helper is for
+fixed pilot DK_NONE = 0
+fixed pilot DK_FOLDER = 1
+fixed pilot DK_FILE = 2
+fixed pilot DK_SAVE = 3
+fixed pilot DK_TRASH = 4
+-- a picker's stdout is one path; 64 KiB is far more than any path
+fixed pilot DK_LIMIT = 65536
+
+-- [kind (DK_*), running (0/1), finished-and-unread (0/1), exit code]
+pilot mut dk: List<int> = [0, 0, 0, 0]
+pilot mut dk_ticket: List<int> = [0]
+-- [answer path, the path a trash or save was for, error]
+pilot mut dk_w: List<word> = ["", "", ""]
+-- started "show in folder" helpers, released once they end
+pilot mut dk_loose: List<int> = []
+
+-- ── finding helper programs ─────────────────────────────────────────────
+
+-- A program on PATH (with .exe on Windows), as a full path; "" if none.
+task deck_which(name: word) -> word {
+    pilot mut sep = ":"
+    pilot mut file = name
+    if hq_windows() {
+        sep = ";"
+        if not name.ends_with(".exe") { file = name + ".exe" }
+    }
+    pilot dirs = process::env("PATH").split(sep)
+    for each i in 0..dirs.length() {
+        pilot d: word = dirs[i]
+        pilot found = hq_in_dir(d.trim().replace("\"", ""), file)
+        if found != "" { give back found }
+    }
+    give back ""
+}
+
+-- PowerShell 7 (pwsh) if it is installed, since its folder picker is the
+-- modern one; else Windows PowerShell, which every Windows 10/11 has.
+task deck_powershell() -> word {
+    pilot pwsh = deck_which("pwsh")
+    if pwsh != "" { give back pwsh }
+    pilot ps = deck_which("powershell")
+    if ps != "" { give back ps }
+    pilot root = process::env("SystemRoot")
+    if root != "" {
+        pilot inbox = hq_in_dir(root + "\\System32\\WindowsPowerShell\\v1.0", "powershell.exe")
+        if inbox != "" { give back inbox }
+    }
+    give back ""
+}
+
+-- The PowerShell for a picker. Paths travel in SORTIE_* environment
+-- variables, never inside the script, so no name needs quoting. The
+-- topmost owner form keeps the dialog in front of Sortie, and the answer
+-- is written as UTF-8 with no newline.
+task deck_ps_script(kind: int) -> word {
+    pilot head = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $o=New-Object System.Windows.Forms.Form -Property @\{TopMost=$true;ShowInTaskbar=$false\}; "
+    if kind == DK_FOLDER {
+        give back head + "$d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Open Folder'; $d.ShowNewFolderButton=$true; if($env:SORTIE_START)\{$d.SelectedPath=$env:SORTIE_START\}; if($d.ShowDialog($o) -eq 'OK')\{[Console]::Out.Write($d.SelectedPath)\}"
+    }
+    if kind == DK_FILE {
+        give back head + "$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Open File'; $d.Filter='All files (*.*)|*.*|FREAK files (*.fk)|*.fk'; if($env:SORTIE_START)\{$d.InitialDirectory=$env:SORTIE_START\}; if($d.ShowDialog($o) -eq 'OK')\{[Console]::Out.Write($d.FileName)\}"
+    }
+    if kind == DK_SAVE {
+        give back head + "$d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Save As'; $d.Filter='All files (*.*)|*.*|FREAK files (*.fk)|*.fk'; $d.OverwritePrompt=$true; if($env:SORTIE_START)\{$d.InitialDirectory=$env:SORTIE_START\}; if($env:SORTIE_NAME)\{$d.FileName=$env:SORTIE_NAME\}; if($d.ShowDialog($o) -eq 'OK')\{[Console]::Out.Write($d.FileName)\}"
+    }
+    -- the Recycle Bin: the same call Explorer's Delete uses, through VB's
+    -- FileSystem helpers (no dialog unless something goes wrong)
+    give back "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; $p=$env:SORTIE_PATH; if(Test-Path -LiteralPath $p -PathType Container)\{[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin')\}else\{[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin')\}"
+}
+
+-- The command line for a helper on Linux, or [] when no helper is there.
+-- start is the folder to begin in; name is Save As's suggested file.
+task deck_linux_cmd(kind: int, start: word, name: word, path: word) -> List<word> {
+    pilot mut cmd: List<word> = []
+    if kind == DK_TRASH {
+        pilot gio = deck_which("gio")
+        if gio != "" {
+            cmd.push(gio)
+            cmd.push("trash")
+            cmd.push("--")
+            cmd.push(path)
+        }
+        give back cmd
+    }
+    pilot zen = deck_which("zenity")
+    if zen != "" {
+        cmd.push(zen)
+        cmd.push("--file-selection")
+        if kind == DK_FOLDER {
+            cmd.push("--directory")
+            cmd.push("--title=Open Folder")
+        } else if kind == DK_FILE {
+            cmd.push("--title=Open File")
+        } else {
+            cmd.push("--save")
+            cmd.push("--confirm-overwrite")
+            cmd.push("--title=Save As")
+        }
+        if kind == DK_SAVE and name != "" {
+            cmd.push("--filename=" + tree_join(start, name))
+        } else if start != "" {
+            cmd.push("--filename=" + tree_join(start, ""))
+        }
+        give back cmd
+    }
+    pilot kde = deck_which("kdialog")
+    if kde != "" {
+        cmd.push(kde)
+        if kind == DK_FOLDER { cmd.push("--getexistingdirectory") }
+        else if kind == DK_FILE { cmd.push("--getopenfilename") }
+        else { cmd.push("--getsavefilename") }
+        if kind == DK_SAVE and name != "" { cmd.push(tree_join(start, name)) }
+        else if start != "" { cmd.push(start) }
+        else { cmd.push(".") }
+    }
+    give back cmd
+}
+
+-- ── the helper ──────────────────────────────────────────────────────────
+
+task deck_busy() -> bool { give back dk[1] == 1 }
+
+-- Starts a picker (DK_FOLDER, DK_FILE, DK_SAVE) or a move to the trash
+-- (DK_TRASH, path). Gives back false when no helper can run here (no
+-- PowerShell; no zenity/kdialog or gio): the caller falls back to asking
+-- in the command bar. A helper already running is left alone (false).
+task deck_ask(kind: int, start: word, name: word, path: word) -> bool {
+    if dk[1] == 1 { give back false }
+    pilot mut cmd: List<word> = []
+    if hq_windows() {
+        pilot ps = deck_powershell()
+        if ps == "" { give back false }
+        cmd.push(ps)
+        cmd.push("-NoProfile")
+        cmd.push("-NonInteractive")
+        cmd.push("-STA")
+        cmd.push("-Command")
+        cmd.push(deck_ps_script(kind))
+    } else {
+        cmd = deck_linux_cmd(kind, start, name, path)
+    }
+    if cmd.length() == 0 { give back false }
+    pilot t = process::command_new(cmd[0])
+    for each i in 1..cmd.length() { process::command_arg(t, cmd[i]) }
+    process::command_env(t, "SORTIE_START", start)
+    process::command_env(t, "SORTIE_NAME", name)
+    process::command_env(t, "SORTIE_PATH", path)
+    pilot started = process::command_spawn(t, 0, DK_LIMIT, DK_LIMIT)
+    dk_ticket[0] = t
+    dk[0] = kind
+    dk[1] = 1
+    dk[2] = 0
+    dk[3] = 0
+    dk_w[0] = ""
+    dk_w[1] = path
+    dk_w[2] = ""
+    give back true
+}
+
+-- Call once a frame. Gives back true on the frame a helper ends; then
+-- deck_kind / deck_answer / deck_failed say how it went.
+task deck_poll() -> bool {
+    -- "show in folder" helpers just need releasing when they end
+    pilot mut k = 0
+    repeat while k < dk_loose.length() {
+        pilot lt = dk_loose[k]
+        if process::command_poll(lt) != 1 {
+            process::command_release(lt)
+            pilot mut j = k
+            repeat while j + 1 < dk_loose.length() {
+                dk_loose[j] = dk_loose[j + 1]
+                j += 1
+            }
+            pilot gone = dk_loose.pop()
+        } else {
+            k += 1
+        }
+    }
+    if dk[1] == 0 { give back false }
+    pilot t = dk_ticket[0]
+    if process::command_poll(t) == 1 { give back false }
+    pilot out = process::command_stdout_bytes(t)
+    pilot raw = out.to_word()
+    out.release()
+    -- drop only the line end the helper adds (the Windows picker adds
+    -- none); a path may begin or end with a space
+    pilot mut picked = raw
+    if not hq_windows() and picked.ends_with("\n") { picked = picked.substring(0, picked.length() - 1) }
+    dk_w[0] = picked
+    pilot st = process::command_status(t)
+    dk[3] = process::command_exit_code(t)
+    if st == 3 or st == 8 { dk_w[2] = "couldn't start the helper: " + process::command_error(t) }
+    else if dk[0] == DK_TRASH and dk[3] != 0 {
+        pilot errs = process::command_stderr_bytes(t)
+        pilot msg = errs.to_word().replace("\r", "").trim()
+        errs.release()
+        if msg != "" { dk_w[2] = msg.split("\n")[0] } else { dk_w[2] = "the helper exited with code " + word_from_int(dk[3]) }
+    }
+    process::command_release(t)
+    dk[1] = 0
+    dk[2] = 1
+    give back true
+}
+
+task deck_kind() -> int { give back dk[0] }
+-- the picked path ("" when the dialog was cancelled)
+task deck_answer() -> word { give back dk_w[0] }
+-- the path a trash was for
+task deck_target() -> word { give back dk_w[1] }
+-- why the helper failed ("" when it didn't; a cancelled picker isn't a failure)
+task deck_failed() -> word { give back dk_w[2] }
+
+-- Opens the system file manager at a folder, or at a file's folder with the
+-- file picked (Windows). Gives back false when there is no way to.
+task deck_reveal(path: word, is_dir: bool) -> bool {
+    pilot mut cmd: List<word> = []
+    pilot mut env_path = ""
+    if hq_windows() {
+        pilot ps = deck_powershell()
+        if ps == "" { give back false }
+        cmd.push(ps)
+        cmd.push("-NoProfile")
+        cmd.push("-NonInteractive")
+        cmd.push("-Command")
+        if is_dir { cmd.push("Start-Process explorer.exe -ArgumentList ('\"' + $env:SORTIE_PATH + '\"')") }
+        else { cmd.push("Start-Process explorer.exe -ArgumentList ('/select,\"' + $env:SORTIE_PATH + '\"')") }
+        env_path = path
+    } else {
+        pilot opener = deck_which("xdg-open")
+        if opener == "" { give back false }
+        cmd.push(opener)
+        if is_dir { cmd.push(path) } else { cmd.push(deck_parent(path)) }
+    }
+    pilot t = process::command_new(cmd[0])
+    for each i in 1..cmd.length() { process::command_arg(t, cmd[i]) }
+    process::command_env(t, "SORTIE_PATH", env_path)
+    pilot started = process::command_spawn(t, 0, DK_LIMIT, DK_LIMIT)
+    dk_loose.push(t)
+    give back true
+}
+
+-- ── names and paths ─────────────────────────────────────────────────────
+
+-- The folder a path is in ("" for a bare name).
+task deck_parent(p: word) -> word {
+    pilot base = tree_base(p)
+    pilot mut d = p.substring(0, p.length() - base.length())
+    repeat while d.length() > 1 and (d.ends_with("/") or d.ends_with("\\")) and not d.ends_with(":\\") { d = d.substring(0, d.length() - 1) }
+    give back d
+}
+
+-- Why a typed name can't be a file or folder name, or "" when it can.
+-- Slashes are allowed: "src/net/tcp.fk" makes the folders on the way.
+task deck_bad_name(name: word) -> word {
+    pilot n = name.trim()
+    if n == "" { give back "Type a name first." }
+    if n != name { give back "Names can't start or end with spaces." }
+    if n.starts_with("/") or n.starts_with("\\") or (n.length() > 1 and n.byte_at(1) == 58) { give back "Type a name inside this folder, not a full path." }
+    pilot parts = n.replace("\\", "/").split("/")
+    for each i in 0..parts.length() {
+        pilot part: word = parts[i]
+        if part == "" or part == "." or part == ".." { give back "Each part of the name needs letters: no empty parts, . or ..." }
+        if part.ends_with(".") and hq_windows() { give back "Windows names can't end with a dot." }
+        for each b in 0..part.length() {
+            pilot c = part.byte_at(b)
+            if c < 32 or c == 60 or c == 62 or c == 58 or c == 34 or c == 124 or c == 63 or c == 42 {
+                give back "Names can't hold < > : \" | ? * or control characters."
+            }
+        }
+    }
+    give back ""
+}
+
+-- dir joined with a typed relative name, with the platform's separator.
+task deck_path(dir: word, name: word) -> word {
+    pilot mut rel = name.replace("\\", "/")
+    if hq_windows() { rel = rel.replace("/", "\\") }
+    give back tree_join(dir, rel)
+}
+
+-- Makes every missing folder on the way to dir. Gives back "" or why not.
+task deck_make_dirs(dir: word) -> word {
+    if dir == "" or tree_kind_of(dir) == 2 { give back "" }
+    pilot up = deck_parent(dir)
+    if up != "" and up != dir {
+        pilot why = deck_make_dirs(up)
+        if why != "" { give back why }
+    }
+    pilot t = fs::mkdir_checked(dir)
+    pilot mut why = ""
+    if not fs::result_ok(t) and tree_kind_of(dir) != 2 { why = "couldn't make " + dir + ": " + fs::result_error(t) }
+    fs::result_release(t)
+    give back why
+}
+
+-- ── making, renaming, copying, deleting ─────────────────────────────────
+
+-- Set when the last new file or move took place but its folder couldn't be
+-- synced after (the change is there, it may not survive a crash yet).
+pilot mut dk_warn: List<word> = [""]
+
+task deck_warning() -> word { give back dk_warn[0] }
+
+task deck_unsynced(t: int) -> bool {
+    if fs::result_ok(t) or not fs::result_completed(t) { give back false }
+    dk_warn[0] = "its folder couldn't be synced (" + fs::result_error(t) + ")"
+    give back true
+}
+
+-- A new empty file (folders on the way are made). Gives back "" or why not.
+task deck_new_file(path: word) -> word {
+    if tree_kind_of(path) != 0 { give back tree_base(path) + " already exists." }
+    pilot why = deck_make_dirs(deck_parent(path))
+    if why != "" { give back why }
+    dk_warn[0] = ""
+    pilot t = fs::exclusive_create(path, "")
+    pilot mut out = ""
+    if not fs::result_ok(t) and not deck_unsynced(t) { out = "couldn't make " + path + ": " + fs::result_error(t) }
+    fs::result_release(t)
+    give back out
+}
+
+task deck_new_folder(path: word) -> word {
+    if tree_kind_of(path) != 0 { give back tree_base(path) + " already exists." }
+    give back deck_make_dirs(path)
+}
+
+-- True when b is a or inside it (a folder can't move into itself).
+task deck_inside(a: word, b: word) -> bool {
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
+    if hq_windows() {
+        pilot xl = x.to_lower()
+        pilot yl = y.to_lower()
+        give back yl == xl or yl.starts_with(xl + "/")
+    }
+    give back y == x or y.starts_with(x + "/")
+}
+
+-- Renames or moves from to to; never replaces something already there.
+-- A change of letter case alone is allowed. Gives back "" or why not.
+task deck_move(from: word, to: word) -> word {
+    if from == to { give back "" }
+    if deck_inside(from, to) and hq_slashes(from).to_lower() != hq_slashes(to).to_lower() { give back "A folder can't go inside itself." }
+    pilot same_but_case = from.to_lower() == to.to_lower()
+    if tree_kind_of(to) != 0 and not same_but_case { give back tree_base(to) + " already exists there." }
+    pilot why = deck_make_dirs(deck_parent(to))
+    if why != "" { give back why }
+    dk_warn[0] = ""
+    pilot t = fs::rename_new_checked(from, to)
+    pilot mut out = ""
+    if not fs::result_ok(t) and not deck_unsynced(t) {
+        out = "couldn't move " + tree_base(from) + ": " + fs::result_error(t)
+        -- rename_new can't replace, so a case-only rename on a case-blind
+        -- disk goes through a temporary name
+        if same_but_case {
+            pilot tmp = from + ".sortie-rename"
+            pilot t1 = fs::rename_new_checked(from, tmp)
+            if fs::result_ok(t1) {
+                pilot t2 = fs::rename_new_checked(tmp, to)
+                if fs::result_ok(t2) { out = "" }
+                else {
+                    pilot back = fs::rename_new_checked(tmp, from)
+                    if not fs::result_ok(back) {
+                        out = out + "; it is left at " + tmp
+                    }
+                    fs::result_release(back)
+                }
+                fs::result_release(t2)
+            }
+            fs::result_release(t1)
+        }
+    }
+    fs::result_release(t)
+    give back out
+}
+
+-- Copies a file or a whole folder to a new path. Links are skipped (they
+-- may point anywhere). Gives back "" or why the copy stopped.
+task deck_copy(from: word, to: word) -> word {
+    if deck_inside(from, to) { give back "A folder can't be copied into itself." }
+    if tree_kind_of(to) != 0 { give back tree_base(to) + " already exists there." }
+    pilot kind = tree_kind_of(from)
+    if kind == 1 {
+        pilot r = fs::read_bytes_ticket(from)
+        if not fs::result_ok(r) {
+            pilot why = "couldn't read " + from + ": " + fs::result_error(r)
+            fs::result_release(r)
+            give back why
+        }
+        pilot bytes = fs::result_bytes(r)
+        fs::result_release(r)
+        pilot w = fs::write_bytes_checked(to, bytes)
+        pilot mut out = ""
+        if not fs::result_ok(w) { out = "couldn't write " + to + ": " + fs::result_error(w) }
+        fs::result_release(w)
+        give back out
+    }
+    -- a link is skipped; anything else that isn't a file or folder (or
+    -- vanished, or can't be read) stops the copy instead of passing quietly
+    if kind == 3 { give back "" }
+    if kind == 0 { give back "couldn't copy " + from + ": it is gone or can't be read" }
+    if kind != 2 { give back "couldn't copy " + from + ": not a file or folder" }
+    pilot made = deck_make_dirs(to)
+    if made != "" { give back made }
+    pilot t = fs::list_dir_checked(from)
+    if not fs::result_ok(t) {
+        pilot why = "couldn't list " + from + ": " + fs::result_error(t)
+        fs::result_release(t)
+        give back why
+    }
+    pilot mut names: List<word> = []
+    for each i in 0..fs::result_count(t) { names.push(fs::result_entry(t, i)) }
+    fs::result_release(t)
+    for each i in 0..names.length() {
+        pilot why = deck_copy(tree_join(from, names[i]), tree_join(to, names[i]))
+        if why != "" { give back why }
+    }
+    give back ""
+}
+
+-- Deletes a file, link or whole folder for good (no trash). Gives back ""
+-- or why it stopped; what was deleted before that stays deleted.
+task deck_delete(path: word) -> word {
+    pilot kind = tree_kind_of(path)
+    -- gone already is fine; a stat that failed otherwise isn't a delete
+    if kind == 0 {
+        if tree_gone(path) { give back "" }
+        give back "couldn't delete " + path + ": it can't be read"
+    }
+    if kind == 2 {
+        pilot t = fs::list_dir_checked(path)
+        if not fs::result_ok(t) {
+            pilot why = "couldn't list " + path + ": " + fs::result_error(t)
+            fs::result_release(t)
+            give back why
+        }
+        pilot mut names: List<word> = []
+        for each i in 0..fs::result_count(t) { names.push(fs::result_entry(t, i)) }
+        fs::result_release(t)
+        for each i in 0..names.length() {
+            pilot why = deck_delete(tree_join(path, names[i]))
+            if why != "" { give back why }
+        }
+        pilot r = fs::rmdir_checked(path)
+        pilot mut out = ""
+        if not fs::result_ok(r) { out = "couldn't delete " + path + ": " + fs::result_error(r) }
+        fs::result_release(r)
+        give back out
+    }
+    pilot r = fs::remove_checked(path)
+    pilot mut out = ""
+    if not fs::result_ok(r) { out = "couldn't delete " + path + ": " + fs::result_error(r) }
+    fs::result_release(r)
+    give back out
+}
+
+-- A name for a copy that doesn't exist yet in dir: "a.fk", then
+-- "a copy.fk", "a copy 2.fk", ...
+task deck_free_name(dir: word, name: word) -> word {
+    if tree_kind_of(tree_join(dir, name)) == 0 { give back name }
+    pilot mut stem = name
+    pilot mut ext = ""
+    pilot mut dot = name.length() - 1
+    repeat while dot > 0 and name.byte_at(dot) != 46 { dot -= 1 }
+    if dot > 0 {
+        stem = name.substring(0, dot)
+        ext = name.substring(dot, name.length() - dot)
+    }
+    pilot mut n = 1
+    repeat 999 times {
+        pilot mut cand = stem + " copy" + ext
+        if n > 1 { cand = stem + " copy " + word_from_int(n) + ext }
+        if tree_kind_of(tree_join(dir, cand)) == 0 { give back cand }
+        n += 1
+    }
+    give back stem + " copy " + word_from_int(time::now_ms()) + ext
+}

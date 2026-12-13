@@ -21,6 +21,8 @@ task scout_index(root: word) -> void {
     sc_path.clear()
     sc_rel.clear()
     sc_root[0] = root
+    -- no folder open: nothing to index
+    if root == "" { give back }
     pilot mut dirs: List<word> = [root]
     pilot mut rels: List<word> = [""]
     pilot mut at = 0

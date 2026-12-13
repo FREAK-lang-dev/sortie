@@ -7,10 +7,11 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear}
+use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
-use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of}
+use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
 
@@ -18,10 +19,13 @@ fixed pilot LH = 20
 fixed pilot FS = 13
 fixed pilot MONO = 3
 fixed pilot TAB_H = 36
+-- the menu bar across the top (File, Edit, ...); everything else sits under it
+fixed pilot MB_H = 30
 fixed pilot STATUS_H = 24
 fixed pilot ACT_W = 48
 fixed pilot ROW_H = 24
-fixed pilot TREE_Y = 64
+-- first explorer row: under the menu bar (MB_H) and the two header lines
+fixed pilot TREE_Y = 94
 
 -- ── colours (Sortie "Alternative" dark) ─────────────────────────────────
 
@@ -79,11 +83,19 @@ task iro_color(kind: int) -> int {
 --  44 a row was picked by click or arrow key since the last typing,
 --  45 more Ctrl+V presses for the same place while a paste waits,
 --  46 the waiting answer was asked for a place that lost focus: drop it,
---  47 terminal history pick (its length: the line being typed)]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0]
+--  47 terminal history pick (its length: the line being typed), 48 spare,
+--  49 open menu (0 none, 1..7 menu bar, 100 right-click), 50 menu row picked
+--  by keyboard, 51 the tab id Save As is for (0 none), 52/53 right-click menu x/y, 54 explorer row it is
+--  for, 55 when Ctrl+K started a chord (0 none), 56 what the right-click
+--  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
+--  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
+--  last warned about unsaved changes]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
---  command bar text, last find text, the run's input line, the terminal's]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", ""]
+--  command bar text, last find text, the run's input line, the terminal's,
+--  the path the name or yes/no box is about, the yes/no question, the
+--  explorer clipboard's path]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -129,9 +141,9 @@ task side_w() -> int {
     give back 0
 }
 task ed_x() -> int { give back ACT_W + side_w() }
-task ed_y() -> int { give back TAB_H }
+task ed_y() -> int { give back MB_H + TAB_H }
 task ed_w() -> int { give back ap[24] - ed_x() }
-task ed_h() -> int { give back ap[25] - TAB_H - STATUS_H - panel_h() }
+task ed_h() -> int { give back ap[25] - MB_H - TAB_H - STATUS_H - panel_h() }
 task panel_h() -> int {
     if ap[30] == 1 { give back ap[31] }
     give back 0
@@ -217,6 +229,7 @@ task activate(i: int) -> void {
 }
 
 task tab_of(path: word) -> int {
+    if path == "" { give back 0 - 1 }
     pilot c = canon(path)
     for each i in 0..tb_path.length() {
         pilot have: word = tb_path[i]
@@ -266,6 +279,11 @@ task sortie_open_file(path: word) -> bool {
 task save_active() -> void {
     pilot a = ap[1]
     if a < 0 { give back }
+    -- a new tab has no file yet
+    if tb_path[a] == "" {
+        ask_save_as()
+        give back
+    }
     pilot mut text = sh_text()
     if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
     pilot path: word = tb_path[a]
@@ -643,7 +661,12 @@ task click_tree(y: int) -> void {
     if row < 0 or row >= tree_count() { give back }
     ap[10] = row
     if tree_is_dir(row) { tree_toggle(row) }
-    else { pilot opened = sortie_open_file(tree_path(row)) }
+    else {
+        -- like VS Code: a click opens the file but the explorer keeps focus,
+        -- so Del / F2 / Ctrl+C act on the file; typing moves into the editor
+        pilot opened = sortie_open_file(tree_path(row))
+        ap[12] = 1
+    }
 }
 
 task click_tabs(x: int) -> void {
@@ -661,6 +684,7 @@ task click_tabs(x: int) -> void {
 
 task press(x: int, y: int) -> void {
     if y >= ap[25] - STATUS_H { give back }
+    if (ap[49] != 0 or y < MB_H) and press_menu(x, y) { give back }
     -- before the palette's outside-click close, so a second click on
     -- Search closes Go to file instead of reopening it empty
     if x < ACT_W {
@@ -670,6 +694,7 @@ task press(x: int, y: int) -> void {
         give back
     }
     if ap[35] > 0 and press_palette(x, y) { give back }
+    if press_button(x, y) { give back }
     if ap[30] == 1 and x >= ed_x() and y >= panel_y() {
         press_panel(x, y)
         give back
@@ -682,7 +707,7 @@ task press(x: int, y: int) -> void {
         click_tree(y)
         give back
     }
-    if y < TAB_H {
+    if y < MB_H + TAB_H {
         click_tabs(x)
         give back
     }
@@ -735,11 +760,16 @@ task handle_events() -> void {
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
             else if key == K_ALT { set_mod(4, pressed != 0) }
-            else if pressed != 0 and key_global(key) {
+            else if pressed != 0 and menu_key(key) {
+            } else if pressed != 0 and file_key(key) {
+            } else if pressed != 0 and key_global(key) {
             } else if pressed != 0 and pl_key(key) {
+            } else if pressed != 0 and tree_key(key) {
             } else if pressed != 0 and input_key(key) {
             } else if pressed != 0 and completion_key(key) {
             } else if pressed != 0 {
+                -- an editing key the explorer didn't take moves focus to the editor
+                if ap[12] == 1 and not (ctrl() and not alt()) { ap[12] = 0 }
                 if ctrl() and not alt() {
                     pilot handled = key_command(key)
                     if not handled { key_editor(key) }
@@ -749,7 +779,9 @@ task handle_events() -> void {
             }
         } else if kind == 3 {
             -- typed text; Ctrl chords are commands, AltGr (Ctrl+Alt) still types
-            if ch >= 32 and input_has_focus() and (not ctrl() or alt()) {
+            if ap[49] != 0 or (alt() and not ctrl()) {
+                -- an open menu, or Alt+letter opening one, eats the letter
+            } else if ch >= 32 and input_has_focus() and (not ctrl() or alt()) {
                 input_type(char_to_word(ch))
             } else if ch >= 32 and bar_has_focus() and (not ctrl() or alt()) {
                 pl_type(char_to_word(ch))
@@ -763,7 +795,10 @@ task handle_events() -> void {
             if x != ap[20] or y != ap[21] { ap[40] = now() }
             ap[20] = x
             ap[21] = y
-            if button == 1 and pressed != 0 {
+            if button == 2 and pressed != 0 {
+                right_press(x, y)
+            } else if button == 2 {
+            } else if button == 1 and pressed != 0 {
                 if ap[19] == 0 { press(x, y) }
                 ap[19] = 1
             } else if button == 1 {
@@ -771,6 +806,8 @@ task handle_events() -> void {
                 ap[6] = 0
             } else if ap[19] == 1 {
                 drag(x, y)
+            } else {
+                hover_menu(x, y)
             }
         } else if kind == 5 {
             wheel(sumi_event_field(i, 7))
@@ -824,35 +861,36 @@ task ln(x1: int, y1: int, x2: int, y2: int, w16: int, color: int) -> void {
 }
 
 task paint_activity() -> void {
-    pilot h = ap[25] - STATUS_H
-    sumi_rect(0, 0, ACT_W, h, 0, C_ACT, 255)
-    sumi_rect(ACT_W - 1, 0, 1, h, 0, C_BORDER, 255)
+    pilot o = MB_H
+    pilot h = ap[25] - STATUS_H - o
+    sumi_rect(0, o, ACT_W, h, 0, C_ACT, 255)
+    sumi_rect(ACT_W - 1, o, 1, h, 0, C_BORDER, 255)
     -- Sortie mark: a diamond flight marker
-    ln(24, 10, 34, 20, 26, C_ACCENT)
-    ln(34, 20, 24, 30, 26, C_ACCENT)
-    ln(24, 30, 14, 20, 26, C_ACCENT)
-    ln(14, 20, 24, 10, 26, C_ACCENT)
-    sumi_rect(22, 18, 5, 5, 1, C_ACCENT, 255)
+    ln(24, o + 10, 34, o + 20, 26, C_ACCENT)
+    ln(34, o + 20, 24, o + 30, 26, C_ACCENT)
+    ln(24, o + 30, 14, o + 20, 26, C_ACCENT)
+    ln(14, o + 20, 24, o + 10, 26, C_ACCENT)
+    sumi_rect(22, o + 18, 5, 5, 1, C_ACCENT, 255)
     -- explorer
     pilot ec = act_color(ACT_EXPLORER)
-    sumi_stroke(14, 59, 14, 18, 2, 2, ec, 255)
-    sumi_stroke(19, 63, 14, 18, 2, 2, ec, 255)
+    sumi_stroke(14, o + 59, 14, 18, 2, 2, ec, 255)
+    sumi_stroke(19, o + 63, 14, 18, 2, 2, ec, 255)
     -- search: quick open
     pilot sc = act_color(ACT_SEARCH)
-    sumi_arc_fine(22 * 16, 113 * 16, 6 * 16, 0, 360, 26, sc, 255)
-    ln(26, 117, 31, 122, 26, sc)
+    sumi_arc_fine(22 * 16, (o + 113) * 16, 6 * 16, 0, 360, 26, sc, 255)
+    ln(26, o + 117, 31, o + 122, 26, sc)
     -- BETA radar: problems
     pilot pc = act_color(ACT_PROBLEMS)
-    ln(15, 166, 33, 166, 26, pc)
-    ln(24, 150, 33, 166, 26, pc)
-    ln(24, 150, 15, 166, 26, pc)
+    ln(15, o + 166, 33, o + 166, 26, pc)
+    ln(24, o + 150, 33, o + 166, 26, pc)
+    ln(24, o + 150, 15, o + 166, 26, pc)
     pilot np = hq_problem_count()
     if np > 0 {
         pilot mut badge = word_from_int(np)
         if np > 99 { badge = "99+" }
         pilot bw = sumi_text_width(badge, 10, 0) + 8
-        sumi_rect(36 - bw / 2, 164, bw, 15, 7, C_ERR, 255)
-        sumi_text_snapped(40 - bw / 2, 175, badge, 10, 0, C_ACT, 255)
+        sumi_rect(36 - bw / 2, o + 164, bw, 15, 7, C_ERR, 255)
+        sumi_text_snapped(40 - bw / 2, o + 175, badge, 10, 0, C_ACT, 255)
     }
 }
 
@@ -864,8 +902,8 @@ fixed pilot ACT_PROBLEMS = 3
 fixed pilot ACT_SLOTS = 3
 
 task act_slot(y: int) -> int {
-    if y < 48 { give back 0 }
-    pilot slot = y / 48
+    if y < MB_H + 48 { give back 0 }
+    pilot slot = (y - MB_H) / 48
     if slot > ACT_SLOTS { give back 0 }
     give back slot
 }
@@ -881,7 +919,7 @@ task act_on(slot: int) -> bool {
 -- mouse brightens too
 task act_color(slot: int) -> int {
     if act_on(slot) {
-        sumi_rect(0, slot * 48 + 6, 2, 36, 0, C_ACCENT, 255)
+        sumi_rect(0, MB_H + slot * 48 + 6, 2, 36, 0, C_ACCENT, 255)
         give back C_TEXT
     }
     if ap[20] < ACT_W and act_slot(ap[21]) == slot { give back C_TEXT }
@@ -918,7 +956,7 @@ task paint_act_tip() -> void {
     pilot tip = act_tip(act_slot(ap[21]))
     if tip == "" { give back }
     pilot w = sumi_text_width(tip, 12, 0) + 20
-    pilot y = act_slot(ap[21]) * 48 + 11
+    pilot y = MB_H + act_slot(ap[21]) * 48 + 11
     sumi_rect(ACT_W + 3, y - 1, w + 2, 28, 6, C_BORDER, 255)
     sumi_rect(ACT_W + 4, y, w, 26, 6, C_SIDE, 255)
     sumi_text_snapped(ACT_W + 14, y + 18, tip, 12, 0, C_TEXT, 255)
@@ -942,8 +980,16 @@ task paint_sidebar() -> void {
     pilot h = ap[25] - STATUS_H
     sumi_rect(x0, 0, sw, h, 0, C_SIDE, 255)
     sumi_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
-    sumi_text_snapped(x0 + 16, 23, "EXPLORER", 11, 2, C_DIM, 255)
-    sumi_text_snapped(x0 + 16, 51, tree_root_name().to_upper(), 12, 1, C_TEXT, 255)
+    sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
+    if not folder_open() {
+        sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 84, "You haven't opened a folder yet.", 13, 0, C_DIM, 255)
+        pilot mut bw = sw - 32
+        if bw > 240 { bw = 240 }
+        button(x0 + 16, MB_H + 100, bw, 30, "Open Folder", "open_folder", true)
+        give back
+    }
+    sumi_text_snapped(x0 + 16, MB_H + 51, tree_root_name().to_upper(), 12, 1, C_TEXT, 255)
     sumi_clip(x0, TREE_Y, sw - 1, h - TREE_Y)
     pilot mut row = ap[3] / ROW_H
     repeat while row < tree_count() {
@@ -985,8 +1031,8 @@ task paint_sidebar() -> void {
 task paint_tabs() -> void {
     pilot x0 = ed_x()
     pilot w = ed_w()
-    sumi_rect(x0, 0, w, TAB_H, 0, C_SIDE, 255)
-    sumi_rect(x0, TAB_H - 1, w, 1, 0, C_BORDER, 255)
+    sumi_rect(x0, MB_H, w, TAB_H, 0, C_SIDE, 255)
+    sumi_rect(x0, MB_H + TAB_H - 1, w, 1, 0, C_BORDER, 255)
     tb_x.clear()
     pilot mut x = x0
     for each i in 0..tb_path.length() {
@@ -996,23 +1042,23 @@ task paint_tabs() -> void {
         pilot mut dirty = tb_dirty[i] == 1
         if active { dirty = sh_dirty() }
         if active {
-            sumi_rect(x, 0, tw, TAB_H, 0, C_EDITOR, 255)
-            sumi_rect(x, 0, tw, 2, 0, C_ACCENT, 255)
+            sumi_rect(x, MB_H, tw, TAB_H, 0, C_EDITOR, 255)
+            sumi_rect(x, MB_H, tw, 2, 0, C_ACCENT, 255)
         }
-        sumi_rect(x + 14, 15, 6, 6, 2, file_color(name), 255)
+        sumi_rect(x + 14, MB_H + 15, 6, 6, 2, file_color(name), 255)
         pilot mut tc = C_DIM
         if active { tc = C_TEXT }
-        sumi_text_snapped(x + 26, 23, name, 13, 0, tc, 255)
+        sumi_text_snapped(x + 26, MB_H + 23, name, 13, 0, tc, 255)
         -- close mark, or a dot for unsaved changes
         pilot cx = x + tw - 18
-        pilot hover = ap[20] >= x + tw - 26 and ap[20] < x + tw and ap[21] < TAB_H
+        pilot hover = ap[20] >= x + tw - 26 and ap[20] < x + tw and ap[21] >= MB_H and ap[21] < MB_H + TAB_H
         if dirty and not hover {
-            sumi_rect(cx - 4, 14, 8, 8, 4, C_TEXT, 220)
+            sumi_rect(cx - 4, MB_H + 14, 8, 8, 4, C_TEXT, 220)
         } else if active or hover {
-            ln(cx - 4, 14, cx + 4, 22, 20, C_DIM)
-            ln(cx + 4, 14, cx - 4, 22, 20, C_DIM)
+            ln(cx - 4, MB_H + 14, cx + 4, MB_H + 22, 20, C_DIM)
+            ln(cx + 4, MB_H + 14, cx - 4, MB_H + 22, 20, C_DIM)
         }
-        sumi_rect(x + tw - 1, 8, 1, TAB_H - 16, 0, C_BORDER, 255)
+        sumi_rect(x + tw - 1, MB_H + 8, 1, TAB_H - 16, 0, C_BORDER, 255)
         tb_x.push(x)
         tb_x.push(x + tw)
         x += tw
@@ -1204,7 +1250,7 @@ task paint_editor() -> void {
     pilot h = ed_h()
     sumi_rect(x0, y0, w, h, 0, C_EDITOR, 255)
     if ap[1] < 0 {
-        paint_welcome(x0, y0, w, h)
+        if folder_open() { paint_welcome(x0, y0, w, h) } else { paint_start(x0, y0, w, h) }
         give back
     }
     sumi_scroll_layer(x0, y0, w, h, ap[4])
@@ -1299,7 +1345,7 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot sub = "FREAK IDE  -  " + sortie_version() + " developer preview"
     sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
     pilot mut y = cy + 72
-    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "Open folder", "Ctrl+O", "Go to file", "Ctrl+P", "Find", "Ctrl+F", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
+    pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "New file", "Ctrl+N", "Open file", "Ctrl+O", "Open folder", "Ctrl+K Ctrl+O", "Go to file", "Ctrl+P", "Find", "Ctrl+F", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
     pilot mut i = 0
     repeat while i < rows.length() {
         pilot label: word = rows[i]
@@ -1321,6 +1367,7 @@ task paint_status() -> void {
     pilot mut left = ""
     if ap[1] >= 0 {
         left = tb_path[ap[1]]
+        if left == "" { left = tb_name[ap[1]] }
         if sh_dirty() { left = left + "  (unsaved)" }
     }
     pilot mut lc = C_DIM
@@ -1370,9 +1417,20 @@ task canon(p: word) -> word {
     give back out
 }
 
+-- The full path of the entry p names, without following p itself when it
+-- is a link (only its folder is resolved): the trash helper must move the
+-- link, not the file it points to.
+task canon_entry(p: word) -> word {
+    pilot dir = canon(dir_of(p))
+    pilot name = tree_base(p)
+    if dir.ends_with("/") or dir.ends_with("\\") { give back dir + name }
+    if dir.contains("\\") and not dir.contains("/") { give back dir + "\\" + name }
+    give back dir + "/" + name
+}
+
 task same_path(a: word, b: word) -> bool {
-    pilot x = a.replace("\\", "/")
-    pilot y = b.replace("\\", "/")
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
     if hq_windows() { give back x.to_lower() == y.to_lower() }
     give back x == y
 }
@@ -1405,11 +1463,12 @@ task save_all() -> word {
     pilot mut failed = ""
     for each i in 0..tb_path.length() {
         if i == ap[1] {
-            if sh_dirty() {
+            -- new tabs with no file stay as they are (Save As names them)
+            if sh_dirty() and tb_path[i] != "" {
                 save_active()
                 if sh_dirty() and failed == "" { failed = ap_w[1] }
             }
-        } else if tb_dirty[i] == 1 {
+        } else if tb_dirty[i] == 1 and tb_path[i] != "" {
             pilot mut text: word = tb_text[i]
             if tb_crlf[i] == 1 { text = text.replace("\n", "\r\n") }
             pilot t = fs::write_checked(tb_path[i], text)
@@ -1435,7 +1494,11 @@ task start_job(kind: int) -> void {
         give back
     }
     pilot mut target = tree_root()
-    if ap[1] >= 0 { target = tb_path[ap[1]] }
+    if ap[1] >= 0 and tb_path[ap[1]] != "" { target = tb_path[ap[1]] }
+    if target == "" {
+        status("Save the file or open a folder first.")
+        give back
+    }
     pilot proj = project_of(target)
     pilot mut verb = "run"
     if kind == 2 { verb = "build" }
@@ -1508,10 +1571,6 @@ task key_global(key: int) -> bool {
         pl_open(PL_FIND)
         give back true
     }
-    if c and not s and key == 15 {
-        pl_open(PL_FOLDER)
-        give back true
-    }
     if key == K_F12 {
         goto_definition()
         give back true
@@ -1567,7 +1626,7 @@ task settle_panel() -> void {
     if ap[33] > most { ap[33] = most }
     if ap[33] < 0 { ap[33] = 0 }
     if ap[33] == most { ap[34] = 1 }
-    pilot mut tallest = ap[25] - STATUS_H - TAB_H - 120
+    pilot mut tallest = ap[25] - STATUS_H - MB_H - TAB_H - 120
     if tallest < 100 { tallest = 100 }
     if ap[31] > tallest { ap[31] = tallest }
     if ap[31] < 90 { ap[31] = 90 }
@@ -1989,6 +2048,9 @@ fixed pilot PL_FILES = 1
 fixed pilot PL_LINE = 2
 fixed pilot PL_FIND = 3
 fixed pilot PL_FOLDER = 4
+-- a name to type (new file, new folder, rename, typed paths), and a yes/no
+fixed pilot PL_NAME = 5
+fixed pilot PL_ASK = 6
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -2178,9 +2240,11 @@ task remember_folder(path: word) -> void {
 }
 
 -- Opens a folder (or a file and its folder) as the project.
+-- Opens a folder (or a file's folder). The path is used as given: typed
+-- input is trimmed where it is read; picker and recent paths may really
+-- start or end with a space.
 task open_target(target: word) -> bool {
-    pilot mut path = target.trim()
-    path = home_path(path)
+    pilot path = target
     pilot kind = tree_kind_of(path)
     if kind == 0 {
         status("Couldn't find " + path)
@@ -2227,6 +2291,10 @@ task pl_accept() -> void {
         pl_close()
     } else if mode == PL_FIND {
         find_step(shift())
+    } else if mode == PL_NAME {
+        name_accept()
+    } else if mode == PL_ASK {
+        ask_accept()
     } else if mode == PL_FOLDER {
         -- a row you clicked or arrowed to wins; else a typed path that
         -- exists; else the top row
@@ -2299,6 +2367,7 @@ task pl_key(key: int) -> bool {
 }
 
 task pl_type(text: word) -> void {
+    if ap[35] == PL_ASK { give back }
     pilot mut t = text
     if t.contains("\n") { t = t.split("\n")[0] }
     ap_w[3] = pl_text() + t.replace("\r", "")
@@ -2353,6 +2422,8 @@ task paint_palette() -> void {
         pilot total = sh_line_count()
         hint = "Type a line number (1 to " + word_from_int(total) + "), then Enter."
     }
+    if mode == PL_NAME { hint = name_hint() }
+    if mode == PL_ASK { hint = "Enter: yes        Esc: cancel" }
     pilot mut h = 44 + rows * PL_ROW_H + 8
     if hint != "" { h = h + PL_ROW_H }
     sumi_rect(x - 1, y - 1, w + 2, h + 2, 8, C_BORDER, 255)
@@ -2361,15 +2432,17 @@ task paint_palette() -> void {
     pilot mut prompt = "Go to file"
     if mode == PL_LINE { prompt = "Go to line" }
     if mode == PL_FOLDER { prompt = "Open folder" }
+    if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
-    if shown == "" {
+    if mode == PL_ASK { shown = ap_w[8] }
+    else if shown == "" {
         shown = prompt
         color = C_FAINT
     }
     sumi_clip(x + 8, y + 8, w - 16, 30)
     sumi_text_snapped(x + 16, y + 28, shown, FS, MONO, color, 255)
-    sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255)
+    if mode != PL_ASK { sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255) }
     sumi_unclip()
     pilot mut ry = y + 44
     for each i in 0..rows {
@@ -2440,6 +2513,7 @@ fixed pilot CP_ROWS = 8
 fixed pilot CP_ROW_H = 22
 fixed pilot HOVER_MS = 450
 fixed pilot K_F12 = 61
+fixed pilot K_F2 = 51
 
 -- completion rows: the name and what it is
 pilot mut cp_name: List<word> = []
@@ -2835,18 +2909,1275 @@ task paint_hover() -> void {
 
 -- ── the window ──────────────────────────────────────────────────────────
 
+-- ── menu bar, context menus, file manager ───────────────────────────────
+--
+-- The menu bar (File, Edit, View, Go, Run, Terminal, Help) and the right-
+-- click menus share one painter: an item is "action|Label|Shortcut", "-" is
+-- a separator. ap[49] is the open menu (0 none, 1..7 a menu bar title,
+-- MENU_CONTEXT a right-click menu at ap[52], ap[53]), ap[50] the row the
+-- keyboard picked (-1 none).
+
+fixed pilot MENU_COUNT = 7
+-- deck's helper kinds (deck_ask)
+fixed pilot DK_FOLDER = 1
+fixed pilot DK_FILE = 2
+fixed pilot DK_SAVE = 3
+fixed pilot DK_TRASH = 4
+fixed pilot MENU_CONTEXT = 100
+fixed pilot MI_H = 26
+fixed pilot MI_SEP = 9
+-- the right-click menu is for: 1 an explorer row (ap[54]), 2 the explorer's
+-- empty space (the folder itself), 3 the editor
+fixed pilot CTX_ROW = 1
+fixed pilot CTX_ROOT = 2
+fixed pilot CTX_EDITOR = 3
+-- the command bar's name box (ap[59]): what Enter does with the name
+fixed pilot NAME_FILE = 1
+fixed pilot NAME_FOLDER = 2
+fixed pilot NAME_RENAME = 3
+fixed pilot NAME_SAVE_AS = 4
+fixed pilot NAME_OPEN_FILE = 5
+-- the command bar's yes/no box (ap[59]): what Enter does
+fixed pilot ASK_TRASH = 1
+fixed pilot ASK_DELETE = 2
+fixed pilot ASK_OVERWRITE = 3
+-- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
+fixed pilot CHORD_MS = 2000
+
+-- menu bar title spans painted last frame: [x0, x1, x0, x1, ...]
+pilot mut mb_x: List<int> = []
+-- buttons painted last frame (start page, empty explorer): x, y, w, h each
+pilot mut bt_box: List<int> = []
+pilot mut bt_act: List<word> = []
+
+task menu_title(m: int) -> word {
+    pilot titles: List<word> = ["File", "Edit", "View", "Go", "Run", "Terminal", "Help"]
+    give back titles[m - 1]
+}
+
+task folder_open() -> bool { give back tree_root() != "" }
+
+task reveal_label() -> word {
+    if hq_windows() { give back "Reveal in File Explorer" }
+    give back "Open Containing Folder"
+}
+
+task menu_items(m: int) -> List<word> {
+    if m == 1 {
+        give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "exit|Exit|"]
+    }
+    if m == 2 {
+        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D"]
+    }
+    if m == 3 {
+        give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
+    }
+    if m == 4 {
+        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_def|Go to Definition|F12", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
+    }
+    if m == 5 {
+        give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
+    }
+    if m == 6 {
+        give back ["terminal|New Terminal|Ctrl+Shift+J", "stop_terminal|Stop Terminal|"]
+    }
+    if m == 7 {
+        give back ["quick_start|Quick Start for C# Developers|", "about|About Sortie|"]
+    }
+    if ap[56] == CTX_EDITOR {
+        give back ["cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "goto_def|Go to Definition|F12", "-", "select_all|Select All|Ctrl+A"]
+    }
+    if ap[56] == CTX_ROOT {
+        give back ["new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "fpaste|Paste|Ctrl+V", "-", "copy_path|Copy Path|Shift+Alt+C", "reveal|" + reveal_label() + "|Shift+Alt+R", "open_term|Open in Terminal|", "-", "refresh|Refresh Explorer|"]
+    }
+    give back ["new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "fcut|Cut|Ctrl+X", "fcopy|Copy|Ctrl+C", "fpaste|Paste|Ctrl+V", "-", "copy_path|Copy Path|Shift+Alt+C", "copy_rel|Copy Relative Path|", "reveal|" + reveal_label() + "|Shift+Alt+R", "open_term|Open in Terminal|", "-", "rename|Rename...|F2", "delete|Delete|Del"]
+}
+
+-- Greyed-out items do nothing.
+task menu_enabled(act: word) -> bool {
+    pilot has_tab = ap[1] >= 0
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "select_all" or act == "dup_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "find_next" { give back has_tab and ap_w[4] != "" }
+    if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
+    if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
+    if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
+    if act == "stop" { give back hq_busy(0) }
+    if act == "stop_terminal" { give back hq_term_live() }
+    give back true
+}
+
+task menu_part(item: word, i: int) -> word {
+    pilot parts = item.split("|")
+    if i >= parts.length() { give back "" }
+    give back parts[i]
+}
+
+task menu_width(items: List<word>) -> int {
+    pilot mut w = 220
+    for each i in 0..items.length() {
+        pilot it: word = items[i]
+        if it == "-" { continue }
+        pilot need = sumi_text_width(menu_part(it, 1), 13, 0) + sumi_text_width(menu_part(it, 2), 12, 0) + 64
+        if need > w { w = need }
+    }
+    give back w
+}
+
+task menu_height(items: List<word>) -> int {
+    pilot mut h = 8
+    for each i in 0..items.length() {
+        pilot it: word = items[i]
+        if it == "-" { h += MI_SEP } else { h += MI_H }
+    }
+    give back h
+}
+
+-- Where the open menu's box goes: [x, y, w, h], kept inside the window.
+task menu_box() -> List<int> {
+    pilot items = menu_items(ap[49])
+    pilot w = menu_width(items)
+    pilot h = menu_height(items)
+    pilot mut x = 0
+    pilot mut y = MB_H
+    if ap[49] == MENU_CONTEXT {
+        x = ap[52]
+        y = ap[53]
+    } else if (ap[49] - 1) * 2 < mb_x.length() {
+        x = mb_x[(ap[49] - 1) * 2]
+    }
+    if x + w > ap[24] - 4 { x = ap[24] - 4 - w }
+    if y + h > ap[25] - STATUS_H { y = ap[25] - STATUS_H - h }
+    if x < 0 { x = 0 }
+    if y < 0 { y = 0 }
+    give back [x, y, w, h]
+}
+
+-- The item row under (x, y) in the open menu, or -1.
+task menu_row_at(x: int, y: int) -> int {
+    pilot b = menu_box()
+    if x < b[0] or x >= b[0] + b[2] or y < b[1] or y >= b[1] + b[3] { give back 0 - 1 }
+    pilot items = menu_items(ap[49])
+    pilot mut ry = b[1] + 4
+    for each i in 0..items.length() {
+        pilot it: word = items[i]
+        pilot mut rh = MI_H
+        if it == "-" { rh = MI_SEP }
+        if y >= ry and y < ry + rh {
+            if it == "-" { give back 0 - 1 }
+            give back i
+        }
+        ry += rh
+    }
+    give back 0 - 1
+}
+
+task menu_open(m: int) -> void {
+    ap[49] = m
+    ap[50] = 0 - 1
+    close_completion()
+    sumi_redraw()
+}
+
+task menu_close() -> void {
+    if ap[49] == 0 { give back }
+    ap[49] = 0
+    ap[50] = 0 - 1
+    sumi_redraw()
+}
+
+task paint_menubar() -> void {
+    pilot w = ap[24]
+    sumi_rect(0, 0, w, MB_H, 0, C_ACT, 255)
+    sumi_rect(0, MB_H - 1, w, 1, 0, C_BORDER, 255)
+    -- the Sortie mark, small, where a title bar keeps its icon
+    ln(24, 7, 32, 15, 22, C_ACCENT)
+    ln(32, 15, 24, 23, 22, C_ACCENT)
+    ln(24, 23, 16, 15, 22, C_ACCENT)
+    ln(16, 15, 24, 7, 22, C_ACCENT)
+    mb_x.clear()
+    pilot mut x = ACT_W + 4
+    for each m in 1..MENU_COUNT + 1 {
+        pilot t = menu_title(m)
+        pilot tw = sumi_text_width(t, 13, 0) + 20
+        pilot hover = ap[20] >= x and ap[20] < x + tw and ap[21] < MB_H
+        if ap[49] == m { sumi_rect(x, 4, tw, MB_H - 8, 4, C_PICK, 255) }
+        else if hover { sumi_rect(x, 4, tw, MB_H - 8, 4, C_HOVER, 255) }
+        pilot mut tc = C_DIM
+        if ap[49] == m or hover { tc = C_TEXT }
+        sumi_text_snapped(x + 10, 20, t, 13, 0, tc, 255)
+        mb_x.push(x)
+        mb_x.push(x + tw)
+        x += tw
+    }
+    -- the open folder's name in the middle, like a title bar
+    pilot mut title = "Sortie"
+    if ap[1] >= 0 { title = tb_name[ap[1]] + "  -  " + title }
+    if folder_open() { title = tree_root_name() + "  -  " + title }
+    pilot ttw = sumi_text_width(title, 12, 0)
+    pilot tx = (w - ttw) / 2
+    if tx > x + 20 { sumi_text_snapped(tx, 20, title, 12, 0, C_DIM, 255) }
+}
+
+task paint_menu() -> void {
+    if ap[49] == 0 { give back }
+    pilot items = menu_items(ap[49])
+    pilot b = menu_box()
+    pilot x = b[0]
+    pilot y = b[1]
+    pilot w = b[2]
+    sumi_rect(x - 1, y - 1, w + 2, b[3] + 2, 6, C_BORDER, 255)
+    sumi_rect(x, y, w, b[3], 6, C_SIDE, 255)
+    pilot hover = menu_row_at(ap[20], ap[21])
+    pilot mut ry = y + 4
+    for each i in 0..items.length() {
+        pilot it: word = items[i]
+        if it == "-" {
+            sumi_rect(x + 10, ry + 4, w - 20, 1, 0, C_BORDER, 255)
+            ry += MI_SEP
+            continue
+        }
+        pilot on = menu_enabled(menu_part(it, 0))
+        if on and (i == hover or i == ap[50]) { sumi_rect(x + 4, ry, w - 8, MI_H, 4, C_PICK, 255) }
+        pilot mut lc = C_TEXT
+        if not on { lc = C_FAINT }
+        sumi_text_snapped(x + 14, ry + 18, menu_part(it, 1), 13, 0, lc, 255)
+        pilot keys = menu_part(it, 2)
+        if keys != "" {
+            pilot mut kc = C_DIM
+            if not on { kc = C_FAINT }
+            sumi_text_snapped(x + w - 14 - sumi_text_width(keys, 12, 0), ry + 18, keys, 12, 0, kc, 255)
+        }
+        ry += MI_H
+    }
+}
+
+-- A left click while a menu is open, or on the menu bar. Gives back true
+-- when the menus took it.
+task press_menu(x: int, y: int) -> bool {
+    if y < MB_H {
+        for each m in 1..MENU_COUNT + 1 {
+            if (m - 1) * 2 + 1 >= mb_x.length() { break }
+            if x >= mb_x[(m - 1) * 2] and x < mb_x[(m - 1) * 2 + 1] {
+                if ap[49] == m { menu_close() } else { menu_open(m) }
+                give back true
+            }
+        }
+        menu_close()
+        give back true
+    }
+    if ap[49] == 0 { give back false }
+    pilot row = menu_row_at(x, y)
+    if row >= 0 {
+        menu_pick(row)
+        give back true
+    }
+    pilot b = menu_box()
+    pilot inside = x >= b[0] and x < b[0] + b[2] and y >= b[1] and y < b[1] + b[3]
+    menu_close()
+    -- a click on a separator stays in the menu; one outside just closes it
+    give back inside
+}
+
+-- Moving over another title while a menu bar menu is open switches to it.
+task hover_menu(x: int, y: int) -> void {
+    if ap[49] == 0 or ap[49] == MENU_CONTEXT or y >= MB_H { give back }
+    for each m in 1..MENU_COUNT + 1 {
+        if (m - 1) * 2 + 1 >= mb_x.length() { break }
+        if x >= mb_x[(m - 1) * 2] and x < mb_x[(m - 1) * 2 + 1] and ap[49] != m { menu_open(m) }
+    }
+}
+
+task menu_pick(row: int) -> void {
+    pilot items = menu_items(ap[49])
+    if row < 0 or row >= items.length() { give back }
+    pilot act = menu_part(items[row], 0)
+    if act == "" or not menu_enabled(act) { give back }
+    menu_close()
+    do_action(act)
+}
+
+-- Keys while a menu is open, and Alt+letter to open one. Gives back true
+-- when the menus took the key.
+task menu_key(key: int) -> bool {
+    if ap[49] == 0 {
+        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 {
+            pilot letters = "fevgrth"
+            pilot letter = char_to_word(96 + key)
+            for each m in 0..MENU_COUNT {
+                if letters.substring(m, 1) == letter {
+                    menu_open(m + 1)
+                    give back true
+                }
+            }
+        }
+        give back false
+    }
+    pilot items = menu_items(ap[49])
+    pilot n = items.length()
+    if key == K_ESCAPE {
+        menu_close()
+        give back true
+    }
+    if key == K_UP or key == K_DOWN {
+        pilot mut i = ap[50]
+        repeat n times {
+            if key == K_DOWN { i = (i + 1) % n } else { i = (i + n - 1) % n }
+            if i < 0 { i = n - 1 }
+            pilot it: word = items[i]
+            if it != "-" and menu_enabled(menu_part(it, 0)) { break }
+        }
+        ap[50] = i
+        sumi_redraw()
+        give back true
+    }
+    if (key == K_LEFT or key == K_RIGHT) and ap[49] != MENU_CONTEXT {
+        if key == K_RIGHT { menu_open(ap[49] % MENU_COUNT + 1) }
+        else { menu_open((ap[49] + MENU_COUNT - 2) % MENU_COUNT + 1) }
+        give back true
+    }
+    if key == K_ENTER {
+        if ap[50] >= 0 { menu_pick(ap[50]) } else { menu_close() }
+        give back true
+    }
+    give back key != K_CTRL and key != K_SHIFT and key != K_ALT
+}
+
+-- A right click: the explorer gets the file menu, the editor its edit menu.
+task right_press(x: int, y: int) -> void {
+    menu_close()
+    if ap[35] > 0 and ap[35] != PL_FIND { pl_close() }
+    if y < MB_H or y >= ap[25] - STATUS_H or x < ACT_W { give back }
+    if ap[16] == 1 and x < ed_x() {
+        if not folder_open() { give back }
+        ap[12] = 1
+        pilot row = (y - TREE_Y + ap[3]) / ROW_H
+        if y >= TREE_Y and row >= 0 and row < tree_count() {
+            ap[10] = row
+            ap[54] = row
+            ap[56] = CTX_ROW
+        } else {
+            ap[10] = 0 - 1
+            ap[54] = 0 - 1
+            ap[56] = CTX_ROOT
+        }
+    } else if x >= ed_x() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 {
+        ap[56] = CTX_EDITOR
+        ap[12] = 0
+        -- a right click outside the selection moves the caret there first
+        if not sh_has_selection() {
+            pilot p = pos_at(x, y)
+            sh_set_cursor(p[0], p[1], false)
+        }
+    } else {
+        give back
+    }
+    ap[52] = x
+    ap[53] = y
+    menu_open(MENU_CONTEXT)
+}
+
+-- ── buttons (start page, empty explorer) ──
+
+task button(x: int, y: int, w: int, h: int, label: word, act: word, accent: bool) -> void {
+    pilot hover = ap[20] >= x and ap[20] < x + w and ap[21] >= y and ap[21] < y + h
+    if accent {
+        pilot mut bg = C_ACCENT
+        if hover { bg = 0xFF85D5 }
+        sumi_rect(x, y, w, h, 4, bg, 255)
+        sumi_text_snapped(x + (w - sumi_text_width(label, 13, 1)) / 2, y + h / 2 + 5, label, 13, 1, C_ACT, 255)
+    } else {
+        pilot mut tc = 0x82AAFF
+        if hover { tc = 0xB4CCFF }
+        sumi_text_snapped(x, y + h / 2 + 5, label, 13, 0, tc, 255)
+    }
+    bt_box.push(x)
+    bt_box.push(y)
+    bt_box.push(w)
+    bt_box.push(h)
+    bt_act.push(act)
+}
+
+task press_button(x: int, y: int) -> bool {
+    for each i in 0..bt_act.length() {
+        pilot bx = bt_box[i * 4]
+        pilot by = bt_box[i * 4 + 1]
+        if x >= bx and x < bx + bt_box[i * 4 + 2] and y >= by and y < by + bt_box[i * 4 + 3] {
+            do_action(bt_act[i])
+            give back true
+        }
+    }
+    give back false
+}
+
+-- What VS Code shows with no folder open: Start (new file, open file,
+-- open folder) and the recent folders.
+task paint_start(x0: int, y0: int, w: int, h: int) -> void {
+    pilot mut x = x0 + 80
+    if w < 560 { x = x0 + 24 }
+    pilot mut y = y0 + 70
+    sumi_text_snapped(x, y, "Sortie", 34, 1, C_TEXT, 255)
+    sumi_text_snapped(x, y + 30, "FREAK IDE  -  " + sortie_version() + " developer preview", 14, 0, C_DIM, 255)
+    y += 80
+    sumi_text_snapped(x, y, "Start", 16, 1, C_TEXT, 255)
+    y += 12
+    button(x, y, 240, 26, "New File...", "new_text", false)
+    button(x, y + 28, 240, 26, "Open File...", "open_file", false)
+    button(x, y + 56, 240, 26, "Open Folder...", "open_folder", false)
+    y += 120
+    sumi_text_snapped(x, y, "Recent", 16, 1, C_TEXT, 255)
+    y += 12
+    if recent.length() == 0 {
+        sumi_text_snapped(x, y + 18, "Folders you open show up here.", 13, 0, C_DIM, 255)
+        give back
+    }
+    pilot mut shown = recent.length()
+    if shown > 8 { shown = 8 }
+    for each i in 0..shown {
+        pilot r: word = recent[i]
+        pilot name = tree_base(r)
+        button(x, y, sumi_text_width(name, 13, 0) + 4, 26, name, "recent:" + word_from_int(i), false)
+        sumi_text_snapped(x + sumi_text_width(name, 13, 0) + 18, y + 18, r, 12, 0, C_DIM, 255)
+        y += 28
+    }
+}
+
+-- ── file pickers and file actions ──
+
+task home_dir() -> word {
+    pilot mut home = process::env("USERPROFILE")
+    if home == "" or not hq_windows() { home = process::env("HOME") }
+    give back home
+}
+
+-- Where a picker starts: the open folder, else home.
+task picker_start() -> word {
+    if folder_open() { give back canon(tree_root()) }
+    give back home_dir()
+}
+
+task ask_open_folder() -> void {
+    if deck_busy() {
+        status("A file dialog is already open.")
+        give back
+    }
+    if deck_ask(DK_FOLDER, picker_start(), "", "") { status("Pick a folder in the dialog...") }
+    else { pl_open(PL_FOLDER) }
+}
+
+task ask_open_file() -> void {
+    if deck_busy() {
+        status("A file dialog is already open.")
+        give back
+    }
+    if deck_ask(DK_FILE, picker_start(), "", "") { status("Pick a file in the dialog...") }
+    else { name_box(NAME_OPEN_FILE, "", picker_start() + "/") }
+}
+
+-- Save As: the system dialog, else a path typed in the command bar.
+task ask_save_as() -> void {
+    if ap[1] < 0 { give back }
+    if deck_busy() {
+        status("A file dialog is already open.")
+        give back
+    }
+    ap[51] = tb_id[ap[1]]
+    if deck_ask(DK_SAVE, save_as_start(), tb_name[ap[1]], "") { status("Choose where to save in the dialog...") }
+    else { save_as_box() }
+}
+
+-- The folder Save As starts in: the tab's own, else the open folder or home.
+task save_as_start() -> word {
+    pilot a = save_as_tab()
+    if a >= 0 and tb_path[a] != "" { give back dir_of(canon(tb_path[a])) }
+    give back picker_start()
+}
+
+-- The tab Save As was asked for (it may not be the active one any more),
+-- or -1 when it was closed.
+task save_as_tab() -> int {
+    for each i in 0..tb_id.length() {
+        if tb_id[i] == ap[51] { give back i }
+    }
+    give back 0 - 1
+}
+
+-- Save As by typing the path (no system dialog).
+task save_as_box() -> void {
+    pilot a = save_as_tab()
+    if a < 0 { give back }
+    name_box(NAME_SAVE_AS, "", tree_join(save_as_start(), tb_name[a]))
+}
+
+-- Writes the tab Save As was asked for to path and makes that its file
+-- from now on. Gives back false when nothing was written and the path is
+-- worth fixing (the typed box stays open); true when done or moot.
+task save_to(path: word) -> bool {
+    if path == "" { give back false }
+    pilot asked = save_as_tab()
+    if asked < 0 {
+        status("That tab was closed, so nothing was saved.")
+        ap[51] = 0
+        give back true
+    }
+    pilot other = tab_of(path)
+    if other >= 0 and other != asked {
+        status(tree_base(path) + " is open in another tab; close that one first.")
+        give back false
+    }
+    activate(asked)
+    pilot a = ap[1]
+    pilot mut text = sh_text()
+    if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
+    pilot t = fs::write_checked(path, text)
+    pilot written = fs::result_ok(t)
+    -- the file can be in place even when syncing its folder failed after
+    pilot published = written or fs::result_completed(t)
+    pilot why = fs::result_error(t)
+    fs::result_release(t)
+    if not published {
+        status("Couldn't save " + path + ": " + why)
+        give back false
+    }
+    ap[51] = 0
+    tb_path[a] = path
+    tb_name[a] = tree_base(path)
+    tb_canon[a] = canon(path)
+    sh_mark_saved()
+    tb_dirty[a] = 0
+    sh_break_group()
+    if written { status("Saved " + tb_name[a]) }
+    else { status("Saved " + tb_name[a] + ", but its folder couldn't be synced (" + why + "); it may not survive a crash yet.") }
+    check_file(path)
+    if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
+    refresh_tree()
+    refresh_files()
+    give back true
+}
+
+-- A new, empty tab with no file yet ("Untitled-1"); Ctrl+S asks where.
+task new_text_file() -> void {
+    stash()
+    ap[57] = ap[57] + 1
+    pilot id = ap[17]
+    ap[17] = id + 1
+    tb_path.push("")
+    tb_name.push("Untitled-" + word_from_int(ap[57]))
+    tb_text.push("")
+    tb_id.push(id)
+    tb_line.push(0)
+    tb_col.push(0)
+    tb_scroll.push(0)
+    tb_dirty.push(0)
+    if hq_windows() { tb_crlf.push(1) } else { tb_crlf.push(0) }
+    tb_canon.push("")
+    sh_load("", id)
+    ap[1] = tb_path.length() - 1
+    ap[4] = 0
+    ap[5] = 0
+    ap[11] = now()
+    ap[12] = 0
+    sumi_redraw()
+}
+
+-- The folder a new file goes in: the picked explorer folder, the picked
+-- file's folder, else the open folder.
+task target_dir() -> word {
+    pilot row = ap[10]
+    if row >= 0 and row < tree_count() {
+        if tree_is_dir(row) { give back tree_path(row) }
+        give back dir_of(tree_path(row))
+    }
+    give back tree_root()
+}
+
+-- The command bar asks for a name; Enter does `kind` with it.
+task name_box(kind: int, target: word, text: word) -> void {
+    pl_open(PL_NAME)
+    ap[59] = kind
+    ap_w[7] = target
+    ap_w[3] = text
+}
+
+-- The command bar asks yes/no; Enter does `kind` to ap_w[7].
+task ask_box(kind: int, target: word, question: word) -> void {
+    pl_open(PL_ASK)
+    ap[59] = kind
+    ap_w[7] = target
+    ap_w[8] = question
+}
+
+-- The project-relative form of a path ("src/main.fk").
+task rel_path(p: word) -> word {
+    pilot root = hq_slashes(tree_root())
+    pilot x = hq_slashes(p)
+    if root != "" and x.starts_with(root + "/") { give back x.substring(root.length() + 1, x.length() - root.length() - 1) }
+    give back tree_base(p)
+}
+
+-- Opens every folder on the way to path and picks its row.
+task tree_reveal(path: word) -> void {
+    pilot mut changed = true
+    repeat while changed {
+        changed = false
+        for each i in 0..tree_count() {
+            if tree_is_dir(i) and not tree_is_open(i) and deck_inside(tree_path(i), path) and not same_path(tree_path(i), path) {
+                tree_toggle(i)
+                changed = true
+                break
+            }
+        }
+    }
+    for each i in 0..tree_count() {
+        if same_path(tree_path(i), path) {
+            ap[10] = i
+            -- scroll the row into view
+            pilot top = i * ROW_H
+            pilot view = ap[25] - STATUS_H - TREE_Y
+            if top < ap[3] { ap[3] = top }
+            if top + ROW_H > ap[3] + view { ap[3] = top + ROW_H - view }
+        }
+    }
+    sumi_redraw()
+}
+
+-- Tabs on from (or inside it, for a folder) follow it to to. from_canon is
+-- from's real path, taken before the move, so a tab opened under another
+-- spelling (a link, other letter case) follows too.
+task tabs_moved(from: word, from_canon: word, to: word) -> void {
+    hq_forget_problems(from)
+    hq_forget_problems(from_canon)
+    pilot f = hq_slashes(from)
+    pilot fc = hq_slashes(from_canon)
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        pilot c: word = tb_canon[i]
+        if p == "" { continue }
+        pilot mut rest = ""
+        if deck_inside(from, p) { rest = hq_slashes(p).substring(f.length(), p.length() - f.length()) }
+        else if fc != "" and c != "" and deck_inside(from_canon, c) { rest = hq_slashes(c).substring(fc.length(), c.length() - fc.length()) }
+        else { continue }
+        pilot mut np = to + rest
+        if hq_windows() { np = np.replace("/", "\\") }
+        tb_path[i] = np
+        tb_name[i] = tree_base(np)
+        tb_canon[i] = canon(np)
+    }
+}
+
+-- Drops problems (and pending checks) for files on path that are gone.
+-- When the whole path went, everything under it goes; after a delete that
+-- stopped half way, only the files that really went lose theirs.
+task forget_gone(path: word, path_canon: word) -> void {
+    if tree_gone(path) {
+        hq_forget_problems(path)
+        hq_forget_problems(path_canon)
+        give back
+    }
+    hq_forget_gone(path)
+    if path_canon != path { hq_forget_gone(path_canon) }
+}
+
+-- Tabs on path (or inside it, for a folder) whose file is gone close.
+-- path_canon is path's real path, taken before the delete. A tab with
+-- unsaved changes stays open as an unsaved untitled tab, so its text isn't
+-- lost; a file still on disk (a delete that stopped half way) keeps its
+-- tab. Gives back how many tabs were kept as untitled.
+task tabs_gone(path: word, path_canon: word) -> int {
+    forget_gone(path, path_canon)
+    pilot mut kept = 0
+    pilot mut i = tb_path.length() - 1
+    repeat while i >= 0 {
+        pilot p: word = tb_path[i]
+        pilot c: word = tb_canon[i]
+        pilot mut hit = p != "" and deck_inside(path, p)
+        if not hit and p != "" and path_canon != "" and c != "" and deck_inside(path_canon, c) { hit = true }
+        if hit and tree_gone(p) {
+            pilot mut dirty = tb_dirty[i] == 1
+            if i == ap[1] { dirty = sh_dirty() }
+            if dirty {
+                tb_path[i] = ""
+                tb_canon[i] = ""
+                kept += 1
+            } else {
+                ap[22] = tb_id[i]
+                close_tab(i)
+            }
+        }
+        i -= 1
+    }
+    give back kept
+}
+
+-- The status line after a delete: names it, and says when unsaved tabs
+-- stayed open.
+task deleted_status(name: word, kept: int) -> void {
+    if kept > 0 { status("Deleted " + name + "; " + word_from_int(kept) + " unsaved tab(s) stay open untitled (Ctrl+S saves them elsewhere).") }
+    else { status("Deleted " + name) }
+}
+
+task unsaved_inside(path: word) -> int {
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty and p != "" and deck_inside(path, p) { n += 1 }
+    }
+    give back n
+}
+
+-- The explorer row the file actions are about (the picked row).
+task picked_path() -> word {
+    if ap[10] >= 0 and ap[10] < tree_count() { give back tree_path(ap[10]) }
+    give back ""
+}
+
+task after_files_changed(show: word) -> void {
+    refresh_tree()
+    refresh_files()
+    -- go to definition must find files at their new paths, not old ones
+    index_symbols()
+    if show != "" { tree_reveal(show) }
+}
+
+task delete_path(path: word) -> void {
+    if path == "" { give back }
+    pilot mut q = "Delete " + tree_base(path) + "? It goes to the "
+    if hq_windows() { q = q + "Recycle Bin." } else { q = q + "trash." }
+    pilot n = unsaved_inside(path)
+    if n > 0 { q = q + " Tabs with unsaved changes stay open, untitled." }
+    ask_box(ASK_TRASH, path, q)
+}
+
+task rename_path(path: word) -> void {
+    if path == "" { give back }
+    name_box(NAME_RENAME, path, tree_base(path))
+}
+
+task paste_files() -> void {
+    pilot src = ap_w[9]
+    if src == "" or tree_kind_of(src) == 0 {
+        status("Nothing to paste: copy or cut a file in the explorer first.")
+        give back
+    }
+    pilot dir = target_dir()
+    pilot name = tree_base(src)
+    if ap[58] == 2 {
+        pilot dest = deck_path(dir, name)
+        if same_path(canon(dir_of(src)), canon(dir)) {
+            ap_w[9] = ""
+            give back
+        }
+        pilot src_canon = canon_entry(src)
+        pilot why = deck_move(src, dest)
+        if why != "" {
+            status(why)
+            give back
+        }
+        tabs_moved(src, src_canon, dest)
+        ap_w[9] = ""
+        status(with_warning("Moved " + name + " to " + rel_path(dir)))
+        after_files_changed(dest)
+        give back
+    }
+    if tree_kind_of(src) == 3 {
+        status("Copying a link isn't supported; copy the file it points to instead.")
+        give back
+    }
+    pilot dest = deck_path(dir, deck_free_name(dir, name))
+    pilot why = deck_copy(src, dest)
+    if why != "" { status(why) } else { status("Pasted " + tree_base(dest) + " in " + rel_path(dir)) }
+    after_files_changed(dest)
+}
+
+-- Runs a menu item, button or shortcut by name.
+task do_action(act: word) -> void {
+    if act.starts_with("recent:") {
+        pilot i = act.substring(7, act.length() - 7).to_int()
+        if i >= 0 and i < recent.length() { pilot opened = open_target(recent[i]) }
+        give back
+    }
+    if act == "new_text" { new_text_file() }
+    else if act == "new_file" {
+        -- with no folder open there is nowhere to put it: an untitled tab
+        if folder_open() { name_box(NAME_FILE, target_dir(), "") } else { new_text_file() }
+    }
+    else if act == "new_folder" {
+        if folder_open() { name_box(NAME_FOLDER, target_dir(), "") } else { status("Open a folder first (Ctrl+K Ctrl+O).") }
+    }
+    else if act == "open_file" { ask_open_file() }
+    else if act == "open_folder" { ask_open_folder() }
+    else if act == "open_recent" { pl_open(PL_FOLDER) }
+    else if act == "save" { save_active() }
+    else if act == "save_as" { ask_save_as() }
+    else if act == "save_all" {
+        pilot why = save_all()
+        pilot left = untitled_unsaved()
+        if why != "" { status(why) }
+        else if left > 0 { status("Saved files; " + word_from_int(left) + " untitled tab(s) still need Save As (Ctrl+Shift+S).") }
+        else { status("Saved all") }
+    }
+    else if act == "close_editor" { close_tab(ap[1]) }
+    else if act == "close_folder" { close_folder() }
+    else if act == "exit" { ask_exit() }
+    else if act == "undo" {
+        pilot u = sh_undo()
+        touched()
+    }
+    else if act == "redo" {
+        pilot r = sh_redo()
+        touched()
+    }
+    else if act == "cut" { pilot c1 = key_command(24) }
+    else if act == "copy" { pilot c2 = key_command(3) }
+    else if act == "paste" { request_paste() }
+    else if act == "find" { pl_open(PL_FIND) }
+    else if act == "find_next" {
+        ap[35] = PL_FIND
+        ap[43] = ap[43] + 1
+        ap_w[3] = ap_w[4]
+        find_step(false)
+    }
+    else if act == "select_all" {
+        sh_select_all()
+        touched()
+    }
+    else if act == "dup_line" {
+        sh_duplicate_line()
+        touched()
+    }
+    else if act == "explorer" { act_press(ACT_EXPLORER) }
+    else if act == "problems" {
+        ap[30] = 1
+        ap[32] = 1
+        ap[33] = 0
+    }
+    else if act == "output" {
+        ap[30] = 1
+        ap[32] = 0
+    }
+    else if act == "terminal" { term_open() }
+    else if act == "stop_terminal" { hq_term_stop() }
+    else if act == "goto_file" { pl_open(PL_FILES) }
+    else if act == "goto_line" { pl_open(PL_LINE) }
+    else if act == "goto_def" { goto_definition() }
+    else if act == "next_tab" {
+        pilot n = tb_path.length()
+        if n > 1 { activate((ap[1] + 1) % n) }
+    }
+    else if act == "prev_tab" {
+        pilot n = tb_path.length()
+        if n > 1 { activate((ap[1] + n - 1) % n) }
+    }
+    else if act == "run" { start_job(3) }
+    else if act == "stop" { hq_stop(0) }
+    else if act == "build" { start_job(2) }
+    else if act == "test" { start_job(4) }
+    else if act == "quick_start" { open_quick_start() }
+    else if act == "about" { status("Sortie " + sortie_version() + " Developer Preview: the FREAK IDE, written in FREAK. freak: " + hq_find_freak()) }
+    else if act == "fcut" or act == "fcopy" {
+        pilot p = picked_path()
+        if p != "" {
+            ap_w[9] = p
+            if act == "fcut" { ap[58] = 2 } else { ap[58] = 1 }
+            if act == "fcut" { status("Cut " + tree_base(p) + ": paste it into another folder") }
+            else { status("Copied " + tree_base(p) + ": paste it into a folder") }
+        }
+    }
+    else if act == "fpaste" { paste_files() }
+    else if act == "copy_path" {
+        pilot mut p = picked_path()
+        if p == "" { p = tree_root() }
+        clip_set(canon(p))
+        status("Copied the path")
+    }
+    else if act == "copy_rel" {
+        pilot p = picked_path()
+        if p != "" {
+            clip_set(rel_path(p))
+            status("Copied " + rel_path(p))
+        }
+    }
+    else if act == "reveal" {
+        pilot mut p = picked_path()
+        pilot mut is_dir = false
+        if p == "" {
+            p = tree_root()
+            is_dir = true
+        } else if tree_kind_of(p) == 2 {
+            -- a folder opens beside its siblings with it picked
+            is_dir = false
+        }
+        if not deck_reveal(canon(p), is_dir) { status("Couldn't find a file manager to open.") }
+    }
+    else if act == "open_term" {
+        term_open()
+        pilot mut dir = picked_path()
+        if dir == "" { dir = tree_root() }
+        if tree_kind_of(dir) == 1 { dir = dir_of(dir) }
+        pilot started = hq_term_start(canon(dir))
+    }
+    else if act == "refresh" { after_files_changed("") }
+    else if act == "rename" { rename_path(picked_path()) }
+    else if act == "delete" { delete_path(picked_path()) }
+    sumi_redraw()
+}
+
+-- Help > Quick Start: QUICKSTART.md beside the Sortie executable (the
+-- zip and tarball ship it there).
+task open_quick_start() -> void {
+    pilot exe = canon(process::arg(0))
+    pilot here = dir_of(exe)
+    pilot mut doc = tree_join(here, "QUICKSTART.md")
+    if tree_kind_of(doc) != 1 { doc = tree_join(dir_of(here), "docs/quick-start.md") }
+    if tree_kind_of(doc) != 1 {
+        status("QUICKSTART.md isn't next to Sortie; it's in docs/ of the Sortie repo.")
+        give back
+    }
+    pilot opened = sortie_open_file(doc)
+}
+
+-- Untitled tabs with text not saved anywhere (Save All skips them).
+task untitled_unsaved() -> int {
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty and tb_path[i] == "" { n += 1 }
+    }
+    give back n
+}
+
+task close_folder() -> void {
+    pilot why = save_all()
+    if why != "" {
+        status(why + ", so the folder stays open.")
+        give back
+    }
+    -- Save All skips untitled files: keep those with changes open (a close
+    -- warning from earlier must not count as yes here)
+    ap[22] = 0 - 1
+    pilot mut kept = 0
+    pilot mut i = tb_path.length() - 1
+    repeat while i >= 0 {
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty { kept += 1 } else { close_tab(i) }
+        i -= 1
+    }
+    if kept > 0 { status(word_from_int(kept) + " unsaved untitled file(s) stay open.") }
+    tree_set_root("")
+    scout_index("")
+    -- the closed project's definitions go; FREAK's std stays
+    index_symbols()
+    ap[10] = 0 - 1
+    ap[3] = 0
+    load_recent()
+    sumi_redraw()
+}
+
+-- Exit; with unsaved changes it takes a second Exit (like closing a tab).
+task ask_exit() -> void {
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty { n += 1 }
+    }
+    if n > 0 and now() - ap[61] > 4000 {
+        ap[61] = now()
+        status(word_from_int(n) + " file(s) have unsaved changes. Choose Exit again to throw them away, or Save All first.")
+        give back
+    }
+    ap[60] = 1
+}
+
+-- What a finished file dialog or trash helper said.
+task deck_done() -> void {
+    pilot kind = deck_kind()
+    pilot answer = deck_answer()
+    pilot why = deck_failed()
+    if kind == DK_TRASH {
+        pilot target = deck_target()
+        if why != "" or tree_kind_of(target) != 0 {
+            pilot mut msg = why
+            if msg == "" { msg = "it is still there" }
+            ask_box(ASK_DELETE, target, "Couldn't move " + tree_base(target) + " to the trash (" + msg + "). Delete it for good?")
+            give back
+        }
+        -- the helper got the full path (the link itself for a link)
+        pilot kept = tabs_gone(target, canon(target))
+        deleted_status(tree_base(target), kept)
+        after_files_changed("")
+        give back
+    }
+    if why != "" {
+        status("The file dialog didn't open (" + why + "). Type the path instead.")
+        if kind == DK_FOLDER { pl_open(PL_FOLDER) }
+        else if kind == DK_FILE { name_box(NAME_OPEN_FILE, "", picker_start() + "/") }
+        else if kind == DK_SAVE { save_as_box() }
+        give back
+    }
+    if answer == "" {
+        status("")
+        give back
+    }
+    if kind == DK_FOLDER { pilot opened = open_target(answer) }
+    else if kind == DK_FILE {
+        pilot opened2 = sortie_open_file(answer)
+    } else if kind == DK_SAVE {
+        -- the dialog already asked before replacing a file
+        pilot saved = save_to(answer)
+    }
+    sumi_redraw()
+}
+
+-- The name box's placeholder and the line under it.
+task name_prompt() -> word {
+    pilot k = ap[59]
+    if k == NAME_FOLDER { give back "Folder name" }
+    if k == NAME_RENAME { give back "New name" }
+    if k == NAME_SAVE_AS { give back "Full path to save to" }
+    if k == NAME_OPEN_FILE { give back "Full path of the file to open" }
+    give back "File name"
+}
+
+task name_hint() -> word {
+    pilot k = ap[59]
+    pilot mut where_at = rel_path(ap_w[7])
+    if same_path(ap_w[7], tree_root()) { where_at = tree_root_name() }
+    if k == NAME_SAVE_AS { give back "No file dialog here: type a full path, then Enter." }
+    if k == NAME_OPEN_FILE { give back "No file dialog here: type a full path, then Enter." }
+    pilot bad = deck_bad_name(pl_text())
+    if pl_text() != "" and bad != "" { give back bad }
+    if k == NAME_RENAME { give back "Rename " + tree_base(ap_w[7]) + ": Enter renames, Esc cancels." }
+    if k == NAME_FOLDER { give back "New folder in " + where_at + ": Enter makes it, Esc cancels." }
+    give back "New file in " + where_at + " (a/b.fk makes folders too): Enter makes it, Esc cancels."
+}
+
+-- Enter in the name box.
+task name_accept() -> void {
+    pilot kind = ap[59]
+    pilot text = pl_text()
+    if kind == NAME_OPEN_FILE or kind == NAME_SAVE_AS {
+        pilot path = home_path(text.trim())
+        if path == "" { give back }
+        if kind == NAME_OPEN_FILE {
+            if sortie_open_file(path) { pl_close() }
+            give back
+        }
+        -- typed over an existing file: ask first (unless it is the tab's own)
+        pilot a = save_as_tab()
+        pilot own = a >= 0 and tb_path[a] != "" and same_path(canon(tb_path[a]), canon(path))
+        if tree_kind_of(path) == 1 and not own {
+            ask_box(ASK_OVERWRITE, path, tree_base(path) + " already exists. Replace it?")
+            give back
+        }
+        -- a failed save keeps the box open to fix the path
+        if save_to(path) { pl_close() }
+        give back
+    }
+    pilot bad = deck_bad_name(text)
+    if bad != "" {
+        status(bad)
+        give back
+    }
+    pilot target = ap_w[7]
+    if kind == NAME_RENAME {
+        pilot dest = deck_path(dir_of(target), text)
+        pilot target_canon = canon_entry(target)
+        pilot why = deck_move(target, dest)
+        if why != "" {
+            status(why)
+            give back
+        }
+        pl_close()
+        tabs_moved(target, target_canon, dest)
+        status(with_warning("Renamed to " + text))
+        after_files_changed(dest)
+        give back
+    }
+    pilot path = deck_path(target, text)
+    pilot mut why = ""
+    if kind == NAME_FOLDER { why = deck_new_folder(path) } else { why = deck_new_file(path) }
+    if why != "" {
+        status(why)
+        give back
+    }
+    pl_close()
+    after_files_changed(path)
+    if kind == NAME_FILE {
+        pilot opened = sortie_open_file(path)
+        if deck_warning() != "" { status(with_warning("Made " + tree_base(path))) }
+    }
+}
+
+-- A done message plus the deck's warning, if the change wasn't synced.
+task with_warning(msg: word) -> word {
+    if deck_warning() == "" { give back msg }
+    give back msg + ", but " + deck_warning() + "."
+}
+
+-- Enter in the yes/no box.
+task ask_accept() -> void {
+    pilot kind = ap[59]
+    pilot target = ap_w[7]
+    pl_close()
+    if kind == ASK_TRASH {
+        -- one helper at a time: a picker still open isn't a missing trash
+        if deck_busy() {
+            status("A file dialog is still open; close it, then delete again.")
+            give back
+        }
+        if deck_ask(DK_TRASH, "", "", canon_entry(target)) {
+            status("Moving " + tree_base(target) + " to the trash...")
+        } else {
+            ask_box(ASK_DELETE, target, "There's no trash helper here (gio). Delete " + tree_base(target) + " for good?")
+        }
+    } else if kind == ASK_DELETE {
+        pilot target_canon = canon_entry(target)
+        pilot why = deck_delete(target)
+        -- only tabs whose file really went close (a delete can stop half way)
+        pilot kept = tabs_gone(target, target_canon)
+        if why != "" { status(why) } else { deleted_status(tree_base(target), kept) }
+        after_files_changed("")
+    } else if kind == ASK_OVERWRITE {
+        -- nothing written: give the typed path back to fix
+        if not save_to(target) {
+            pilot why = ap_w[1]
+            name_box(NAME_SAVE_AS, "", target)
+            status(why)
+        }
+    }
+}
+
+-- Keys for the explorer while it has focus (ap[12] == 1). Gives back true
+-- when it took the key.
+task tree_key(key: int) -> bool {
+    if ap[12] != 1 or ap[16] != 1 or not folder_open() { give back false }
+    pilot n = tree_count()
+    if key == K_UP or key == K_DOWN {
+        if n == 0 { give back true }
+        if ap[10] < 0 { ap[10] = 0 }
+        else if key == K_UP and ap[10] > 0 { ap[10] = ap[10] - 1 }
+        else if key == K_DOWN and ap[10] < n - 1 { ap[10] = ap[10] + 1 }
+        tree_reveal(tree_path(ap[10]))
+        give back true
+    }
+    if ap[10] < 0 or ap[10] >= n {
+        if ctrl() and key == 22 {
+            paste_files()
+            give back true
+        }
+        give back false
+    }
+    pilot row = ap[10]
+    if key == K_ENTER {
+        if tree_is_dir(row) { tree_toggle(row) } else { pilot opened = sortie_open_file(tree_path(row)) }
+        give back true
+    }
+    if key == K_RIGHT and tree_is_dir(row) and not tree_is_open(row) {
+        tree_toggle(row)
+        give back true
+    }
+    if key == K_LEFT and tree_is_dir(row) and tree_is_open(row) {
+        tree_toggle(row)
+        give back true
+    }
+    if key == K_F2 {
+        rename_path(tree_path(row))
+        give back true
+    }
+    if key == K_DELETE {
+        delete_path(tree_path(row))
+        give back true
+    }
+    if ctrl() and not shift() and (key == 3 or key == 24) {
+        if key == 3 { do_action("fcopy") } else { do_action("fcut") }
+        give back true
+    }
+    if ctrl() and key == 22 {
+        paste_files()
+        give back true
+    }
+    give back false
+}
+
+-- File shortcuts that work anywhere: Ctrl+N, Ctrl+O, Ctrl+R, Ctrl+Shift+S,
+-- Ctrl+Alt+N, F2 (rename the open file), Shift+Alt+R / Shift+Alt+C, and
+-- the Ctrl+K chords (Ctrl+K Ctrl+O folder, Ctrl+K S save all, Ctrl+K F
+-- close folder). Gives back true when it took the key.
+task file_key(key: int) -> bool {
+    pilot c = ctrl()
+    pilot s = shift()
+    pilot a = alt()
+    -- the second key of a Ctrl+K chord
+    if ap[55] > 0 {
+        pilot fresh = now() - ap[55] < CHORD_MS
+        ap[55] = 0
+        if fresh {
+            ap[13] = 0
+            if key == 15 { do_action("open_folder") }
+            else if key == 19 { do_action("save_all") }
+            else if key == 6 { do_action("close_folder") }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S or Ctrl+K F).") }
+            give back true
+        }
+    }
+    if c and not s and not a and key == 11 {
+        ap[55] = now()
+        status("Ctrl+K was pressed. Waiting for the second key...")
+        give back true
+    }
+    if c and not s and not a and key == 14 {
+        do_action("new_text")
+        give back true
+    }
+    if c and a and not s and key == 14 {
+        do_action("new_file")
+        give back true
+    }
+    if c and not s and not a and key == 15 {
+        do_action("open_file")
+        give back true
+    }
+    if c and not s and not a and key == 18 {
+        do_action("open_recent")
+        give back true
+    }
+    if c and s and not a and key == 19 {
+        do_action("save_as")
+        give back true
+    }
+    if s and a and not c and key == 18 {
+        do_action("reveal")
+        give back true
+    }
+    if s and a and not c and key == 3 {
+        do_action("copy_path")
+        give back true
+    }
+    -- F2 outside the explorer renames the open file
+    if key == K_F2 and ap[12] != 1 and ap[1] >= 0 and tb_path[ap[1]] != "" {
+        rename_path(tb_path[ap[1]])
+        give back true
+    }
+    give back false
+}
+
 task sortie_open_root(root: word) -> void {
     tree_set_root(root)
 }
 
 task sortie_frame(p: Cockpit) -> bool {
-    if sumi_landed(p) { give back false }
+    if sumi_landed(p) or ap[60] == 1 { give back false }
     pilot t0 = time::monotonic_ns()
     pilot window = sumi_window()
     ap[24] = ui::get_width(window)
     ap[25] = ui::get_height(window)
     ap[0] = ap[0] + 1
     pilot moved = hq_poll()
+    if deck_poll() { deck_done() }
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
         refresh_tree()
@@ -2863,6 +4194,8 @@ task sortie_frame(p: Cockpit) -> bool {
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
+    bt_box.clear()
+    bt_act.clear()
     paint_activity()
     paint_sidebar()
     paint_tabs()
@@ -2875,6 +4208,8 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_palette()
     paint_status()
     paint_act_tip()
+    paint_menubar()
+    paint_menu()
     sumi_ink_cockpit(false)
     pilot t2 = time::monotonic_ns()
     sumi_over()
@@ -2925,10 +4260,16 @@ task sortie_begin(target: word) -> void {
     pilot p = sortie_sumi("Sortie", 1280, 800, cockpit_theme_dark())
     ap[14] = sumi_glyph_advance(77, FS, MONO)
     if ap[14] < 1 { ap[14] = 8 }
-    tree_set_root(root)
-    remember_folder(canon(root))
-    scout_index(root)
+    -- no folder (Sortie started on its own): the start page
+    if root != "" {
+        tree_set_root(root)
+        remember_folder(canon(root))
+        scout_index(root)
+    }
+    -- with no folder this still reads FREAK's std, so a lone file opened
+    -- later gets completion and go to definition
     index_symbols()
+    load_recent()
     if file != "" { pilot opened = sortie_open_file(file) }
     ap_cockpit.push(p)
 }

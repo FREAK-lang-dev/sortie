@@ -11,7 +11,8 @@ Needs
   SORTIE_FREAK at the freak executable).
 
 Run it
-  ./sortie                      opens the current folder
+  ./sortie                      start page: open a folder, a file, or a recent one
+  ./sortie .                    opens the current folder
   ./sortie ~/code/my-project    opens that folder
   ./sortie ~/code/app/main.fk   opens the file and its folder
   Keep libfreakui_x11.so next to the sortie executable.
@@ -34,13 +35,27 @@ Run and errors
                        project folder, so a cd is forgotten
 
 Finding your way
-  Ctrl+O               open a folder (type or paste a path; recent ones listed)
+  Ctrl+K Ctrl+O        open a folder (system folder picker)
+  Ctrl+O               open a file          Ctrl+R  open a recent folder
   Ctrl+P               go to a file in the project
   Ctrl+F               find in the file; Enter / F3 next, Shift for previous
   Ctrl+G               go to a line
   F12 / Ctrl+click     go to where a name is defined
   Rest the mouse on a name to see its signature and docs. Completion pops
   up as you type: Up/Down, then Enter or Tab; Esc closes it.
+
+Files (the File menu and a right click in the explorer)
+  Ctrl+N               new untitled file    Ctrl+Alt+N  new file in the explorer
+  Ctrl+Shift+S         save as              Ctrl+K S    save all
+                       Pickers use zenity or kdialog when installed, otherwise
+                       you type the path.
+  Click a file in the explorer and it opens; the explorer keeps focus:
+  F2                   rename (tabs follow)
+  Del                  delete to the trash (tabs close)
+  Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files and folders
+  Shift+Alt+C          copy the path       Shift+Alt+R  open containing folder
+  Up / Down / Enter, Left / Right fold folders. Typing goes back to the editor.
+  Menus open with a click or Alt+F/E/V/G/R/T/H; arrows and Enter pick.
 
 Editing
   Ctrl+S save          Ctrl+W close tab (twice if unsaved)

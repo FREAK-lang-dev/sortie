@@ -11,8 +11,23 @@ Editing
   under the cursor; undo / redo, duplicate line, indent / outdent, word jumps
   and selection, double-click to select a word.
 - System clipboard on both platforms (Ctrl+C / Ctrl+X / Ctrl+V).
-- File explorer and tabs; open a folder or file from the command line,
-  by dragging it onto the exe, or with Ctrl+O (recent folders remembered).
+- File explorer and tabs; open a folder or file from the command line or
+  by dragging it onto the exe.
+
+Files
+- Menu bar like VS Code (File, Edit, View, Go, Run, Terminal, Help), with
+  the mouse or Alt+letter.
+- Start page when no folder is open: New File, Open File, Open Folder and
+  recent folders.
+- Open Folder / Open File / Save As use the system dialogs (Windows, or
+  zenity / kdialog on Linux; a typed path otherwise). Ctrl+K Ctrl+O opens
+  a folder, Ctrl+O a file, Ctrl+R a recent folder.
+- Untitled files (Ctrl+N) and Save As (Ctrl+Shift+S).
+- Explorer file management from the right-click menu or keys: New File,
+  New Folder (a/b makes both), Rename (F2), Delete to the Recycle Bin or
+  trash (Del), cut / copy / paste of files and folders, Copy Path, Copy
+  Relative Path, Open Containing Folder, Open in Terminal. Open tabs follow
+  renames and close when their file is deleted.
 - Go to file (Ctrl+P), find (Ctrl+F, F3), go to line (Ctrl+G).
 - Completion as you type, hover signatures and docs, go to definition
   (F12 or Ctrl+click), for the project's own tasks and the standard library.

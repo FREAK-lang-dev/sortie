@@ -44,6 +44,16 @@ task tree_kind_of(p: word) -> int {
     give back kind
 }
 
+-- True only when the OS says p doesn't exist. A stat that fails for
+-- another reason (no permission, a file where a folder should be) doesn't
+-- prove the file went, so callers keep its state.
+task tree_gone(p: word) -> bool {
+    pilot t = fs::stat_checked(p)
+    pilot gone = not fs::result_ok(t) and fs::result_missing(t)
+    fs::result_release(t)
+    give back gone
+}
+
 -- Byte order with ASCII letters folded to lower case.
 task tree_before(a: word, b: word) -> bool {
     pilot n = a.length()

@@ -738,14 +738,115 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
     }
 }
 
+-- Drops the problems of a file, or of everything under a folder, that was
+-- deleted, moved or renamed (and the pathless ones its checks reported).
+-- A check of such a file that is running or waiting is dropped too, so it
+-- can't bring them back.
+task hq_forget_problems(path: word) -> void {
+    if path == "" { give back }
+    if hq_live[1] == 1 and hq_under(hq_check_file[0], path) {
+        process::command_terminate(hq_ticket[1])
+        process::command_release(hq_ticket[1])
+        hq_live[1] = 0
+        hq_in_open[1] = 0
+        hq_t1[1] = hq_now()
+        hq_check_file[0] = ""
+    }
+    pilot mut waiting: List<word> = []
+    for each q in 0..hq_requeue.length() {
+        if not hq_under(hq_requeue[q], path) { waiting.push(hq_requeue[q]) }
+    }
+    hq_requeue.clear()
+    for each w in 0..waiting.length() { hq_requeue.push(waiting[w]) }
+    pilot mut kp: List<word> = []
+    pilot mut kl: List<int> = []
+    pilot mut km: List<word> = []
+    pilot mut ks: List<int> = []
+    pilot mut ko: List<word> = []
+    for each j in 0..pr_path.length() {
+        pilot old: word = pr_path[j]
+        pilot owner: word = pr_owner[j]
+        pilot mut gone = hq_under(old, path)
+        if old == "" and hq_under(owner, path) { gone = true }
+        if not gone {
+            kp.push(old)
+            kl.push(pr_line[j])
+            km.push(pr_msg[j])
+            ks.push(pr_sev[j])
+            ko.push(owner)
+        }
+    }
+    pr_path.clear()
+    pr_line.clear()
+    pr_msg.clear()
+    pr_sev.clear()
+    pr_owner.clear()
+    for each a in 0..kp.length() {
+        pr_path.push(kp[a])
+        pr_line.push(kl[a])
+        pr_msg.push(km[a])
+        pr_sev.push(ks[a])
+        pr_owner.push(ko[a])
+    }
+}
+
+-- True when p is dir itself or lies somewhere under it.
+-- After a delete that may have stopped half way: forgets problems and
+-- checks only for the files under dir that are really gone. Looks at
+-- every file HQ knows there: the running check, queued checks, problem
+-- paths and the owners of pathless problems.
+task hq_forget_gone(dir: word) -> void {
+    if dir == "" { give back }
+    pilot mut known: List<word> = []
+    if hq_live[1] == 1 { known.push(hq_check_file[0]) }
+    for each q in 0..hq_requeue.length() { known.push(hq_requeue[q]) }
+    for each j in 0..pr_path.length() {
+        if pr_path[j] != "" { known.push(pr_path[j]) } else { known.push(pr_owner[j]) }
+    }
+    pilot mut gone: List<word> = []
+    for each k in 0..known.length() {
+        pilot f: word = known[k]
+        if hq_under(f, dir) and hq_missing(f) { gone.push(f) }
+    }
+    for each g in 0..gone.length() { hq_forget_problems(gone[g]) }
+}
+
+-- Only a stat that says "no such file" counts as gone; any other failure
+-- (no permission, a file where a folder should be) keeps the file's state.
+task hq_missing(p: word) -> bool {
+    pilot t = fs::stat_checked(p)
+    pilot gone = not fs::result_ok(t) and fs::result_missing(t)
+    fs::result_release(t)
+    give back gone
+}
+
+-- p with \ read as a separator on Windows; elsewhere \ is a normal
+-- character of a file name ("a\b.fk").
+task hq_slashes(p: word) -> word {
+    if hq_windows() { give back p.replace("\\", "/") }
+    give back p
+}
+
+task hq_under(p: word, dir: word) -> bool {
+    if p == "" or dir == "" { give back false }
+    pilot mut x = hq_slashes(p)
+    pilot mut y = hq_slashes(dir)
+    if hq_windows() {
+        x = x.to_lower()
+        y = y.to_lower()
+    }
+    if y.ends_with("/") { give back x.starts_with(y) }
+    give back x == y or x.starts_with(y + "/")
+}
+
 task hq_pathless(msg: word) -> bool {
     give back msg.starts_with("Package") or msg.starts_with("Project error")
 }
 
 task hq_same_path(a: word, b: word) -> bool {
     if a == "" or b == "" { give back false }
-    pilot x = a.replace("\\", "/")
-    pilot y = b.replace("\\", "/")
+    pilot x = hq_slashes(a)
+    pilot y = hq_slashes(b)
     if hq_windows() { give back x.to_lower() == y.to_lower() }
     give back x == y
 }
