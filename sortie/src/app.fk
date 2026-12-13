@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
+use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans}
@@ -1776,6 +1776,7 @@ task paint_panel() -> void {
             pilot line = hq_line(i)
             pilot y = by + (i - ap[33]) * OUT_LH
             if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
+            if line != "" { paint_link(line, x0 + 16, y) }
             i += 1
         }
         if hq_input_open() { paint_input_row(0, x0, by + rows * OUT_LH + 2, w) }
@@ -1789,6 +1790,7 @@ task paint_panel() -> void {
             if line.starts_with(mark) { color = C_ACCENT }
             else if line.starts_with("(") { color = C_DIM }
             if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
+            if line != "" { paint_link(line, x0 + 16, y) }
             i += 1
         }
         paint_input_row(2, x0, by + rows * OUT_LH + 2, w)
@@ -1820,8 +1822,13 @@ task goto_problem(i: int) -> void {
     if i < 0 or i >= hq_problem_count() { give back }
     pilot path = hq_problem_path(i)
     if path == "" { give back }
+    open_at(path, hq_problem_line(i))
+}
+
+-- Opens a file with the caret on 1-based line `at`, at its first non-blank.
+task open_at(path: word, at: int) -> void {
     if not sortie_open_file(path) { give back }
-    pilot mut line = hq_problem_line(i) - 1
+    pilot mut line = at - 1
     if line >= sh_line_count() { line = sh_line_count() - 1 }
     if line < 0 { line = 0 }
     sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
@@ -1894,6 +1901,41 @@ task next_problem(forward: bool) -> void {
     status(hq_problem_msg(best))
 }
 
+-- A click on "path:line" in the output or terminal panel opens it. Relative
+-- paths are tried from the folder the job started in, then the project.
+-- True when the line had a location (found or not).
+task open_link(line: word, slot: int) -> bool {
+    pilot l = hq_link(line)
+    if l.length() == 0 { give back false }
+    pilot p = line.substring(l[0], l[1] - l[0])
+    pilot mut tries: List<word> = []
+    if hq_absolute(p) { tries.push(p) }
+    else {
+        if hq_cwd_of(slot) != "" { tries.push(tree_join(hq_cwd_of(slot), p)) }
+        if tree_root() != "" { tries.push(tree_join(tree_root(), p)) }
+    }
+    for each i in 0..tries.length() {
+        pilot t: word = tries[i]
+        pilot kind = tree_kind_of(t)
+        if kind == 1 or kind == 3 {
+            open_at(t, l[2])
+            give back true
+        }
+    }
+    status("Couldn't find " + p)
+    give back true
+}
+
+-- Underlines the location a click on this output line would open.
+task paint_link(line: word, x: int, y: int) -> void {
+    pilot l = hq_link(line)
+    if l.length() == 0 { give back }
+    pilot cw = cell_w()
+    pilot x1 = x + sh_cells(line, l[0]) * cw
+    pilot x2 = x + sh_cells(line, l[3]) * cw
+    sumi_rect(x1, y + 17, x2 - x1, 1, 0, C_DIM, 255)
+}
+
 task press_panel(x: int, y: int) -> void {
     pilot y0 = panel_y()
     if y < y0 + 5 {
@@ -1917,6 +1959,12 @@ task press_panel(x: int, y: int) -> void {
             ap[34] = 1
         }
         give back
+    }
+    pilot by = y0 + PANEL_HEAD + 4
+    if ap[32] != 1 and y >= by and y < by + panel_rows() * OUT_LH {
+        pilot row = (y - by) / OUT_LH + ap[33]
+        if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0) { give back }
+        if ap[32] == 2 and row < hq_term_line_count() and open_link(hq_term_line(row), 2) { give back }
     }
     if ap[32] == 1 {
         pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]

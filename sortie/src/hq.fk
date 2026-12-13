@@ -913,6 +913,9 @@ task hq_link(line: word) -> List<int> {
     give back out
 }
 
+-- The folder a slot's job (or the terminal's shell) started in.
+task hq_cwd_of(slot: int) -> word { give back hq_cwd[slot] }
+
 task hq_absolute(p: word) -> bool {
     if p.starts_with("/") or p.starts_with("\\") { give back true }
     give back p.length() > 2 and p.byte_at(1) == 58
