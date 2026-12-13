@@ -640,6 +640,8 @@ task sh_single() -> void { sh_more.clear() }
 -- Adds a caret at (line, col) selecting from (aline, acol); it becomes the
 -- main caret and the old main one stays as another.
 task sh_add_caret(line: int, col: int, aline: int, acol: int) -> void {
+    -- typing after adding a caret is a new undo step
+    sh_break_group()
     sh_more.push(sh_cur[0])
     sh_more.push(sh_cur[1])
     sh_more.push(sh_cur[2])
@@ -660,6 +662,7 @@ task sh_add_caret(line: int, col: int, aline: int, acol: int) -> void {
 -- Adds another caret without making it the main one and without merging:
 -- call sh_merge_carets after adding many.
 task sh_push_caret(line: int, col: int, aline: int, acol: int) -> void {
+    sh_break_group()
     sh_more.push(line)
     sh_more.push(col)
     sh_more.push(aline)
