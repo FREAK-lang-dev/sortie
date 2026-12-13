@@ -794,6 +794,26 @@ task sh_edit_one(op: int, text: word, flag: bool) -> void {
     else { pilot removed = sh_delete_selection() }
 }
 
+-- Where a backspace at (l, c) starts deleting, as [line, col], without
+-- changing anything: what sh_backspace_one would remove with no selection.
+task sh_back_from(l: int, c: int, whole_word: bool) -> List<int> {
+    if c == 0 {
+        if l == 0 { give back [0, 0] }
+        pilot above: word = sh_lines[l - 1]
+        give back [l - 1, above.length()]
+    }
+    pilot line: word = sh_lines[l]
+    pilot before = line.substring(0, c)
+    if whole_word {
+        pilot mut w = c
+        repeat while w > 0 and not sh_is_word_byte(line.byte_at(sh_prev(line, w))) { w = sh_prev(line, w) }
+        repeat while w > 0 and sh_is_word_byte(line.byte_at(sh_prev(line, w))) { w = sh_prev(line, w) }
+        give back [l, w]
+    }
+    if before.trim() == "" and c >= SH_TAB and c % SH_TAB == 0 { give back [l, c - SH_TAB] }
+    give back [l, sh_prev(line, c)]
+}
+
 -- Runs an edit at every caret, from the last one in the text to the first,
 -- so an edit never moves the text of a caret still to come. Carets done
 -- earlier move by the bytes each later edit adds or removes.
@@ -809,6 +829,17 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
         cur.push(starts[c[0]] + c[1])
         anc.push(starts[c[2]] + c[3])
         if i == 0 { want.push(sh_cur[4]) } else { want.push(sh_more[(i - 1) * 5 + 4]) }
+    }
+    -- where a backspace at each caret would start, in the text as it is now
+    pilot mut back: List<int> = []
+    for each i in 0..n {
+        pilot c = sh_caret(i)
+        if op == 3 {
+            pilot b = sh_back_from(c[0], c[1], flag)
+            back.push(starts[b[0]] + b[1])
+        } else {
+            back.push(cur[i])
+        }
     }
     -- carets from the last selection start to the first
     pilot mut order: List<int> = []
@@ -846,6 +877,18 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
     for each r in 0..n {
         pilot i = order[r]
         -- a caret that a later edit reached into stops where that edit began
+        pilot mut eop = op
+        if op >= 3 and (cur[i] > low or anc[i] > low) {
+            -- a delete there only removes what the later edit left of its
+            -- own range: [its start, low), or nothing
+            pilot mut from = cur[i]
+            if anc[i] < from { from = anc[i] }
+            if cur[i] == anc[i] and op == 3 { from = back[i] }
+            if from > low { from = low }
+            cur[i] = low
+            anc[i] = from
+            eop = 5
+        }
         if cur[i] > low { cur[i] = low }
         if anc[i] > low { anc[i] = low }
         pilot p = sh_pos_of(starts, cur[i])
@@ -862,7 +905,7 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
         pilot mut piece = text
         if pieces.length() > 0 { piece = pieces[n - 1 - r] }
         sh_meta[3] = 1
-        sh_edit_one(op, piece, flag)
+        sh_edit_one(eop, piece, flag)
         if sh_multi[2] != SH_UNTOUCHED {
             -- the edit changed text from (sh_multi[2], sh_multi[3]) on
             pilot base = sh_multi[2]
