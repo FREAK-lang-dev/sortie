@@ -26,10 +26,12 @@ That writes `hangar.toml` (the project file, like a `.csproj`) and
 
 ## 3. Open it in Sortie
 
-- Windows: unzip `sortie-windows-x64-preview.zip`, run `Sortie.exe`, press
+Download the zip (Windows) or tarball (Linux) for Sortie 0.1.0.
+
+- Windows: unzip `sortie-0.1.0-windows-x64.zip`, run `Sortie.exe`, press
   **Ctrl+O** and paste the project folder (or drag the folder onto
   `Sortie.exe`).
-- Linux: untar `sortie-linux-x64-preview.tar.gz`, run `./sortie/sortie ~/hello`.
+- Linux: untar `sortie-0.1.0-linux-x64.tar.gz`, run `./sortie/sortie ~/hello`.
 
 Press **F5**. Sortie saves, runs `freak run`, and shows the output in the
 panel at the bottom. If the program reads input (`ask("Name: ")`), type it

@@ -1,5 +1,5 @@
-Sortie developer preview (Linux x64, X11)
-=========================================
+Sortie 0.1.0 Developer Preview (Linux x64, X11)
+===============================================
 
 The FREAK IDE: file explorer, tabs, editor with FREAK colours, errors as you
 save, and F5 to run. Agents (wingmen) come later.
@@ -26,7 +26,12 @@ Run and errors
   Ctrl+Shift+M         problems: saving or opening a .fk file runs freak check;
                        errors get a red squiggle, and the status bar shows the
                        message for the line the cursor is on
-  Programs can't read input from the panel yet (no stdin).
+  Program input        type in the line under the output and press Enter;
+                       it goes to the running program's stdin
+  Ctrl+Shift+J         terminal tab: a shell on a pipe (no full-screen
+                       programs); Ctrl+L clears. Ctrl+C stops the whole
+                       shell; the next command starts a fresh one in the
+                       project folder, so a cd is forgotten
 
 Finding your way
   Ctrl+O               open a folder (type or paste a path; recent ones listed)

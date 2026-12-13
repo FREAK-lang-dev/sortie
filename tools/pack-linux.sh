@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Sortie for Linux (X11) and package it as sortie-linux-x64-preview.tar.gz.
+# Build Sortie for Linux (X11) and package it as sortie-<version>-linux-x64.tar.gz.
 # Needs: a FREAK toolchain with ui::move_pixels and Freak-lang PR #429 on PATH
 # (FREAK_HOME set, see BUILD.md), a C compiler, and the X11 headers
 # (libx11-dev on Debian/Ubuntu, libX11-devel on Fedora).
@@ -7,6 +7,7 @@
 set -e
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$here/dist}"
+name="sortie-$("$here/tools/version.sh")-linux-x64.tar.gz"
 : "${FREAK_HOME:?set FREAK_HOME to the FREAK toolchain}"
 stage="$(mktemp -d)"
 app="$stage/sortie"
@@ -19,5 +20,5 @@ rm -f "$app/sortie.c"
 strip "$app/sortie" "$app/libfreakui_x11.so"
 cp "$here/tools/linux-README.txt" "$app/README.txt"
 cp "$here/docs/quick-start.md" "$app/QUICKSTART.md"
-tar -C "$stage" -czf "$out/sortie-linux-x64-preview.tar.gz" sortie
-sha256sum "$out/sortie-linux-x64-preview.tar.gz"
+tar -C "$stage" -czf "$out/$name" sortie
+sha256sum "$out/$name"
