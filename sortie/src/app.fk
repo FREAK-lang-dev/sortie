@@ -1186,6 +1186,9 @@ task wheel(dy: int) -> void {
     }
 }
 
+-- [1 while the next typed character belongs to a key a binding took]
+pilot mut key_eat: List<int> = [0]
+
 task handle_events() -> void {
     for each i in 0..sumi_event_count() {
         pilot kind = sumi_event_field(i, 0)
@@ -1197,10 +1200,17 @@ task handle_events() -> void {
         pilot y = sumi_event_field(i, 6)
         if ap[29] == 1 { say "event kind {kind} key {key} char {ch} button {button} pressed {pressed} at {x},{y}" }
         if kind == 2 {
+            -- a new key press: the character of a bound key came already or
+            -- never will
+            if pressed != 0 and key != K_CTRL and key != K_SHIFT and key != K_ALT { key_eat[0] = 0 }
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
             else if key == K_ALT { set_mod(4, pressed != 0) }
             else if pressed != 0 and bound_key(key) {
+                -- a bound key that would also type (no Ctrl, or AltGr)
+                -- doesn't type its character too
+                key_eat[0] = 0
+                if not ctrl() or alt() { key_eat[0] = 1 }
             } else if pressed != 0 and menu_key(key) {
             } else if pressed != 0 and file_key(key) {
             } else if pressed != 0 and key_global(key) {
@@ -1221,7 +1231,10 @@ task handle_events() -> void {
             }
         } else if kind == 3 {
             -- typed text; Ctrl chords are commands, AltGr (Ctrl+Alt) still types
-            if ap[49] != 0 or (alt() and not ctrl()) {
+            if key_eat[0] == 1 {
+                -- the character of a key a binding took
+                key_eat[0] = 0
+            } else if ap[49] != 0 or (alt() and not ctrl()) {
                 -- an open menu, or Alt+letter opening one, eats the letter
             } else if ch >= 32 and input_has_focus() and (not ctrl() or alt()) {
                 input_type(char_to_word(ch))
