@@ -2111,6 +2111,12 @@ task input_slot() -> int {
 
 task input_has_focus() -> bool { give back input_slot() >= 0 }
 
+-- True when typing goes to the open file (no bar, input line, search
+-- field or explorer has focus).
+task editor_has_focus() -> bool {
+    give back ap[1] >= 0 and ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus()
+}
+
 -- ap_w index of a slot's input line
 task input_at(slot: int) -> int { give back 5 + slot / 2 }
 
@@ -5372,8 +5378,13 @@ task file_key(key: int) -> bool {
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
             else if key == 6 { do_action("close_folder") }
-            else if key == 3 { comment_lines(1) }
-            else if key == 21 { comment_lines(2) }
+            else if key == 3 or key == 21 {
+                -- (un)commenting is for the editor: not from a search
+                -- field, the explorer or a bar
+                if editor_has_focus() {
+                    if key == 3 { comment_lines(1) } else { comment_lines(2) }
+                }
+            }
             else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C or Ctrl+K Ctrl+U).") }
             give back true
         }
