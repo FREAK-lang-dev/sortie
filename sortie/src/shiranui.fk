@@ -673,47 +673,63 @@ task sh_push_caret(line: int, col: int, aline: int, acol: int) -> void {
 -- Position order: true when (l1, c1) comes before (l2, c2).
 task sh_before(l1: int, c1: int, l2: int, c2: int) -> bool { give back l1 < l2 or (l1 == l2 and c1 < c2) }
 
--- Drops carets that sit where another caret is, or whose selection runs
--- into another caret's selection (the earlier caret in the list stays).
+-- Caret i as a range in text order: [start line, start col, end line,
+-- end col].
+task sh_caret_range(i: int) -> List<int> {
+    pilot c = sh_caret(i)
+    if sh_before(c[2], c[3], c[0], c[1]) { give back [c[2], c[3], c[0], c[1]] }
+    give back [c[0], c[1], c[2], c[3]]
+}
+
+-- True when caret a should give way to caret b: the same range, two
+-- selections that overlap (touching ends are fine), or a point caret at
+-- or inside b's selection (a point at its end edits on its own).
+task sh_caret_covered(a: List<int>, b: List<int>) -> bool {
+    if a[0] == b[0] and a[1] == b[1] and a[2] == b[2] and a[3] == b[3] { give back true }
+    pilot a_sel = a[0] != a[2] or a[1] != a[3]
+    pilot b_sel = b[0] != b[2] or b[1] != b[3]
+    if a_sel and b_sel { give back sh_before(a[0], a[1], b[2], b[3]) and sh_before(b[0], b[1], a[2], a[3]) }
+    if not a_sel and b_sel { give back not sh_before(a[0], a[1], b[0], b[1]) and sh_before(a[0], a[1], b[2], b[3]) }
+    give back false
+}
+
+-- Makes extra caret k the main one; the old main one is dropped.
+task sh_promote(k: int) -> void {
+    pilot f = k * 5
+    sh_cur[0] = sh_more[f]
+    sh_cur[1] = sh_more[f + 1]
+    sh_cur[2] = sh_more[f + 2]
+    sh_cur[3] = sh_more[f + 3]
+    sh_cur[4] = sh_more[f + 4]
+    sh_more_drop(k)
+}
+
+-- Drops carets another caret covers (see sh_caret_covered). Between two
+-- selections the earlier caret in the list stays; a point inside a
+-- selection always goes, even the main caret (the selection takes over).
 task sh_merge_carets() -> void {
-    pilot mut i = 0
+    pilot mut i = 1
     repeat while i < sh_caret_count() {
-        pilot a = sh_caret(i)
+        pilot a = sh_caret_range(i)
         pilot mut gone = false
-        for each j in 0..i {
-            pilot b = sh_caret(j)
-            if a[0] == b[0] and a[1] == b[1] { gone = true }
-            -- ranges [start, end] in document order
-            pilot mut as0 = a[0]
-            pilot mut as1 = a[1]
-            pilot mut ae0 = a[2]
-            pilot mut ae1 = a[3]
-            if sh_before(ae0, ae1, as0, as1) {
-                as0 = a[2]
-                as1 = a[3]
-                ae0 = a[0]
-                ae1 = a[1]
+        pilot mut j = 0
+        repeat while j < sh_caret_count() and not gone {
+            if j != i {
+                pilot b = sh_caret_range(j)
+                pilot a_sel = a[0] != a[2] or a[1] != a[3]
+                -- between two selections (or equal ranges) the earlier one stays
+                if sh_caret_covered(a, b) and (j < i or not a_sel) { gone = true }
+                else if j == 0 and a_sel and sh_caret_covered(b, a) {
+                    -- the main caret is a point inside this selection
+                    sh_promote(i - 1)
+                    i = 0
+                    gone = false
+                    j = sh_caret_count()
+                }
             }
-            pilot mut bs0 = b[0]
-            pilot mut bs1 = b[1]
-            pilot mut be0 = b[2]
-            pilot mut be1 = b[3]
-            if sh_before(be0, be1, bs0, bs1) {
-                bs0 = b[2]
-                bs1 = b[3]
-                be0 = b[0]
-                be1 = b[1]
-            }
-            -- two real selections that overlap (touching ends are fine)
-            pilot a_sel = as0 != ae0 or as1 != ae1
-            pilot b_sel = bs0 != be0 or bs1 != be1
-            if a_sel and b_sel and sh_before(as0, as1, be0, be1) and sh_before(bs0, bs1, ae0, ae1) { gone = true }
+            j += 1
         }
-        if gone and i > 0 {
-            sh_more_drop(i - 1)
-        } else {
-            i += 1
-        }
+        if gone { sh_more_drop(i - 1) } else { i += 1 }
     }
 }
 

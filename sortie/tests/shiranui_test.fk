@@ -203,6 +203,7 @@ task main() {
     t12()
     t13()
     t14()
+    t15()
 }
 
 -- a line selection ending at column 0 below its last line, moved down
@@ -266,4 +267,30 @@ task t14() -> void {
     sh_backspace(false)
     test_assert_word("both deleted", "", sh_text())
     test_assert_int("merged into one", 1, sh_caret_count())
+}
+
+-- more carets: what merges and what stays, deletes that overlap, copy with
+-- nothing selected
+task t15() -> void {
+    -- selections that only touch at one end stay two carets
+    sh_load("ab", 1)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(0, 1, true)
+    sh_add_caret(0, 1, 0, 2)
+    test_assert_int("touching selections kept", 2, sh_caret_count())
+    -- a point inside a selection goes, the selection stays
+    sh_load("abcd", 2)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(0, 3, true)
+    sh_add_caret(0, 1, 0, 1)
+    test_assert_int("point in a selection dropped", 1, sh_caret_count())
+    sh_insert_text("X")
+    test_assert_word("selection replaced", "Xd", sh_text())
+    -- even when the point is the main caret
+    sh_load("abcd", 3)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(0, 3, 0, 0)
+    test_assert_int("main point in a selection dropped", 1, sh_caret_count())
+    sh_insert_text("X")
+    test_assert_word("the selection took the typing", "Xd", sh_text())
 }
