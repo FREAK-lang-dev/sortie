@@ -612,10 +612,11 @@ task sync_folds() -> void {
 -- The fold arrow in the gutter: always on a folded line, on others while
 -- the mouse is over the gutter.
 task paint_fold_mark(tab: int, line: int, x: int, y: int) -> void {
-    if fold_end(line) < 0 { give back }
+    -- cheap checks first: blocks are only looked for while one can show
     pilot folded = fold_is_folded(tab, line)
     pilot over = ap[20] >= ed_x() and ap[20] < ed_x() + gutter_w() and ap[21] >= ed_y()
     if not folded and not over { give back }
+    if fold_end(line) < 0 { give back }
     pilot mut c = C_DIM
     if folded { c = C_ACCENT }
     pilot cy = y + LH / 2
