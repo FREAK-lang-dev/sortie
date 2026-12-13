@@ -18,6 +18,11 @@ Search
   engine with exact match highlights.
 - Files that .gitignore leaves out are skipped by search and Go to file.
 
+Files
+- Open files that change on disk reload by themselves (Ctrl+Z brings back
+  the old text); a file with unsaved changes keeps them and the status bar
+  says the disk changed.
+
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.
 - Locations like `src/a.fk:12:3` in the output and terminal panels are
