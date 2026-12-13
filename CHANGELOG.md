@@ -24,6 +24,10 @@ Files
   says the disk changed.
 - Opening a folder again reopens the files it had open, at the same lines.
 
+Navigation
+- Go to symbol: Ctrl+Shift+O lists the file's tasks, shapes, doctrines,
+  routes and pilots; Ctrl+T searches the whole folder.
+
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.
 - Locations like `src/a.fk:12:3` in the output and terminal panels are

@@ -62,6 +62,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+G go to line | same |
+| Ctrl+Shift+O go to symbol, Ctrl+T in workspace | same |
 | F12 go to definition | same, or Ctrl+click |
 | F8 next problem, Shift+F8 previous | same |
 | Ctrl+Space completion | shows up as you type |

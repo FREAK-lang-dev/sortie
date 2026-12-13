@@ -43,6 +43,7 @@ Finding your way
   Ctrl+Shift+F         search in files (Ctrl+Shift+H with replace); Alt+C
                        match case, Alt+R regex; .gitignore'd files are skipped
   Ctrl+G               go to a line
+  Ctrl+Shift+O         go to a task, shape or pilot in the file (Ctrl+T: the folder)
   F12 / Ctrl+click     go to where a name is defined
   F8 / Shift+F8        next / previous problem
   Click a file:line    in the output or terminal panel to open it there
