@@ -2,6 +2,7 @@
 -- (Ctrl+P), fuzzy scores, and plain text search for find (Ctrl+F).
 
 use self::tree::{tree_children, tree_join}
+use self::fg_ignore::{fg_ig_mark, fg_ig_restore, fg_ig_push, fg_ig_match}
 
 -- every file under the root: full path, path from the root
 pilot mut sc_path: List<word> = []
@@ -16,37 +17,44 @@ task scout_skip_dir(name: word) -> bool {
     give back name == "node_modules" or name == "hangar_modules" or name == "hangar_cache" or name == "target" or name == ".freak" or name == ".git"
 }
 
--- Lists the files under root (breadth first, at most SCOUT_MAX_FILES).
+-- Lists the files under root (depth first, at most SCOUT_MAX_FILES),
+-- leaving out what .gitignore files in the project ignore.
 task scout_index(root: word) -> void {
     sc_path.clear()
     sc_rel.clear()
     sc_root[0] = root
     -- no folder open: nothing to index
     if root == "" { give back }
-    pilot mut dirs: List<word> = [root]
-    pilot mut rels: List<word> = [""]
-    pilot mut at = 0
-    repeat while at < dirs.length() and sc_path.length() < SCOUT_MAX_FILES {
-        pilot dir: word = dirs[at]
-        pilot rel: word = rels[at]
-        at += 1
-        pilot mut kinds: List<int> = []
-        pilot names = tree_children(dir, kinds)
-        for each i in 0..names.length() {
-            pilot name: word = names[i]
-            pilot mut r = name
-            if rel != "" { r = rel + "/" + name }
-            if kinds[i] == 2 {
-                if not scout_skip_dir(name) {
-                    dirs.push(tree_join(dir, name))
-                    rels.push(r)
-                }
-            } else if sc_path.length() < SCOUT_MAX_FILES {
-                sc_path.push(tree_join(dir, name))
-                sc_rel.push(r)
-            }
+    pilot mark = fg_ig_mark()
+    scout_walk(root, "", 0)
+    fg_ig_restore(mark)
+}
+
+-- Deeper folders than this aren't listed (a link loop, or a tree no one
+-- browses by hand).
+fixed pilot SCOUT_MAX_DEPTH = 64
+
+-- One folder: its .gitignore rules apply to everything under it. A
+-- .gitignore that can't be read is skipped, the folder is still listed.
+task scout_walk(dir: word, rel: word, depth: int) -> void {
+    if depth >= SCOUT_MAX_DEPTH or sc_path.length() >= SCOUT_MAX_FILES { give back }
+    pilot mark = fg_ig_mark()
+    if not fg_ig_push(dir) { fg_ig_restore(mark) }
+    pilot mut kinds: List<int> = []
+    pilot names = tree_children(dir, kinds)
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        pilot child = tree_join(dir, name)
+        pilot mut r = name
+        if rel != "" { r = rel + "/" + name }
+        if kinds[i] == 2 {
+            if not scout_skip_dir(name) and not fg_ig_match(child, true) { scout_walk(child, r, depth + 1) }
+        } else if sc_path.length() < SCOUT_MAX_FILES and not fg_ig_match(child, false) {
+            sc_path.push(child)
+            sc_rel.push(r)
         }
     }
+    fg_ig_restore(mark)
 }
 
 task scout_count() -> int { give back sc_path.length() }
