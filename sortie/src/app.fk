@@ -234,7 +234,7 @@ task stash() -> void {
 -- text file): auto_save = focus saves a named file first. Not part of
 -- stash(), which also runs when nothing is left (saving the session).
 task leave_tab() -> void {
-    if tab_quiet[0] == 0 and ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and tb_clash[ap[1]] == 0 and prefs_get("auto_save") == "focus" { save_active() }
+    if tab_quiet[0] == 0 and ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and prefs_get("auto_save") == "focus" and auto_save_ok(ap[1]) { save_active() }
 }
 
 -- A switch Sortie makes on its own (Replace in Files visiting open tabs):
@@ -379,6 +379,20 @@ task watch_disk() -> void {
             if st != "?" and st != was { disk_changed(i, st) }
         }
     }
+}
+
+-- Auto save may write tab i: its file is as Sortie last loaded or saved
+-- it. Looks at the disk right now (watch_disk only looks once a second),
+-- so a change since then becomes a clash first. The write itself can still
+-- race a change in the moments after this look; the file API has no
+-- write-if-unchanged.
+task auto_save_ok(i: int) -> bool {
+    if tb_clash[i] == 1 { give back false }
+    pilot was: word = tb_stamp[i]
+    if was == "" { give back true }
+    pilot st = disk_stamp(tb_canon[i])
+    if st != "?" and st != was { disk_changed(i, st) }
+    give back tb_clash[i] == 0
 }
 
 task disk_changed(i: int, st: word) -> void {
@@ -2042,7 +2056,7 @@ task project_of(path: word) -> word {
 task save_all(auto: bool) -> word {
     pilot mut failed = ""
     for each i in 0..tb_path.length() {
-        if auto and tb_clash[i] == 1 {
+        if auto and not auto_save_ok(i) {
             -- the user decides about the other version
         } else if i == ap[1] {
             -- new tabs with no file stay as they are (Save As names them)
