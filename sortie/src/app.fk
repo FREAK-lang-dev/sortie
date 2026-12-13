@@ -85,7 +85,7 @@ task iro_color(kind: int) -> int {
 --  46 the waiting answer was asked for a place that lost focus: drop it,
 --  47 terminal history pick (its length: the line being typed), 48 spare,
 --  49 open menu (0 none, 1..7 menu bar, 100 right-click), 50 menu row picked
---  by keyboard, 51 spare, 52/53 right-click menu x/y, 54 explorer row it is
+--  by keyboard, 51 the tab id Save As is for (0 none), 52/53 right-click menu x/y, 54 explorer row it is
 --  for, 55 when Ctrl+K started a chord (0 none), 56 what the right-click
 --  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
@@ -2927,6 +2927,7 @@ fixed pilot NAME_OPEN_FILE = 5
 -- the command bar's yes/no box (ap[59]): what Enter does
 fixed pilot ASK_TRASH = 1
 fixed pilot ASK_DELETE = 2
+fixed pilot ASK_OVERWRITE = 3
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -3186,7 +3187,7 @@ task menu_pick(row: int) -> void {
 -- when the menus took the key.
 task menu_key(key: int) -> bool {
     if ap[49] == 0 {
-        if alt() and not ctrl() and key >= 1 and key <= 26 {
+        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 {
             pilot letters = "fevgrth"
             pilot letter = char_to_word(96 + key)
             for each m in 0..MENU_COUNT {
@@ -3366,31 +3367,62 @@ task ask_save_as() -> void {
         status("A file dialog is already open.")
         give back
     }
-    pilot path: word = tb_path[ap[1]]
-    pilot mut start = picker_start()
-    if path != "" { start = dir_of(canon(path)) }
-    if deck_ask(DK_SAVE, start, tb_name[ap[1]], "") { status("Choose where to save in the dialog...") }
-    else { name_box(NAME_SAVE_AS, "", tree_join(start, tb_name[ap[1]])) }
+    ap[51] = tb_id[ap[1]]
+    if deck_ask(DK_SAVE, save_as_start(), tb_name[ap[1]], "") { status("Choose where to save in the dialog...") }
+    else { save_as_box() }
 }
 
--- Writes the active tab to path and makes that its file from now on.
-task save_to(path: word) -> void {
-    pilot a = ap[1]
-    if a < 0 or path == "" { give back }
-    pilot other = tab_of(path)
-    if other >= 0 and other != a {
-        status(tree_base(path) + " is open in another tab; close that one first.")
-        give back
+-- The folder Save As starts in: the tab's own, else the open folder or home.
+task save_as_start() -> word {
+    pilot a = save_as_tab()
+    if a >= 0 and tb_path[a] != "" { give back dir_of(canon(tb_path[a])) }
+    give back picker_start()
+}
+
+-- The tab Save As was asked for (it may not be the active one any more),
+-- or -1 when it was closed.
+task save_as_tab() -> int {
+    for each i in 0..tb_id.length() {
+        if tb_id[i] == ap[51] { give back i }
     }
+    give back 0 - 1
+}
+
+-- Save As by typing the path (no system dialog).
+task save_as_box() -> void {
+    pilot a = save_as_tab()
+    if a < 0 { give back }
+    name_box(NAME_SAVE_AS, "", tree_join(save_as_start(), tb_name[a]))
+}
+
+-- Writes the tab Save As was asked for to path and makes that its file
+-- from now on. Gives back false when nothing was written and the path is
+-- worth fixing (the typed box stays open); true when done or moot.
+task save_to(path: word) -> bool {
+    if path == "" { give back false }
+    pilot asked = save_as_tab()
+    if asked < 0 {
+        status("That tab was closed, so nothing was saved.")
+        ap[51] = 0
+        give back true
+    }
+    pilot other = tab_of(path)
+    if other >= 0 and other != asked {
+        status(tree_base(path) + " is open in another tab; close that one first.")
+        give back false
+    }
+    activate(asked)
+    pilot a = ap[1]
     pilot mut text = sh_text()
     if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
     pilot t = fs::write_checked(path, text)
     if not fs::result_ok(t) {
         status("Couldn't save " + path + ": " + fs::result_error(t))
         fs::result_release(t)
-        give back
+        give back false
     }
     fs::result_release(t)
+    ap[51] = 0
     tb_path[a] = path
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
@@ -3402,6 +3434,7 @@ task save_to(path: word) -> void {
     if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     refresh_tree()
     refresh_files()
+    give back true
 }
 
 -- A new, empty tab with no file yet ("Untitled-1"); Ctrl+S asks where.
@@ -3490,14 +3523,22 @@ task tree_reveal(path: word) -> void {
     sumi_redraw()
 }
 
--- Tabs on from (or inside it, for a folder) follow it to to.
-task tabs_moved(from: word, to: word) -> void {
+-- Tabs on from (or inside it, for a folder) follow it to to. from_canon is
+-- from's real path, taken before the move, so a tab opened under another
+-- spelling (a link, other letter case) follows too.
+task tabs_moved(from: word, from_canon: word, to: word) -> void {
     hq_forget_problems(from)
+    hq_forget_problems(from_canon)
     pilot f = from.replace("\\", "/")
+    pilot fc = from_canon.replace("\\", "/")
     for each i in 0..tb_path.length() {
         pilot p: word = tb_path[i]
-        if p == "" or not deck_inside(from, p) { continue }
-        pilot rest = p.replace("\\", "/").substring(f.length(), p.length() - f.length())
+        pilot c: word = tb_canon[i]
+        if p == "" { continue }
+        pilot mut rest = ""
+        if deck_inside(from, p) { rest = p.replace("\\", "/").substring(f.length(), p.length() - f.length()) }
+        else if fc != "" and c != "" and deck_inside(from_canon, c) { rest = c.replace("\\", "/").substring(fc.length(), c.length() - fc.length()) }
+        else { continue }
         pilot mut np = to + rest
         if hq_windows() { np = np.replace("/", "\\") }
         tb_path[i] = np
@@ -3506,18 +3547,43 @@ task tabs_moved(from: word, to: word) -> void {
     }
 }
 
--- Tabs on path (or inside it) close, unsaved changes and all.
-task tabs_gone(path: word) -> void {
+-- Tabs on path (or inside it, for a folder) whose file is gone close.
+-- path_canon is path's real path, taken before the delete. A tab with
+-- unsaved changes stays open as an unsaved untitled tab, so its text isn't
+-- lost; a file still on disk (a delete that stopped half way) keeps its
+-- tab. Gives back how many tabs were kept as untitled.
+task tabs_gone(path: word, path_canon: word) -> int {
     hq_forget_problems(path)
+    hq_forget_problems(path_canon)
+    pilot mut kept = 0
     pilot mut i = tb_path.length() - 1
     repeat while i >= 0 {
         pilot p: word = tb_path[i]
-        if p != "" and deck_inside(path, p) {
-            ap[22] = tb_id[i]
-            close_tab(i)
+        pilot c: word = tb_canon[i]
+        pilot mut hit = p != "" and deck_inside(path, p)
+        if not hit and p != "" and path_canon != "" and c != "" and deck_inside(path_canon, c) { hit = true }
+        if hit and tree_kind_of(p) == 0 {
+            pilot mut dirty = tb_dirty[i] == 1
+            if i == ap[1] { dirty = sh_dirty() }
+            if dirty {
+                tb_path[i] = ""
+                tb_canon[i] = ""
+                kept += 1
+            } else {
+                ap[22] = tb_id[i]
+                close_tab(i)
+            }
         }
         i -= 1
     }
+    give back kept
+}
+
+-- The status line after a delete: names it, and says when unsaved tabs
+-- stayed open.
+task deleted_status(name: word, kept: int) -> void {
+    if kept > 0 { status("Deleted " + name + "; " + word_from_int(kept) + " unsaved tab(s) stay open untitled (Ctrl+S saves them elsewhere).") }
+    else { status("Deleted " + name) }
 }
 
 task unsaved_inside(path: word) -> int {
@@ -3540,6 +3606,8 @@ task picked_path() -> word {
 task after_files_changed(show: word) -> void {
     refresh_tree()
     refresh_files()
+    -- go to definition must find files at their new paths, not old ones
+    index_symbols()
     if show != "" { tree_reveal(show) }
 }
 
@@ -3548,7 +3616,7 @@ task delete_path(path: word) -> void {
     pilot mut q = "Delete " + tree_base(path) + "? It goes to the "
     if hq_windows() { q = q + "Recycle Bin." } else { q = q + "trash." }
     pilot n = unsaved_inside(path)
-    if n > 0 { q = q + " Its unsaved changes are thrown away." }
+    if n > 0 { q = q + " Tabs with unsaved changes stay open, untitled." }
     ask_box(ASK_TRASH, path, q)
 }
 
@@ -3571,12 +3639,13 @@ task paste_files() -> void {
             ap_w[9] = ""
             give back
         }
+        pilot src_canon = canon(src)
         pilot why = deck_move(src, dest)
         if why != "" {
             status(why)
             give back
         }
-        tabs_moved(src, dest)
+        tabs_moved(src, src_canon, dest)
         ap_w[9] = ""
         status("Moved " + name + " to " + rel_path(dir))
         after_files_changed(dest)
@@ -3596,8 +3665,13 @@ task do_action(act: word) -> void {
         give back
     }
     if act == "new_text" { new_text_file() }
-    else if act == "new_file" { name_box(NAME_FILE, target_dir(), "") }
-    else if act == "new_folder" { name_box(NAME_FOLDER, target_dir(), "") }
+    else if act == "new_file" {
+        -- with no folder open there is nowhere to put it: an untitled tab
+        if folder_open() { name_box(NAME_FILE, target_dir(), "") } else { new_text_file() }
+    }
+    else if act == "new_folder" {
+        if folder_open() { name_box(NAME_FOLDER, target_dir(), "") } else { status("Open a folder first (Ctrl+K Ctrl+O).") }
+    }
     else if act == "open_file" { ask_open_file() }
     else if act == "open_folder" { ask_open_folder() }
     else if act == "open_recent" { pl_open(PL_FOLDER) }
@@ -3605,7 +3679,10 @@ task do_action(act: word) -> void {
     else if act == "save_as" { ask_save_as() }
     else if act == "save_all" {
         pilot why = save_all()
-        if why != "" { status(why) } else { status("Saved all") }
+        pilot left = untitled_unsaved()
+        if why != "" { status(why) }
+        else if left > 0 { status("Saved files; " + word_from_int(left) + " untitled tab(s) still need Save As (Ctrl+Shift+S).") }
+        else { status("Saved all") }
     }
     else if act == "close_editor" { close_tab(ap[1]) }
     else if act == "close_folder" { close_folder() }
@@ -3727,6 +3804,17 @@ task open_quick_start() -> void {
     pilot opened = sortie_open_file(doc)
 }
 
+-- Untitled tabs with text not saved anywhere (Save All skips them).
+task untitled_unsaved() -> int {
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty and tb_path[i] == "" { n += 1 }
+    }
+    give back n
+}
+
 task close_folder() -> void {
     pilot why = save_all()
     if why != "" {
@@ -3740,6 +3828,8 @@ task close_folder() -> void {
     }
     tree_set_root("")
     scout_index("")
+    -- the closed project's definitions go; FREAK's std stays
+    index_symbols()
     ap[10] = 0 - 1
     ap[3] = 0
     load_recent()
@@ -3775,8 +3865,9 @@ task deck_done() -> void {
             ask_box(ASK_DELETE, target, "Couldn't move " + tree_base(target) + " to the trash (" + msg + "). Delete it for good?")
             give back
         }
-        tabs_gone(target)
-        status("Deleted " + tree_base(target))
+        -- the helper got the real path, so it matches the tabs' own too
+        pilot kept = tabs_gone(target, target)
+        deleted_status(tree_base(target), kept)
         after_files_changed("")
         give back
     }
@@ -3784,6 +3875,7 @@ task deck_done() -> void {
         status("The file dialog didn't open (" + why + "). Type the path instead.")
         if kind == DK_FOLDER { pl_open(PL_FOLDER) }
         else if kind == DK_FILE { name_box(NAME_OPEN_FILE, "", picker_start() + "/") }
+        else if kind == DK_SAVE { save_as_box() }
         give back
     }
     if answer == "" {
@@ -3793,7 +3885,10 @@ task deck_done() -> void {
     if kind == DK_FOLDER { pilot opened = open_target(answer) }
     else if kind == DK_FILE {
         pilot opened2 = sortie_open_file(answer)
-    } else if kind == DK_SAVE { save_to(answer) }
+    } else if kind == DK_SAVE {
+        -- the dialog already asked before replacing a file
+        pilot saved = save_to(answer)
+    }
     sumi_redraw()
 }
 
@@ -3829,10 +3924,17 @@ task name_accept() -> void {
         if path == "" { give back }
         if kind == NAME_OPEN_FILE {
             if sortie_open_file(path) { pl_close() }
-        } else {
-            pl_close()
-            save_to(path)
+            give back
         }
+        -- typed over an existing file: ask first (unless it is the tab's own)
+        pilot a = save_as_tab()
+        pilot own = a >= 0 and tb_path[a] != "" and same_path(canon(tb_path[a]), canon(path))
+        if tree_kind_of(path) == 1 and not own {
+            ask_box(ASK_OVERWRITE, path, tree_base(path) + " already exists. Replace it?")
+            give back
+        }
+        -- a failed save keeps the box open to fix the path
+        if save_to(path) { pl_close() }
         give back
     }
     pilot bad = deck_bad_name(text)
@@ -3843,13 +3945,14 @@ task name_accept() -> void {
     pilot target = ap_w[7]
     if kind == NAME_RENAME {
         pilot dest = deck_path(dir_of(target), text)
+        pilot target_canon = canon(target)
         pilot why = deck_move(target, dest)
         if why != "" {
             status(why)
             give back
         }
         pl_close()
-        tabs_moved(target, dest)
+        tabs_moved(target, target_canon, dest)
         status("Renamed to " + text)
         after_files_changed(dest)
         give back
@@ -3872,16 +3975,25 @@ task ask_accept() -> void {
     pilot target = ap_w[7]
     pl_close()
     if kind == ASK_TRASH {
+        -- one helper at a time: a picker still open isn't a missing trash
+        if deck_busy() {
+            status("A file dialog is still open; close it, then delete again.")
+            give back
+        }
         if deck_ask(DK_TRASH, "", "", canon(target)) {
             status("Moving " + tree_base(target) + " to the trash...")
         } else {
             ask_box(ASK_DELETE, target, "There's no trash helper here (gio). Delete " + tree_base(target) + " for good?")
         }
     } else if kind == ASK_DELETE {
+        pilot target_canon = canon(target)
         pilot why = deck_delete(target)
-        if why != "" { status(why) } else { status("Deleted " + tree_base(target)) }
-        tabs_gone(target)
+        -- only tabs whose file really went close (a delete can stop half way)
+        pilot kept = tabs_gone(target, target_canon)
+        if why != "" { status(why) } else { deleted_status(tree_base(target), kept) }
         after_files_changed("")
+    } else if kind == ASK_OVERWRITE {
+        pilot saved = save_to(target)
     }
 }
 
@@ -4099,8 +4211,10 @@ task sortie_begin(target: word) -> void {
         tree_set_root(root)
         remember_folder(canon(root))
         scout_index(root)
-        index_symbols()
     }
+    -- with no folder this still reads FREAK's std, so a lone file opened
+    -- later gets completion and go to definition
+    index_symbols()
     load_recent()
     if file != "" { pilot opened = sortie_open_file(file) }
     ap_cockpit.push(p)
