@@ -39,7 +39,7 @@ panel at the bottom. If the program reads input (`ask("Name: ")`), type it
 in the line under the output and press Enter. Saving a `.fk` file checks
 it: errors get a red squiggle, and **Ctrl+Shift+M** lists them.
 
-The icons on the far left open the file tree (Ctrl+B), Go to file (Ctrl+P)
+The icons on the far left open the file tree (Ctrl+B), search in files (Ctrl+Shift+F)
 and the problems list (Ctrl+Shift+M, with a red count when there are any).
 
 The menu bar works like VS Code's: File has New Text File, Open File, Open
