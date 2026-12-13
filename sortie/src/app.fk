@@ -3429,12 +3429,15 @@ task save_to(path: word) -> bool {
     pilot mut text = sh_text()
     if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
     pilot t = fs::write_checked(path, text)
-    if not fs::result_ok(t) {
-        status("Couldn't save " + path + ": " + fs::result_error(t))
-        fs::result_release(t)
+    pilot written = fs::result_ok(t)
+    -- the file can be in place even when syncing its folder failed after
+    pilot published = written or fs::result_completed(t)
+    pilot why = fs::result_error(t)
+    fs::result_release(t)
+    if not published {
+        status("Couldn't save " + path + ": " + why)
         give back false
     }
-    fs::result_release(t)
     ap[51] = 0
     tb_path[a] = path
     tb_name[a] = tree_base(path)
@@ -3442,7 +3445,8 @@ task save_to(path: word) -> bool {
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
-    status("Saved " + tb_name[a])
+    if written { status("Saved " + tb_name[a]) }
+    else { status("Saved " + tb_name[a] + ", but its folder couldn't be synced (" + why + "); it may not survive a crash yet.") }
     check_file(path)
     if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     refresh_tree()
