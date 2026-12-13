@@ -28,10 +28,11 @@ That writes `hangar.toml` (the project file, like a `.csproj`) and
 
 Download the zip (Windows) or tarball (Linux) for Sortie 0.1.0.
 
-- Windows: unzip `sortie-0.1.0-windows-x64.zip`, run `Sortie.exe`, press
-  **Ctrl+O** and paste the project folder (or drag the folder onto
-  `Sortie.exe`).
-- Linux: untar `sortie-0.1.0-linux-x64.tar.gz`, run `./sortie/sortie ~/hello`.
+- Windows: unzip `sortie-0.1.0-windows-x64.zip` and run `Sortie.exe`. The
+  start page has **Open Folder** (or File > Open Folder, Ctrl+K Ctrl+O) and
+  your recent folders. Dragging the folder onto `Sortie.exe` works too.
+- Linux: untar `sortie-0.1.0-linux-x64.tar.gz` and run `./sortie/sortie`
+  for the start page, or `./sortie/sortie ~/hello` to open the folder.
 
 Press **F5**. Sortie saves, runs `freak run`, and shows the output in the
 panel at the bottom. If the program reads input (`ask("Name: ")`), type it
@@ -40,6 +41,11 @@ it: errors get a red squiggle, and **Ctrl+Shift+M** lists them.
 
 The icons on the far left open the file tree (Ctrl+B), Go to file (Ctrl+P)
 and the problems list (Ctrl+Shift+M, with a red count when there are any).
+
+The menu bar works like VS Code's: File has New Text File, Open File, Open
+Folder, Open Recent, Save As and Save All. Right-click the explorer for New
+File, New Folder, Rename (F2), Delete (Del, to the Recycle Bin or trash),
+cut / copy / paste of files, Copy Path and Open Containing Folder.
 
 ## Keys you'll reach for
 
@@ -54,7 +60,10 @@ and the problems list (Ctrl+Shift+M, with a red count when there are any).
 | Ctrl+Space completion | shows up as you type |
 | Ctrl+J panel | same |
 | Ctrl+` terminal | Ctrl+Shift+J |
-| Ctrl+O open | opens a folder |
+| Ctrl+O open file | same |
+| Ctrl+K Ctrl+O open folder | same |
+| Ctrl+N new file, Ctrl+Shift+S save as | same |
+| F2 rename, Del delete (explorer) | same |
 
 ## FREAK for C# developers
 
