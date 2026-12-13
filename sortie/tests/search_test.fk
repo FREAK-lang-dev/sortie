@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex}
 
 -- hits keep their line and column; CR LF lines lose the CR
 task t1() -> void {
@@ -64,9 +64,34 @@ task t4() -> void {
     fs::delete(root)
 }
 
+-- regex mode: hits carry their length; replace keeps CR LF line ends
+task t5() -> void {
+    test_assert_word("a bad regex says why", "unclosed regex group", sr_prepare("(a", true, false))
+    test_assert("plain after a bad regex", not sr_regex())
+    test_assert_word("compiles", "", sr_prepare("pilot [a-z_]+", true, false))
+    test_assert("regex mode", sr_regex())
+    sr_clear()
+    pilot more = sr_scan("a.fk", "pilot ab = 1\r\n  pilot c_d = pilot x", "unused", false)
+    test_assert_int("three hits", 3, sr_hit_count())
+    test_assert_int("first length", 8, sr_hit_len(0))
+    test_assert_int("second line", 1, sr_hit_line(1))
+    test_assert_int("its column", 2, sr_hit_col(1))
+    test_assert_int("its length", 9, sr_hit_len(1))
+    test_assert_int("third column", 14, sr_hit_col(2))
+    test_assert_word("replace", "let = 1\r\n  let = let", sr_replace_in("pilot ab = 1\r\n  pilot c_d = pilot x", "unused", "let", false))
+    test_assert_int("three replaced", 3, sr_replaced())
+    test_assert_word("ignore case", "", sr_prepare("SAY", true, true))
+    test_assert_word("folded replace", "x 1\nx", sr_replace_in("say 1\nSay", "SAY", "x", false))
+    test_assert_word("back to plain", "", sr_prepare("x", false, false))
+    sr_clear()
+    pilot more2 = sr_scan("b.fk", "xx", "x", false)
+    test_assert_int("plain length", 1, sr_hit_len(1))
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
+    t5()
 }

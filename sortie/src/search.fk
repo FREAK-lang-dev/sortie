@@ -1,20 +1,24 @@
 -- sortie::search: find in files (Ctrl+Shift+F). Scans texts for a plain
--- query, keeps every hit with its line, and builds the rows the search
--- view shows: a header per file, then that file's hits. Also replaces a
--- query in a whole text, for replace in files.
+-- query or a regex (FreakGrep's engine), keeps every hit with its line,
+-- and builds the rows the search view shows: a header per file, then that
+-- file's hits. Also replaces a query in a whole text, for replace in files.
 
 use self::scout::{scout_find_from}
+use self::fg_regex::{fg_rx_init, fg_rx_find, fg_rx_found_end, fg_rx_set_fold}
 
 -- hits: file path, 0-based line, byte column, the line's text
 pilot mut sr_path: List<word> = []
 pilot mut sr_line: List<int> = []
 pilot mut sr_col: List<int> = []
 pilot mut sr_text: List<word> = []
+-- each hit's length in bytes
+pilot mut sr_len: List<int> = []
 -- rows: a hit index (>= 0), or -(i + 1) for the header of the file whose
 -- first hit is i
 pilot mut sr_rows: List<int> = []
--- [files with hits, stopped at the limit (1), matches the last replace made]
-pilot mut sr_meta: List<int> = [0, 0, 0]
+-- [files with hits, stopped at the limit (1), matches the last replace
+--  made, regex mode (1, set by sr_prepare)]
+pilot mut sr_meta: List<int> = [0, 0, 0, 0]
 
 -- More hits than this stops the scan: the view says the list is cut.
 fixed pilot SR_MAX_HITS = 5000
@@ -26,6 +30,7 @@ task sr_clear() -> void {
     sr_line.clear()
     sr_col.clear()
     sr_text.clear()
+    sr_len.clear()
     sr_rows.clear()
     sr_meta[0] = 0
     sr_meta[1] = 0
@@ -38,6 +43,34 @@ task sr_hit_path(i: int) -> word { give back sr_path[i] }
 task sr_hit_line(i: int) -> int { give back sr_line[i] }
 task sr_hit_col(i: int) -> int { give back sr_col[i] }
 task sr_hit_text(i: int) -> word { give back sr_text[i] }
+task sr_hit_len(i: int) -> int { give back sr_len[i] }
+task sr_regex() -> bool { give back sr_meta[3] == 1 }
+
+-- Picks plain text or regex for the next scans and replaces. A regex is
+-- compiled here (fold = ignore case); gives back why it is not valid, or
+-- "". A regex matches within one line and has no groups.
+task sr_prepare(q: word, regex: bool, fold: bool) -> word {
+    sr_meta[3] = 0
+    if not regex or q == "" { give back "" }
+    fg_rx_set_fold(fold)
+    pilot why = fg_rx_init(q)
+    if why == "" { sr_meta[3] = 1 }
+    give back why
+}
+
+-- The regex matches in one line as [start, end, start, end, ...] bytes
+-- (they never overlap). Needs a regex from sr_prepare.
+task sr_spans(line: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot mut at = fg_rx_find(line, 0)
+    repeat while at >= 0 {
+        pilot finish = fg_rx_found_end()
+        out.push(at)
+        out.push(finish)
+        at = fg_rx_find(line, finish)
+    }
+    give back out
+}
 task sr_row_count() -> int { give back sr_rows.length() }
 task sr_row(i: int) -> int { give back sr_rows[i] }
 task sr_replaced() -> int { give back sr_meta[2] }
@@ -46,6 +79,7 @@ task sr_replaced() -> int { give back sr_meta[2] }
 -- path. Gives back false once the hit limit is reached.
 task sr_scan(path: word, text: word, q: word, fold: bool) -> bool {
     if q == "" or sr_meta[1] == 1 { give back sr_meta[1] == 0 }
+    if sr_meta[3] == 1 { give back sr_scan_regex(path, text) }
     if scout_find_from(text, q, 0, fold) < 0 { give back true }
     pilot lines = text.split("\n")
     pilot mut found = false
@@ -63,8 +97,37 @@ task sr_scan(path: word, text: word, q: word, fold: bool) -> bool {
             sr_line.push(i)
             sr_col.push(at)
             sr_text.push(line)
+            sr_len.push(q.length())
             found = true
             at = scout_find_from(line, q, at + 1, fold)
+        }
+    }
+    if found { sr_meta[0] = sr_meta[0] + 1 }
+    give back true
+}
+
+-- sr_scan for a regex: one hit per match.
+task sr_scan_regex(path: word, text: word) -> bool {
+    pilot lines = text.split("\n")
+    pilot mut found = false
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        pilot spans = sr_spans(line)
+        pilot mut k = 0
+        repeat while k < spans.length() {
+            if sr_path.length() >= SR_MAX_HITS {
+                sr_meta[1] = 1
+                if found { sr_meta[0] = sr_meta[0] + 1 }
+                give back false
+            }
+            sr_path.push(path)
+            sr_line.push(i)
+            sr_col.push(spans[k])
+            sr_text.push(line)
+            sr_len.push(spans[k + 1] - spans[k])
+            found = true
+            k += 2
         }
     }
     if found { sr_meta[0] = sr_meta[0] + 1 }
@@ -128,6 +191,7 @@ task sr_hits_in(i: int) -> int {
 task sr_replace_in(text: word, q: word, repl: word, fold: bool) -> word {
     sr_meta[2] = 0
     if q == "" { give back text }
+    if sr_meta[3] == 1 { give back sr_replace_regex(text, repl) }
     pilot mut parts: List<word> = []
     pilot mut from = 0
     pilot mut at = scout_find_from(text, q, 0, fold)
@@ -141,4 +205,36 @@ task sr_replace_in(text: word, q: word, repl: word, fold: bool) -> word {
     if sr_meta[2] == 0 { give back text }
     parts.push(text.substring(from, text.length() - from))
     give back parts.join("")
+}
+
+-- sr_replace_in for a regex, line by line (line ends are kept as they are).
+task sr_replace_regex(text: word, repl: word) -> word {
+    pilot lines = text.split("\n")
+    pilot mut out: List<word> = []
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        pilot mut cr = ""
+        if line.ends_with("\r") {
+            line = line.substring(0, line.length() - 1)
+            cr = "\r"
+        }
+        pilot spans = sr_spans(line)
+        if spans.length() == 0 { out.push(lines[i]) }
+        else {
+            pilot mut parts: List<word> = []
+            pilot mut from = 0
+            pilot mut k = 0
+            repeat while k < spans.length() {
+                parts.push(line.substring(from, spans[k] - from))
+                parts.push(repl)
+                from = spans[k + 1]
+                sr_meta[2] = sr_meta[2] + 1
+                k += 2
+            }
+            parts.push(line.substring(from, line.length() - from))
+            out.push(parts.join("") + cr)
+        }
+    }
+    if sr_meta[2] == 0 { give back text }
+    give back out.join("\n")
 }
