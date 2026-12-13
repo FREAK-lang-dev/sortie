@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex, sr_hit_still_there}
 
 -- hits keep their line and column; CR LF lines lose the CR
 task t1() -> void {
@@ -108,8 +108,31 @@ task t6() -> void {
     test_assert_word("plain again", "", sr_prepare("", false, false))
 }
 
+-- a lone CR ends a line like in the editor; regex replace keeps every
+-- line end; a hit is checked against the line's text now
+task t7() -> void {
+    sr_clear()
+    pilot more = sr_scan("cr.txt", "a\rsay\r\nsay", "say", false)
+    test_assert_int("two hits", 2, sr_hit_count())
+    test_assert_int("lone CR made line 1", 1, sr_hit_line(0))
+    test_assert_int("CR LF made line 2", 2, sr_hit_line(1))
+    test_assert("still there", sr_hit_still_there(0, "say", "say", false))
+    test_assert("moved", not sr_hit_still_there(0, " say", "say", false))
+    test_assert("gone", not sr_hit_still_there(0, "sa", "say", false))
+    test_assert_word("regex", "", sr_prepare("s.y", true, false))
+    test_assert_word("regex replace keeps CR, CR LF and LF", "Z\rx\r\nZ\n", sr_replace_in("say\rx\r\nsoy\n", "s.y", "Z", false))
+    test_assert_int("two replaced", 2, sr_replaced())
+    sr_clear()
+    pilot more2 = sr_scan("cr.txt", "x\rsay", "s.y", false)
+    test_assert_int("regex hit on line 1", 1, sr_hit_line(0))
+    test_assert("regex hit still there", sr_hit_still_there(0, "say", "s.y", false))
+    test_assert("regex hit moved", not sr_hit_still_there(0, "-say", "s.y", false))
+    test_assert_word("plain again", "", sr_prepare("", false, false))
+}
+
 task main() {
     t6()
+    t7()
     t1()
     t2()
     t3()
