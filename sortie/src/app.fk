@@ -10,7 +10,7 @@ use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
+use self::search::{sr_hit_still_there, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
@@ -3578,14 +3578,20 @@ task open_hit(i: int) -> void {
     pilot col = sr_hit_col(i)
     pilot qlen = sr_hit_len(i)
     ap[12] = 0
-    if line >= sh_line_count() { give back }
     sh_break_group()
-    if col + qlen <= sh_line(line).length() {
-        sh_set_cursor(line, col, false)
-        sh_set_cursor(line, col + qlen, true)
-    } else {
-        sh_set_cursor(line, 0, false)
+    -- the file changed since the search: go near the line, search again
+    if line >= sh_line_count() or not sr_hit_still_there(i, sh_line(line), ap_w[13], search_fold(ap_w[13])) {
+        pilot mut near = line
+        if near >= sh_line_count() { near = sh_line_count() - 1 }
+        sh_set_cursor(near, 0, false)
+        center_on(near)
+        run_search()
+        status("This file changed since the search, so the results were refreshed.")
+        touched()
+        give back
     }
+    sh_set_cursor(line, col, false)
+    sh_set_cursor(line, col + qlen, true)
     center_on(line)
     touched()
 }
