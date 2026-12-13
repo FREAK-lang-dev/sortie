@@ -1,0 +1,65 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::shiranui::{sh_load, sh_insert_text, sh_set_cursor, sh_newline}
+use self::fold::{fold_sync, fold_end, fold_close, fold_open, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count}
+
+-- blocks: braces in strings and comments don't count; one-line blocks
+-- don't fold
+task t1() -> void {
+    sh_load("task a() \{\n    say \"\{\"\n    -- \{\n    if x \{ y \}\n\}\nsay 1", 1)
+    fold_sync(1, true)
+    test_assert_int("task block ends on line 4", 4, fold_end(0))
+    test_assert_int("a string brace isn't a block", 0 - 1, fold_end(1))
+    test_assert_int("a comment brace isn't either", 0 - 1, fold_end(2))
+    test_assert_int("a one-line block doesn't fold", 0 - 1, fold_end(3))
+    sh_load("x \{ // \{\n\}", 2)
+    fold_sync(2, false)
+    test_assert_int("// comments in other files", 1, fold_end(0))
+}
+
+-- folding hides rows and maps both ways
+task t2() -> void {
+    sh_load("a \{\n  b \{\n    c\n  \}\n\}\nz", 3)
+    fold_sync(3, true)
+    test_assert_int("no folds: one row per line", 6, fold_rows())
+    test_assert("fold b", fold_close(3, 1))
+    fold_sync(3, true)
+    test_assert_int("b's 2 lines hidden", 4, fold_rows())
+    test_assert("line 2 hidden", fold_hidden(2))
+    test_assert_int("hidden line maps to b's row", 1, fold_row_of(2))
+    test_assert_int("row 2 is line 4", 4, fold_line_at(2))
+    test_assert_int("z is on row 3", 3, fold_row_of(5))
+    fold_all(3)
+    fold_sync(3, true)
+    test_assert_int("fold all keeps the outer block and z", 2, fold_rows())
+    unfold_all(3)
+    fold_sync(3, true)
+    test_assert_int("unfold all", 6, fold_rows())
+    test_assert_int("toggle on c folds b", 1, fold_toggle(3, 2))
+    fold_sync(3, true)
+    test_assert("b folded", fold_is_folded(3, 1))
+    test_assert("reveal opens it", fold_reveal(3, 2))
+    test_assert_int("no folds left", 0, fold_count(3))
+}
+
+-- a fold follows its line when lines are added above, and goes away with
+-- its block
+task t3() -> void {
+    sh_load("x\nb \{\n  c\n\}", 4)
+    fold_sync(4, true)
+    pilot f = fold_close(4, 1)
+    fold_sync(4, true)
+    sh_set_cursor(0, 0, false)
+    sh_insert_text("new\n")
+    fold_sync(4, true)
+    test_assert("the fold moved down a line", fold_is_folded(4, 2))
+    test_assert_int("still hiding", 3, fold_rows())
+    sh_load("b c", 4)
+    fold_sync(4, true)
+    test_assert_int("block gone, fold gone", 0, fold_count(4))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}

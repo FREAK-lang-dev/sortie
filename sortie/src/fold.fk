@@ -1,0 +1,280 @@
+-- sortie::fold: code folding for the open buffer.
+--
+-- A block is a line with a "{" whose "}" sits on a later line (strings and
+-- comments don't count). Folding a block hides the lines after its first
+-- one, up to and with the line of its "}". Folds are kept per tab by their
+-- first line; when the text changes a fold follows its line's text, and a
+-- fold whose block is gone is dropped.
+--
+-- The editor paints rows: with no folds, row n is line n. fold_row_of and
+-- fold_line_at map between the two.
+
+use self::shiranui::{sh_line, sh_line_count, sh_changes, sh_fills}
+
+-- per line of the buffer: the line of its block's "}", or -1
+pilot mut fd_end: List<int> = []
+-- every fold of every tab: tab id, first line, that line's text
+pilot mut fd_tab: List<int> = []
+pilot mut fd_start: List<int> = []
+pilot mut fd_text: List<word> = []
+-- rows of the current tab (empty when nothing is folded: row n = line n)
+pilot mut fd_line: List<int> = []
+-- per line: its row, or -(row of the line that hides it) - 1 when hidden
+pilot mut fd_row: List<int> = []
+-- [tab, change count, language (1 FREAK), folds version, fill count] the
+-- tables above were made for, then the folds version now (bumped by every
+-- fold change)
+pilot mut fd_stamp: List<int> = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0]
+
+-- Blocks this far apart in lines at most are looked at when a fold's line
+-- moved (lines added or removed above it).
+fixed pilot FOLD_FOLLOW = 200
+
+-- ── finding blocks ──────────────────────────────────────────────────────
+
+-- Fills fd_end for the buffer. FREAK comments start with "--", other
+-- files' with "//"; strings are "..." with backslash escapes.
+task fold_scan(freak: bool) -> void {
+    fd_end.clear()
+    pilot n = sh_line_count()
+    for each i in 0..n { fd_end.push(0 - 1) }
+    pilot mut open: List<int> = []
+    for each i in 0..n {
+        pilot line = sh_line(i)
+        pilot len = line.length()
+        pilot mut k = 0
+        pilot mut in_str = false
+        repeat while k < len {
+            pilot b = line.byte_at(k)
+            if in_str {
+                if b == 92 { k += 1 }
+                else if b == 34 { in_str = false }
+            } else if b == 34 {
+                in_str = true
+            } else if freak and b == 45 and k + 1 < len and line.byte_at(k + 1) == 45 {
+                k = len
+            } else if not freak and b == 47 and k + 1 < len and line.byte_at(k + 1) == 47 {
+                k = len
+            } else if b == 123 {
+                open.push(i)
+            } else if b == 125 and open.length() > 0 {
+                pilot from = open.pop()
+                if from < i and i > fd_end[from] { fd_end[from] = i }
+            }
+            k += 1
+        }
+    }
+}
+
+-- The line of the "}" of the block that starts on line, or -1.
+task fold_end(line: int) -> int {
+    if line < 0 or line >= fd_end.length() { give back 0 - 1 }
+    give back fd_end[line]
+}
+
+-- ── folds of a tab ──────────────────────────────────────────────────────
+
+task fold_index(tab: int, line: int) -> int {
+    for each i in 0..fd_tab.length() {
+        if fd_tab[i] == tab and fd_start[i] == line { give back i }
+    }
+    give back 0 - 1
+}
+
+task fold_drop(i: int) -> void {
+    pilot n = fd_tab.length()
+    for each k in i..n - 1 {
+        fd_tab[k] = fd_tab[k + 1]
+        fd_start[k] = fd_start[k + 1]
+        fd_text[k] = fd_text[k + 1]
+    }
+    pilot a = fd_tab.pop()
+    pilot b = fd_start.pop()
+    pilot c = fd_text.pop()
+    fd_stamp[5] = fd_stamp[5] + 1
+}
+
+task fold_is_folded(tab: int, line: int) -> bool { give back fold_index(tab, line) >= 0 }
+
+-- How many folds the tab has.
+task fold_count(tab: int) -> int {
+    pilot mut n = 0
+    for each i in 0..fd_tab.length() { if fd_tab[i] == tab { n += 1 } }
+    give back n
+}
+
+-- Folds the block starting on line (true when there is one to fold).
+task fold_close(tab: int, line: int) -> bool {
+    if fold_end(line) < 0 or fold_is_folded(tab, line) { give back false }
+    fd_tab.push(tab)
+    fd_start.push(line)
+    fd_text.push(sh_line(line))
+    fd_stamp[5] = fd_stamp[5] + 1
+    give back true
+}
+
+task fold_open(tab: int, line: int) -> bool {
+    pilot i = fold_index(tab, line)
+    if i < 0 { give back false }
+    fold_drop(i)
+    give back true
+}
+
+-- The innermost block holding line (its first line), or -1.
+task fold_block_of(line: int) -> int {
+    pilot mut best = 0 - 1
+    for each s in 0..line + 1 {
+        if s < fd_end.length() and fd_end[s] >= line and (s < line or fd_end[s] > line) { best = s }
+    }
+    give back best
+}
+
+-- Ctrl+K Ctrl+L: unfolds a folded block on line, or folds the block line
+-- starts, or the innermost block around it. Gives back the block's line.
+task fold_toggle(tab: int, line: int) -> int {
+    if fold_open(tab, line) { give back line }
+    if fold_close(tab, line) { give back line }
+    pilot s = fold_block_of(line)
+    if s < 0 { give back 0 - 1 }
+    if not fold_open(tab, s) { pilot c = fold_close(tab, s) }
+    give back s
+}
+
+-- Folds every block that isn't inside another one.
+task fold_all(tab: int) -> void {
+    pilot mut i = 0
+    repeat while i < fd_end.length() {
+        if fd_end[i] > i {
+            pilot c = fold_close(tab, i)
+            i = fd_end[i] + 1
+        } else {
+            i += 1
+        }
+    }
+}
+
+task unfold_all(tab: int) -> void {
+    pilot mut i = fd_tab.length() - 1
+    repeat while i >= 0 {
+        if fd_tab[i] == tab { fold_drop(i) }
+        i -= 1
+    }
+}
+
+-- Forgets a closed tab's folds.
+task fold_forget(tab: int) -> void { unfold_all(tab) }
+
+-- Opens every fold that hides line (so the caret can go there). True when
+-- one was opened.
+task fold_reveal(tab: int, line: int) -> bool {
+    pilot mut opened = false
+    pilot mut i = fd_tab.length() - 1
+    repeat while i >= 0 {
+        if fd_tab[i] == tab and fd_start[i] < line and fold_end(fd_start[i]) >= line {
+            fold_drop(i)
+            opened = true
+        }
+        i -= 1
+    }
+    give back opened
+}
+
+-- After an edit: each fold of the tab follows its line's text (nearest line
+-- with the same text that still starts a block); folds whose block is gone
+-- are dropped.
+task fold_follow(tab: int) -> void {
+    pilot n = fd_end.length()
+    pilot mut i = fd_tab.length() - 1
+    repeat while i >= 0 {
+        if fd_tab[i] == tab {
+            pilot was = fd_start[i]
+            pilot text: word = fd_text[i]
+            pilot mut found = 0 - 1
+            pilot mut d = 0
+            repeat while found < 0 and d <= FOLD_FOLLOW {
+                pilot up = was - d
+                pilot down = was + d
+                if up >= 0 and up < n and fd_end[up] > up and sh_line(up) == text { found = up }
+                else if down >= 0 and down < n and fd_end[down] > down and sh_line(down) == text { found = down }
+                d += 1
+            }
+            if found < 0 { fold_drop(i) }
+            else if found != was {
+                fd_start[i] = found
+                fd_stamp[5] = fd_stamp[5] + 1
+            }
+        }
+        i -= 1
+    }
+}
+
+-- ── rows ────────────────────────────────────────────────────────────────
+
+-- Brings the tables up to date for the current buffer (call once a frame
+-- and after fold changes; cheap when nothing changed).
+task fold_sync(tab: int, freak: bool) -> void {
+    pilot mut lang = 0
+    if freak { lang = 1 }
+    pilot changes = sh_changes()
+    pilot fills = sh_fills()
+    pilot text_new = fd_stamp[0] != tab or fd_stamp[1] != changes or fd_stamp[2] != lang or fd_stamp[4] != fills
+    if text_new {
+        fold_scan(freak)
+        fold_follow(tab)
+    }
+    if not text_new and fd_stamp[3] == fd_stamp[5] { give back }
+    fd_stamp[0] = tab
+    fd_stamp[1] = changes
+    fd_stamp[2] = lang
+    fd_stamp[3] = fd_stamp[5]
+    fd_stamp[4] = fills
+    fd_line.clear()
+    fd_row.clear()
+    if fold_count(tab) == 0 { give back }
+    pilot n = sh_line_count()
+    pilot mut folded: List<int> = []
+    for each k in 0..n { folded.push(0) }
+    for each j in 0..fd_tab.length() {
+        if fd_tab[j] == tab and fd_start[j] < n { folded[fd_start[j]] = 1 }
+    }
+    pilot mut hide_until = 0 - 1
+    pilot mut owner_row = 0
+    for each k in 0..n {
+        if k <= hide_until {
+            fd_row.push(0 - owner_row - 1)
+        } else {
+            owner_row = fd_line.length()
+            fd_row.push(owner_row)
+            fd_line.push(k)
+            if folded[k] == 1 and fd_end[k] > hide_until { hide_until = fd_end[k] }
+        }
+    }
+}
+
+-- How many rows the buffer shows.
+task fold_rows() -> int {
+    if fd_line.length() == 0 { give back sh_line_count() }
+    give back fd_line.length()
+}
+
+-- The row line shows on (a hidden line: the row of the line hiding it).
+task fold_row_of(line: int) -> int {
+    if fd_row.length() == 0 or line < 0 { give back line }
+    if line >= fd_row.length() { give back fd_line.length() + line - fd_row.length() }
+    pilot r = fd_row[line]
+    if r < 0 { give back 0 - r - 1 }
+    give back r
+}
+
+-- The line shown on row (rows past the end map past the last line).
+task fold_line_at(row: int) -> int {
+    if fd_line.length() == 0 or row < 0 { give back row }
+    if row >= fd_line.length() { give back fd_row.length() + row - fd_line.length() }
+    give back fd_line[row]
+}
+
+-- True when line is hidden inside a fold.
+task fold_hidden(line: int) -> bool {
+    if fd_row.length() == 0 or line < 0 or line >= fd_row.length() { give back false }
+    give back fd_row[line] < 0
+}
