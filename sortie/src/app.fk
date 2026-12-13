@@ -391,7 +391,9 @@ task auto_save_ok(i: int) -> bool {
     pilot was: word = tb_stamp[i]
     if was == "" { give back true }
     pilot st = disk_stamp(tb_canon[i])
-    if st != "?" and st != was { disk_changed(i, st) }
+    -- can't tell what's on disk right now: wait for a later round
+    if st == "?" { give back false }
+    if st != was { disk_changed(i, st) }
     give back tb_clash[i] == 0
 }
 
