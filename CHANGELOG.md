@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Editing
+- Line commands: move lines (Alt+Up/Down), copy lines (Shift+Alt+Up/Down),
+  delete lines (Ctrl+Shift+K), new line below / above (Ctrl+Enter /
+  Ctrl+Shift+Enter, indented one step after a brace), toggle comments
+  (Ctrl+/, or the Visual Studio chords Ctrl+K Ctrl+C / Ctrl+K Ctrl+U).
+- Replace in the find bar (Ctrl+H); Ctrl+Enter replaces every match as one
+  undo step.
+
+Search
+- Search view (Ctrl+Shift+F, or the search icon): find and replace in every
+  file of the folder, results grouped by file, click a hit to jump to it.
+  Replace in files asks first and edits open tabs in place.
+- Match Case (Alt+C) and regex (Alt+R) toggles, powered by FreakGrep's regex
+  engine with exact match highlights.
+- Files that .gitignore leaves out are skipped by search and Go to file.
+
 ## 0.1.0 Developer Preview
 
 The first release of Sortie, the FREAK IDE written in FREAK. Native on
