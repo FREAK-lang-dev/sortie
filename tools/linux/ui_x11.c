@@ -274,11 +274,32 @@ static void push_text(const char* s, int n) {
     }
 }
 
-static void on_key(XKeyEvent* k, int pressed, int repeat) {
+/* The key each keycode was pressed as, so its release reports the same key
+   even when Shift was let go first. */
+static int pressed_as[256];
+
+/* Keys are named by their unshifted keysym. Slash is the exception: on
+   layouts where it is Shift+7 (German, Nordic...) Ctrl+Shift+7 has to reach
+   the comment command, so a shifted key whose shifted level is slash counts
+   as slash. */
+static int key_of(XKeyEvent* k) {
     KeySym sym = XLookupKeysym(k, 0);
+    if (sym != XK_slash && (k->state & ShiftMask) && XLookupKeysym(k, 1) == XK_slash) return K_SLASH;
+    return map_key(sym);
+}
+
+static void on_key(XKeyEvent* k, int pressed, int repeat) {
+    KeySym sym = 0;
     x_event e = {0};
     e.kind = EV_KEY;
-    e.key = map_key(sym);
+    unsigned code = k->keycode & 255;
+    if (pressed) {
+        e.key = key_of(k);
+        pressed_as[code] = e.key;
+    } else {
+        e.key = pressed_as[code] ? pressed_as[code] : key_of(k);
+        pressed_as[code] = 0;
+    }
     e.pressed = pressed;
     e.repeat = repeat;
     if (e.key) push(e);
