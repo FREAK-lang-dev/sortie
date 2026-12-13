@@ -9,7 +9,7 @@
 -- Sortie.
 
 use self::hq::{hq_windows, hq_in_dir}
-use self::tree::{tree_join, tree_base, tree_kind_of}
+use self::tree::{tree_join, tree_base, tree_kind_of, tree_gone}
 
 -- what the running helper is for
 fixed pilot DK_NONE = 0
@@ -424,7 +424,11 @@ task deck_copy(from: word, to: word) -> word {
 -- or why it stopped; what was deleted before that stays deleted.
 task deck_delete(path: word) -> word {
     pilot kind = tree_kind_of(path)
-    if kind == 0 { give back "" }
+    -- gone already is fine; a stat that failed otherwise isn't a delete
+    if kind == 0 {
+        if tree_gone(path) { give back "" }
+        give back "couldn't delete " + path + ": it can't be read"
+    }
     if kind == 2 {
         pilot t = fs::list_dir_checked(path)
         if not fs::result_ok(t) {
