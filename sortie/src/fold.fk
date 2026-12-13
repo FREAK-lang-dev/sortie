@@ -25,6 +25,9 @@ pilot mut fd_row: List<int> = []
 -- tables above were made for, then the folds version now (bumped by every
 -- fold change)
 pilot mut fd_stamp: List<int> = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0]
+-- 1 while fd_end is older than the text: a tab with no folds isn't scanned
+-- on every edit, only when something asks for a block (fold_fresh)
+pilot mut fd_stale: List<int> = [1]
 
 -- Blocks this far apart in lines at most are looked at when a fold's line
 -- moved (lines added or removed above it).
@@ -66,8 +69,16 @@ task fold_scan(freak: bool) -> void {
     }
 }
 
+-- Scans the buffer now if fd_end is out of date.
+task fold_fresh() -> void {
+    if fd_stale[0] == 0 { give back }
+    fold_scan(fd_stamp[2] == 1)
+    fd_stale[0] = 0
+}
+
 -- The line of the "}" of the block that starts on line, or -1.
 task fold_end(line: int) -> int {
+    fold_fresh()
     if line < 0 or line >= fd_end.length() { give back 0 - 1 }
     give back fd_end[line]
 }
@@ -122,6 +133,7 @@ task fold_open(tab: int, line: int) -> bool {
 
 -- The innermost block holding line (its first line), or -1.
 task fold_block_of(line: int) -> int {
+    fold_fresh()
     pilot mut best = 0 - 1
     for each s in 0..line + 1 {
         if s < fd_end.length() and fd_end[s] >= line and (s < line or fd_end[s] > line) { best = s }
@@ -142,6 +154,7 @@ task fold_toggle(tab: int, line: int) -> int {
 
 -- Folds every block that isn't inside another one.
 task fold_all(tab: int) -> void {
+    fold_fresh()
     pilot mut i = 0
     repeat while i < fd_end.length() {
         if fd_end[i] > i {
@@ -219,8 +232,14 @@ task fold_sync(tab: int, freak: bool) -> void {
     pilot fills = sh_fills()
     pilot text_new = fd_stamp[0] != tab or fd_stamp[1] != changes or fd_stamp[2] != lang or fd_stamp[4] != fills
     if text_new {
-        fold_scan(freak)
-        fold_follow(tab)
+        if fold_count(tab) > 0 {
+            fold_scan(freak)
+            fd_stale[0] = 0
+            fold_follow(tab)
+        } else {
+            -- nothing folded: scan only once a block is asked for
+            fd_stale[0] = 1
+        }
     }
     if not text_new and fd_stamp[3] == fd_stamp[5] { give back }
     fd_stamp[0] = tab

@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::shiranui::{sh_load, sh_insert_text, sh_set_cursor, sh_newline}
+use self::shiranui::{sh_load, sh_insert_text, sh_set_cursor, sh_newline, sh_backspace}
 use self::fold::{fold_sync, fold_end, fold_close, fold_open, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count}
 
 -- blocks: braces in strings and comments don't count; one-line blocks
@@ -62,4 +62,18 @@ task main() {
     t1()
     t2()
     t3()
+    t4()
+}
+
+-- with nothing folded, edits don't rescan, but a block asked for later is
+-- still found in the text as it is; two folds that follow onto one line
+-- become one
+task t4() -> void {
+    sh_load("x\ny", 5)
+    fold_sync(5, true)
+    test_assert_int("no block yet", 0 - 1, fold_end(0))
+    sh_set_cursor(0, 1, false)
+    sh_insert_text(" \{\n\}")
+    fold_sync(5, true)
+    test_assert_int("block typed since is found", 1, fold_end(0))
 }
