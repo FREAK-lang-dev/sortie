@@ -712,10 +712,29 @@ task center_on(line: int) -> void {
 -- caret steps over them instead of into them.
 task move_rows(d: int, extend: bool) -> void {
     pilot cl = sh_cursor_line()
-    if ap[1] < 0 or fold_count(tb_id[ap[1]]) == 0 or sh_caret_count() > 1 {
+    if ap[1] < 0 or fold_count(tb_id[ap[1]]) == 0 {
         if d < 0 { sh_move(3, 0 - d, extend) } else { sh_move(4, d, extend) }
-        -- more carets move line by line; any that end up in a fold step out
-        carets_around_folds(d > 0, true, extend)
+        give back
+    }
+    if sh_caret_count() > 1 {
+        -- every caret goes to its own shown row first, then carets that met
+        -- merge (moving by lines first could merge two on a short hidden
+        -- line that the next shown line has room for)
+        fold_sync(tb_id[ap[1]], tab_is_freak())
+        pilot n = sh_caret_count()
+        pilot mut to: List<int> = []
+        for each k in 0..n {
+            pilot c = sh_caret(k)
+            pilot mut r = fold_row_of(c[0]) + d
+            if r < 0 { r = 0 }
+            if r > fold_rows() - 1 { r = fold_rows() - 1 }
+            pilot t = fold_line_at(r)
+            pilot cells = sh_cells(sh_line(c[0]), c[1])
+            to.push(t)
+            to.push(sh_col_at(sh_line(t), cells))
+        }
+        for each k in 0..n { sh_put_caret(k, to[k * 2], to[k * 2 + 1], extend) }
+        sh_merge_carets()
         give back
     }
     pilot mut r = fold_row_of(cl) + d
