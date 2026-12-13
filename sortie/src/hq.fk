@@ -740,7 +740,24 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
 
 -- Drops the problems of a file, or of everything under a folder, that was
 -- deleted, moved or renamed (and the pathless ones its checks reported).
+-- A check of such a file that is running or waiting is dropped too, so it
+-- can't bring them back.
 task hq_forget_problems(path: word) -> void {
+    if path == "" { give back }
+    if hq_live[1] == 1 and hq_under(hq_check_file[0], path) {
+        process::command_terminate(hq_ticket[1])
+        process::command_release(hq_ticket[1])
+        hq_live[1] = 0
+        hq_in_open[1] = 0
+        hq_t1[1] = hq_now()
+        hq_check_file[0] = ""
+    }
+    pilot mut waiting: List<word> = []
+    for each q in 0..hq_requeue.length() {
+        if not hq_under(hq_requeue[q], path) { waiting.push(hq_requeue[q]) }
+    }
+    hq_requeue.clear()
+    for each w in 0..waiting.length() { hq_requeue.push(waiting[w]) }
     pilot mut kp: List<word> = []
     pilot mut kl: List<int> = []
     pilot mut km: List<word> = []
