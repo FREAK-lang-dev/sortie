@@ -240,7 +240,7 @@
      return true;
  }
  
-@@ -148,6 +360,10 @@
+@@ -148,6 +360,11 @@
          case VK_DOWN:      return FREAK_KEY_DOWN;
          case VK_LEFT:      return FREAK_KEY_LEFT;
          case VK_RIGHT:     return FREAK_KEY_RIGHT;
@@ -248,10 +248,11 @@
 +        case VK_END:       return 63;  /* Sortie: End */
 +        case VK_PRIOR:     return 64;  /* Sortie: Page Up */
 +        case VK_NEXT:      return 65;  /* Sortie: Page Down */
++        case VK_OEM_2:     return 66;  /* Sortie: the / key (Ctrl+/ comments) */
          case VK_SHIFT:
          case VK_LSHIFT:
          case VK_RSHIFT:    return FREAK_KEY_SHIFT;
-@@ -212,9 +428,11 @@
+@@ -212,9 +429,11 @@
  
          case WM_LBUTTONDOWN:
          case WM_LBUTTONUP:
@@ -265,7 +266,7 @@
              ev.button = FREAK_MOUSE_LEFT;
              ev.pressed = (msg == WM_LBUTTONDOWN) ? 1 : 0;
              push_event(g_win, ev);
-@@ -242,8 +460,8 @@
+@@ -242,8 +461,8 @@
  
          case WM_MOUSEMOVE:
              ev.kind = FREAK_UI_EVENT_MOUSE;
@@ -276,7 +277,7 @@
              ev.button = FREAK_MOUSE_NONE;
              ev.pressed = 0;
              push_event(g_win, ev);
-@@ -364,6 +582,8 @@
+@@ -364,6 +583,8 @@
  
  void freak_ui_destroy_window(int64_t handle) {
      if (!valid_window(handle)) return;
@@ -285,7 +286,7 @@
      GdiFlush();
      if (g_win->mem_dc) DeleteDC(g_win->mem_dc);
      if (g_win->hbm) DeleteObject(g_win->hbm);
-@@ -483,6 +703,8 @@
+@@ -483,6 +704,8 @@
  
  void freak_ui_end_frame(int64_t handle) {
      if (!valid_window(handle) || !g_win->mem_dc) return;
@@ -294,7 +295,7 @@
  
      HDC hdc = GetDC(g_win->hwnd);
      BitBlt(hdc, 0, 0, g_win->width, g_win->height, g_win->mem_dc, 0, 0, SRCCOPY);
-@@ -541,6 +763,7 @@
+@@ -541,6 +764,7 @@
              p[(size_t)row * g_win->width + col] = color;
          }
      }
@@ -302,7 +303,7 @@
  }
  
  void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
-@@ -562,6 +785,7 @@
+@@ -562,6 +786,7 @@
              src += 4;
          }
      }
@@ -310,7 +311,7 @@
  }
  
  void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
-@@ -576,6 +800,7 @@
+@@ -576,6 +801,7 @@
      moved.top = source.top + (LONG)dy; moved.bottom = source.bottom + (LONG)dy;
      if (!IntersectRect(&visible, &moved, &g_win->clip)) return;
      GdiFlush();
@@ -318,7 +319,7 @@
  
      uint32_t* p = g_win->pixels;
      size_t count = (size_t)(visible.right - visible.left) * sizeof(uint32_t);
-@@ -614,6 +839,8 @@
+@@ -614,6 +840,8 @@
  
      int rad = (int)radius;
      uint32_t color = make_bgr(r, g, b);
@@ -327,7 +328,7 @@
      int rad_sq = rad * rad;
  
      for (int dy = -rad; dy <= rad; dy++) {
-@@ -636,6 +863,12 @@
+@@ -636,6 +864,12 @@
      int t = (int)thickness;
      if (t < 1) t = 1;
      int half_t = t / 2;
@@ -340,7 +341,7 @@
  
      int dx = abs(ix2 - ix1);
      int dy = -abs(iy2 - iy1);
-@@ -696,6 +929,9 @@
+@@ -696,6 +930,9 @@
          y >= INT_MIN && y <= INT_MAX) {
          TextOutA(g_win->mem_dc, (int)x, (int)y, text, len);
          GdiFlush();
