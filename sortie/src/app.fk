@@ -94,8 +94,9 @@ task iro_color(kind: int) -> int {
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
 --  last warned about unsaved changes, 62 the find bar shows its replace row,
 --  63 sidebar view (0 explorer, 1 search), 64 search results scroll px,
---  65 search matches case (Alt+C), 66 search uses a regex (Alt+R)]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+--  65 search matches case (Alt+C), 66 search uses a regex (Alt+R),
+--  67 when open files were last compared with the disk]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -118,6 +119,9 @@ pilot mut tb_col: List<int> = []
 pilot mut tb_scroll: List<int> = []
 pilot mut tb_dirty: List<int> = []
 pilot mut tb_crlf: List<int> = []
+-- "size:modified ms" of the file when it was opened, saved or reloaded;
+-- "" for untitled tabs, "gone" once it was deleted on disk
+pilot mut tb_stamp: List<word> = []
 -- canonical paths, to match freak's file names
 pilot mut tb_canon: List<word> = []
 -- where each tab was painted last frame: x0, x1 per tab
@@ -274,6 +278,7 @@ task sortie_open_file(path: word) -> bool {
     tb_dirty.push(0)
     if text.contains("\r\n") { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push(canon(path))
+    tb_stamp.push(disk_stamp(tb_canon[tb_canon.length() - 1]))
     sh_load(text, id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -300,6 +305,7 @@ task save_active() -> void {
     if fs::result_ok(t) {
         sh_mark_saved()
         tb_dirty[a] = 0
+        tb_stamp[a] = disk_stamp(tb_canon[a])
         status("Saved " + tb_name[a])
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
@@ -308,6 +314,85 @@ task save_active() -> void {
     }
     fs::result_release(t)
     sh_break_group()
+}
+
+-- ── files changed outside Sortie ────────────────────────────────────────
+-- About once a second the open files are compared with the disk. A file
+-- with no unsaved changes is reloaded (as one undo step when it's the
+-- active tab); one with unsaved changes keeps them and the status bar says
+-- so; a deleted file stays open and Save writes it again.
+
+fixed pilot DISK_CHECK_MS = 1000
+
+-- "size:modified ms" of a file, "gone" when it doesn't exist, "?" when it
+-- can't be read (no news, so nothing is reloaded).
+task disk_stamp(path: word) -> word {
+    if path == "" { give back "" }
+    pilot t = fs::stat_checked(path)
+    pilot mut out = "?"
+    if fs::result_ok(t) {
+        if fs::result_kind(t) == 1 { out = word_from_int(fs::result_size(t)) + ":" + word_from_int(fs::result_modified_ms(t)) }
+    } else if fs::result_missing(t) { out = "gone" }
+    fs::result_release(t)
+    give back out
+}
+
+task watch_disk() -> void {
+    if now() - ap[67] < DISK_CHECK_MS { give back }
+    ap[67] = now()
+    for each i in 0..tb_path.length() {
+        pilot was: word = tb_stamp[i]
+        if was != "" {
+            pilot st = disk_stamp(tb_canon[i])
+            if st != "?" and st != was { disk_changed(i, st) }
+        }
+    }
+}
+
+task disk_changed(i: int, st: word) -> void {
+    if st == "gone" {
+        tb_stamp[i] = st
+        status(tb_name[i] + " was deleted outside Sortie; Save writes it again")
+        give back
+    }
+    pilot mut dirty = tb_dirty[i] == 1
+    if i == ap[1] { dirty = sh_dirty() }
+    if dirty {
+        tb_stamp[i] = st
+        status(tb_name[i] + " changed outside Sortie; your unsaved changes are kept (Saving overwrites the other version)")
+        give back
+    }
+    pilot t = fs::read_ticket(tb_canon[i])
+    if not fs::result_ok(t) {
+        -- maybe mid-write; the next look tries again
+        fs::result_release(t)
+        give back
+    }
+    pilot raw = fs::result_word(t)
+    fs::result_release(t)
+    tb_stamp[i] = st
+    if raw.contains("\r\n") { tb_crlf[i] = 1 } else { tb_crlf[i] = 0 }
+    pilot text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if i == ap[1] {
+        if text == sh_text() { give back }
+        pilot line = sh_cursor_line()
+        pilot col = sh_cursor_col()
+        sh_select_all()
+        sh_insert_text(text)
+        sh_set_cursor(line, col, false)
+        sh_mark_saved()
+        sh_break_group()
+        touched()
+    } else {
+        if text == tb_text[i] { give back }
+        tb_text[i] = text
+        -- its undo steps were for the old text
+        sh_forget(tb_id[i])
+        sumi_redraw()
+    }
+    status("Reloaded " + tb_name[i] + " (changed outside Sortie)")
+    check_file(tb_path[i])
+    if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], text) }
 }
 
 -- Closes a tab; a tab with unsaved changes needs a second click (or Ctrl+W).
@@ -334,6 +419,7 @@ task close_tab(i: int) -> void {
     drop_i(tb_dirty, i)
     drop_i(tb_crlf, i)
     drop_w(tb_canon, i)
+    drop_w(tb_stamp, i)
     if was_active {
         pilot mut next = i
         if next >= tb_path.length() { next = tb_path.length() - 1 }
@@ -1532,6 +1618,7 @@ task save_all() -> word {
             pilot t = fs::write_checked(tb_path[i], text)
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
+                tb_stamp[i] = disk_stamp(tb_canon[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -4140,6 +4227,7 @@ task save_to(path: word) -> bool {
     tb_path[a] = path
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
+    tb_stamp[a] = disk_stamp(tb_canon[a])
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
@@ -4168,6 +4256,7 @@ task new_text_file() -> void {
     tb_dirty.push(0)
     if hq_windows() { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push("")
+    tb_stamp.push("")
     sh_load("", id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -4912,6 +5001,7 @@ task sortie_frame(p: Cockpit) -> bool {
     -- clicks test against the panel height this frame paints (the window
     -- may have just shrunk)
     if ap[30] == 1 { settle_panel() }
+    watch_disk()
     handle_events()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
