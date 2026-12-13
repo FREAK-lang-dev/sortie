@@ -33,7 +33,7 @@ cd sortie/examples/window
 freak build src/main.fk --c --link=freakui_x11 --link=X11 --lib-dir=<dir>
 ```
 
-`tools/pack-linux.sh` does both and makes `sortie-linux-x64-preview.tar.gz`
+`tools/pack-linux.sh` does both and makes `sortie-<version>-linux-x64.tar.gz`
 (the binary finds the `.so` next to itself). Needs the X11 headers
 (`libx11-dev` / `libX11-devel`). Test without a desktop under `Xvfb`.
 
