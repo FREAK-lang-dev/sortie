@@ -923,14 +923,32 @@ task match_from(text: word, q: word, from: int) -> int {
     give back 0 - 1
 }
 
--- True when some caret's selection starts at (line, col).
-task caret_starts_at(line: int, col: int) -> bool {
+-- True when [start, end) on `line` overlaps a caret: a selection that
+-- shares any of it, or a point inside it.
+task caret_overlaps(line: int, start: int, end: int) -> bool {
+    pilot lo = line * MC_LINE + start
+    pilot hi = line * MC_LINE + end
     for each k in 0..sh_caret_count() {
         pilot c = sh_caret(k)
-        if (c[0] == line and c[1] == col) or (c[2] == line and c[3] == col) { give back true }
+        pilot mut a = c[0] * MC_LINE + c[1]
+        pilot mut b = c[2] * MC_LINE + c[3]
+        if b < a {
+            pilot t = a
+            a = b
+            b = t
+        }
+        if a == b {
+            if a >= lo and a < hi { give back true }
+        } else if a < hi and lo < b {
+            give back true
+        }
     }
     give back false
 }
+
+-- Positions as one number for caret_overlaps: line * MC_LINE + column
+-- (no line is this long).
+fixed pilot MC_LINE = 1000000000
 
 -- Alt+J: selects the next match of the selection too (wraps around).
 task add_next_match() -> void {
@@ -944,7 +962,7 @@ task add_next_match() -> void {
     for each step in 0..n + 1 {
         pilot text = sh_line(line)
         pilot mut at = match_from(text, q, from)
-        repeat while at >= 0 and caret_starts_at(line, at) { at = match_from(text, q, at + 1) }
+        repeat while at >= 0 and caret_overlaps(line, at, at + q.length()) { at = match_from(text, q, at + 1) }
         if at >= 0 {
             sh_add_caret(line, at + q.length(), line, at)
             give back
