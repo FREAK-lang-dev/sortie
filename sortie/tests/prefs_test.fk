@@ -20,6 +20,16 @@ task t2() -> void {
     test_assert_word("lone key", "f6", prefs_chord("f6"))
     test_assert_word("two keys", "", prefs_chord("ctrl+a+b"))
     test_assert_word("modifiers only", "", prefs_chord("ctrl+shift"))
+    -- only keys the key handler can report
+    test_assert_word("no such key", "", prefs_chord("ctrl+enterr"))
+    test_assert_word("no f13", "", prefs_chord("f13"))
+    test_assert_word("no f0", "", prefs_chord("f0"))
+    test_assert_word("f12", "f12", prefs_chord("F12"))
+    test_assert_word("esc spelling", "escape", prefs_chord("Esc"))
+    test_assert_word("page down spelling", "ctrl+pagedown", prefs_chord("ctrl+PgDn"))
+    test_assert_word("slash", "ctrl+/", prefs_chord("ctrl+/"))
+    test_assert_word("digit", "alt+1", prefs_chord("alt+1"))
+    test_assert_word("no symbols but slash", "", prefs_chord("ctrl+;"))
 }
 
 -- key lines bind commands; mistakes are reported with their line

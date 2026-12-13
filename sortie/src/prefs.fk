@@ -59,12 +59,44 @@ task prefs_chord(text: word) -> word {
             key = p
         }
     }
+    key = prefs_key(key)
     if key == "" { give back "" }
     pilot mut out = ""
     if ctrl { out = out + "ctrl+" }
     if shift { out = out + "shift+" }
     if alt { out = out + "alt+" }
     give back out + key
+}
+
+-- A key name the key handler can report (see key_name in app.fk), with a
+-- few common other spellings mapped onto it; "" for any other name.
+task prefs_key(name: word) -> word {
+    if name.length() == 1 {
+        pilot b = name.byte_at(0)
+        if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 47 { give back name }
+        give back ""
+    }
+    if name.length() <= 3 and name.starts_with("f") {
+        pilot digits = name.substring(1, name.length() - 1)
+        pilot mut all = true
+        for each i in 0..digits.length() {
+            if digits.byte_at(i) < 48 or digits.byte_at(i) > 57 { all = false }
+        }
+        if all and digits.byte_at(0) != 48 {
+            pilot n = digits.to_int()
+            if n >= 1 and n <= 12 { give back name }
+        }
+        give back ""
+    }
+    pilot names = ["enter", "escape", "space", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"]
+    if prefs_has(names, name) { give back name }
+    if name == "esc" { give back "escape" }
+    if name == "return" { give back "enter" }
+    if name == "del" { give back "delete" }
+    if name == "pgup" { give back "pageup" }
+    if name == "pgdn" or name == "pgdown" { give back "pagedown" }
+    if name == "slash" { give back "/" }
+    give back ""
 }
 
 -- Reads settings.txt text. prefs_errors() lists what it didn't understand.
