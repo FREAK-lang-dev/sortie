@@ -1417,6 +1417,17 @@ task canon(p: word) -> word {
     give back out
 }
 
+-- The full path of the entry p names, without following p itself when it
+-- is a link (only its folder is resolved): the trash helper must move the
+-- link, not the file it points to.
+task canon_entry(p: word) -> word {
+    pilot dir = canon(dir_of(p))
+    pilot name = tree_base(p)
+    if dir.ends_with("/") or dir.ends_with("\\") { give back dir + name }
+    if dir.contains("\\") and not dir.contains("/") { give back dir + "\\" + name }
+    give back dir + "/" + name
+}
+
 task same_path(a: word, b: word) -> bool {
     pilot x = a.replace("\\", "/")
     pilot y = b.replace("\\", "/")
@@ -3651,7 +3662,7 @@ task paste_files() -> void {
             ap_w[9] = ""
             give back
         }
-        pilot src_canon = canon(src)
+        pilot src_canon = canon_entry(src)
         pilot why = deck_move(src, dest)
         if why != "" {
             status(why)
@@ -3877,8 +3888,8 @@ task deck_done() -> void {
             ask_box(ASK_DELETE, target, "Couldn't move " + tree_base(target) + " to the trash (" + msg + "). Delete it for good?")
             give back
         }
-        -- the helper got the real path, so it matches the tabs' own too
-        pilot kept = tabs_gone(target, target)
+        -- the helper got the full path (the link itself for a link)
+        pilot kept = tabs_gone(target, canon(target))
         deleted_status(tree_base(target), kept)
         after_files_changed("")
         give back
@@ -3957,7 +3968,7 @@ task name_accept() -> void {
     pilot target = ap_w[7]
     if kind == NAME_RENAME {
         pilot dest = deck_path(dir_of(target), text)
-        pilot target_canon = canon(target)
+        pilot target_canon = canon_entry(target)
         pilot why = deck_move(target, dest)
         if why != "" {
             status(why)
@@ -3992,13 +4003,13 @@ task ask_accept() -> void {
             status("A file dialog is still open; close it, then delete again.")
             give back
         }
-        if deck_ask(DK_TRASH, "", "", canon(target)) {
+        if deck_ask(DK_TRASH, "", "", canon_entry(target)) {
             status("Moving " + tree_base(target) + " to the trash...")
         } else {
             ask_box(ASK_DELETE, target, "There's no trash helper here (gio). Delete " + tree_base(target) + " for good?")
         }
     } else if kind == ASK_DELETE {
-        pilot target_canon = canon(target)
+        pilot target_canon = canon_entry(target)
         pilot why = deck_delete(target)
         -- only tabs whose file really went close (a delete can stop half way)
         pilot kept = tabs_gone(target, target_canon)
