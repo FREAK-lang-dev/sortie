@@ -17,8 +17,9 @@ pilot mut sh_more: List<int> = []
 --  carets, undo breaks wait), byte count change of the edit, first line
 --  and column it touched]
 pilot mut sh_multi: List<int> = [0, 0, 0, 0]
--- [dirty, undo group, tab id, last edit was typing (1), change count]
-pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0]
+-- [dirty, undo group, tab id, last edit was typing (1), change count,
+--  how many times the buffer was refilled (load, tab switch)]
+pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0, 0]
 -- end position of the last raw insert
 pilot mut sh_ret: List<int> = [0, 0]
 -- undo and redo records, 7 ints each: tab, group, kind (1 inserted, 2
@@ -50,6 +51,7 @@ task sh_fill(text: word, tab: int) -> void {
     sh_meta[2] = tab
     sh_meta[0] = 0
     sh_meta[3] = 0
+    sh_meta[5] = sh_meta[5] + 1
     sh_set_cursor(0, 0, false)
 }
 
@@ -74,6 +76,9 @@ task sh_anchor_col() -> int { give back sh_cur[3] }
 task sh_dirty() -> bool { give back sh_meta[0] == 1 }
 task sh_mark_saved() -> void { sh_meta[0] = 0 }
 task sh_changes() -> int { give back sh_meta[4] }
+-- Goes up each time the buffer gets new text without an edit (load, tab
+-- switch): with sh_changes it tells when the text may differ.
+task sh_fills() -> int { give back sh_meta[5] }
 task sh_tab() -> int { give back sh_meta[2] }
 task sh_has_selection() -> bool { give back sh_cur[0] != sh_cur[2] or sh_cur[1] != sh_cur[3] }
 
