@@ -1,0 +1,76 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::deck::{deck_bad_name, deck_path, deck_parent, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::tree::{tree_kind_of}
+
+-- names the New File / Rename box accepts or refuses
+task t1() -> void {
+    test_assert_word("plain name", "", deck_bad_name("main.fk"))
+    test_assert_word("nested name makes folders", "", deck_bad_name("src/net/tcp.fk"))
+    test_assert("empty refused", deck_bad_name("") != "")
+    test_assert("spaces around refused", deck_bad_name(" a.fk") != "")
+    test_assert("dot-dot refused", deck_bad_name("../x.fk") != "")
+    test_assert("absolute refused", deck_bad_name("/etc/x") != "")
+    test_assert("drive path refused", deck_bad_name("C:\\x") != "")
+    test_assert("question mark refused", deck_bad_name("a?.fk") != "")
+    test_assert("empty part refused", deck_bad_name("a//b") != "")
+    test_assert_word("parent of a file", "/a/b", deck_parent("/a/b/c.fk"))
+    test_assert_word("parent of a bare name", "", deck_parent("c.fk"))
+    test_assert("a folder is inside itself", deck_inside("/a/b", "/a/b"))
+    test_assert("a child is inside", deck_inside("/a/b", "/a/b/c"))
+    test_assert("a sibling with the same start isn't", not deck_inside("/a/b", "/a/bc"))
+}
+
+-- make, rename, move, copy and delete, in a fresh temp folder
+task t2() -> void {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-deck-test-")
+    if not fs::result_ok(made) {
+        test_assert_word("make the test folder", "", fs::result_error(made))
+        fs::result_release(made)
+        give back
+    }
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+
+    pilot file = deck_path(root, "src/net/tcp.fk")
+    test_assert_word("new file with folders on the way", "", deck_new_file(file))
+    test_assert_int("the file exists", 1, tree_kind_of(file))
+    test_assert("a second new file with that name is refused", deck_new_file(file) != "")
+    test_assert_word("new folder", "", deck_new_folder(deck_path(root, "docs")))
+    test_assert_int("the folder exists", 2, tree_kind_of(deck_path(root, "docs")))
+
+    pilot w = fs::write_checked(file, "say \"hi\"\n")
+    fs::result_release(w)
+    pilot renamed = deck_path(root, "src/net/udp.fk")
+    test_assert_word("rename", "", deck_move(file, renamed))
+    test_assert_int("old name gone", 0, tree_kind_of(file))
+    test_assert_int("new name there", 1, tree_kind_of(renamed))
+    pilot moved = deck_path(root, "docs/udp.fk")
+    test_assert_word("move into another folder", "", deck_move(renamed, moved))
+    test_assert_int("moved", 1, tree_kind_of(moved))
+    test_assert_word("another file", "", deck_new_file(deck_path(root, "docs/other.fk")))
+    test_assert("moving onto an existing name is refused", deck_move(deck_path(root, "docs/other.fk"), moved) != "")
+    test_assert("a folder can't move into itself", deck_move(deck_path(root, "docs"), deck_path(root, "docs/inner")) != "")
+
+    test_assert_word("free name when unused", "fresh.fk", deck_free_name(deck_path(root, "docs"), "fresh.fk"))
+    test_assert_word("free name for a copy", "udp copy.fk", deck_free_name(deck_path(root, "docs"), "udp.fk"))
+    pilot copy_dir = deck_path(root, "docs copy")
+    test_assert_word("copy a folder", "", deck_copy(deck_path(root, "docs"), copy_dir))
+    pilot copied = deck_path(root, "docs copy/udp.fk")
+    test_assert_int("the copy has the file", 1, tree_kind_of(copied))
+    pilot r = fs::read_ticket(copied)
+    test_assert_word("with the same text", "say \"hi\"\n", fs::result_word(r))
+    fs::result_release(r)
+    test_assert("a folder can't be copied into itself", deck_copy(copy_dir, deck_path(root, "docs copy/x")) != "")
+
+    test_assert_word("delete a whole folder", "", deck_delete(deck_path(root, "src")))
+    test_assert_int("gone", 0, tree_kind_of(deck_path(root, "src")))
+    test_assert_word("delete the rest", "", deck_delete(root))
+    test_assert_int("the test folder is gone", 0, tree_kind_of(root))
+}
+
+task main() {
+    t1()
+    t2()
+}

@@ -13,6 +13,7 @@ hq = "src/hq.fk"
 scout = "src/scout.fk"
 radar_builtins = "src/radar_builtins.fk"
 radar = "src/radar.fk"
+deck = "src/deck.fk"
 app = "src/app.fk"
 
 [exports]
@@ -58,3 +59,4 @@ iro = "tests/iro_test.fk"
 hq = "tests/hq_test.fk"
 scout = "tests/scout_test.fk"
 radar = "tests/radar_test.fk"
+deck = "tests/deck_test.fk"
