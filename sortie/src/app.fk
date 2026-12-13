@@ -8,7 +8,7 @@ use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snap
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
-use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
+use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
@@ -2394,7 +2394,10 @@ task pl_open(mode: int) -> void {
         ap_w[4] = ap_w[3]
     }
     -- files may have come or gone since last time; typing reuses this index
-    if mode == PL_FILES { scout_index(tree_root()) }
+    if mode == PL_FILES {
+        scout_index(tree_root())
+        note_ignore_problem()
+    }
     if mode == PL_FOLDER { load_recent() }
     pl_refresh()
 }
@@ -3355,6 +3358,13 @@ task open_search(replace: bool) -> void {
     sumi_redraw()
 }
 
+-- Says so when the last index couldn't read a .gitignore (its rules were
+-- skipped, so files it ignores show up).
+task note_ignore_problem() -> void {
+    pilot why = scout_ignore_problem()
+    if why != "" { status("Couldn't read " + why + "; its rules were skipped, so files it ignores are listed.") }
+}
+
 -- Scans every project file for the query. Open files with unsaved
 -- changes are searched as they are in the editor, not as saved.
 task run_search() -> void {
@@ -3372,6 +3382,7 @@ task run_search() -> void {
     -- the folder's files (.gitignore rules applied); an open file is
     -- searched as the editor shows it, unsaved edits and all
     scout_index(tree_root())
+    note_ignore_problem()
     pilot mut more = true
     pilot mut f = 0
     repeat while more and f < scout_count() {
@@ -3510,6 +3521,7 @@ task paint_search() -> void {
             if sr_file_count() != 1 { summary = summary + "s" }
             if sr_cut_short() { summary = summary + " (stopped at the limit)" }
         }
+        if scout_ignore_problem() != "" { summary = summary + " A .gitignore couldn't be read." }
     } else if ap_w[11] != "" {
         summary = "Press Enter to search."
     }
