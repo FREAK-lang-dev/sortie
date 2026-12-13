@@ -12,6 +12,7 @@ use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, s
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -95,8 +96,9 @@ task iro_color(kind: int) -> int {
 --  last warned about unsaved changes, 62 the find bar shows its replace row,
 --  63 sidebar view (0 explorer, 1 search), 64 search results scroll px,
 --  65 search matches case (Alt+C), 66 search uses a regex (Alt+R),
---  67 when open files were last compared with the disk]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+--  67 when open files were last compared with the disk, 68 the edit count
+--  auto save last saw, 69 when it changed]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -224,6 +226,8 @@ task stash() -> void {
 
 task activate(i: int) -> void {
     if i == ap[1] { give back }
+    -- auto_save = focus: leaving a tab saves it
+    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and prefs_get("auto_save") == "focus" { save_active() }
     stash()
     ap[1] = i
     ap[22] = 0 - 1
@@ -308,6 +312,7 @@ task save_active() -> void {
         tb_dirty[a] = 0
         tb_stamp[a] = disk_stamp(tb_canon[a])
         status("Saved " + tb_name[a])
+        prefs_saved(path)
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     } else {
@@ -887,7 +892,8 @@ task handle_events() -> void {
             if key == K_CTRL { set_mod(1, pressed != 0) }
             else if key == K_SHIFT { set_mod(2, pressed != 0) }
             else if key == K_ALT { set_mod(4, pressed != 0) }
-            else if pressed != 0 and menu_key(key) {
+            else if pressed != 0 and bound_key(key) {
+            } else if pressed != 0 and menu_key(key) {
             } else if pressed != 0 and file_key(key) {
             } else if pressed != 0 and key_global(key) {
             } else if pressed != 0 and pl_key(key) {
@@ -1620,6 +1626,7 @@ task save_all() -> word {
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
                 tb_stamp[i] = disk_stamp(tb_canon[i])
+                prefs_saved(tb_path[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -2696,6 +2703,134 @@ task remember_folder(path: word) -> void {
     }
     pilot t = fs::write_checked(tree_join(dir, "recent.txt"), keep.join("\n") + "\n")
     fs::result_release(t)
+}
+
+-- ── settings and keys ──
+-- settings.txt (next to recent.txt): auto save and key bindings, read at
+-- start and whenever Sortie saves it. File > Settings and Keys opens it.
+
+task settings_path() -> word {
+    pilot dir = config_dir()
+    if dir == "" { give back "" }
+    give back tree_join(dir, "settings.txt")
+}
+
+-- Every command a key can run: the menu bar's.
+task all_actions() -> List<word> {
+    pilot mut out: List<word> = []
+    for each m in 1..8 {
+        pilot items = menu_items(m)
+        for each i in 0..items.length() {
+            pilot it: word = items[i]
+            if it != "-" { out.push(menu_part(it, 0)) }
+        }
+    }
+    give back out
+}
+
+task load_prefs() -> void {
+    pilot path = settings_path()
+    pilot mut text = ""
+    if path != "" {
+        pilot t = fs::read_ticket(path)
+        if fs::result_ok(t) { text = fs::result_word(t) }
+        fs::result_release(t)
+    }
+    prefs_parse(text, all_actions())
+    pilot n = prefs_error_count()
+    if n > 0 {
+        pilot mut msg = "settings.txt " + prefs_error(0)
+        if n > 1 { msg = msg + " (and " + word_from_int(n - 1) + " more)" }
+        status(msg)
+    }
+}
+
+task prefs_saved(path: word) -> void {
+    pilot sp = settings_path()
+    if sp == "" or not same_path(path, sp) { give back }
+    load_prefs()
+    if prefs_error_count() == 0 { status("Settings applied") }
+}
+
+task open_settings() -> void {
+    pilot path = settings_path()
+    if path == "" {
+        status("No settings folder: neither APPDATA, XDG_CONFIG_HOME nor HOME is set.")
+        give back
+    }
+    pilot dir = config_dir()
+    if tree_kind_of(dir) != 2 {
+        pilot up = dir_of(dir)
+        if tree_kind_of(up) != 2 { fs::make_dir(up) }
+        fs::make_dir(dir)
+    }
+    if tree_kind_of(path) == 0 {
+        pilot t = fs::write_checked(path, prefs_template())
+        fs::result_release(t)
+    }
+    pilot opened = sortie_open_file(path)
+}
+
+-- A key a "key <keys> = <command>" line binds runs that command first.
+task bound_key(key: int) -> bool {
+    pilot name = key_name(key)
+    if name == "" { give back false }
+    pilot mut chord = ""
+    if ctrl() { chord = chord + "ctrl+" }
+    if shift() { chord = chord + "shift+" }
+    if alt() { chord = chord + "alt+" }
+    pilot act = prefs_action_for(chord + name)
+    if act == "" or not menu_enabled(act) { give back false }
+    do_action(act)
+    give back true
+}
+
+-- How settings.txt spells a key ("" for keys it can't bind).
+task key_name(key: int) -> word {
+    if key >= 1 and key <= 26 { give back char_to_word(96 + key) }
+    if key >= 27 and key <= 36 { give back word_from_int(key - 27) }
+    if key >= 50 and key <= 61 { give back "f" + word_from_int(key - 49) }
+    if key == K_ENTER { give back "enter" }
+    if key == K_ESCAPE { give back "escape" }
+    if key == 39 { give back "space" }
+    if key == K_TAB { give back "tab" }
+    if key == K_BACKSPACE { give back "backspace" }
+    if key == K_DELETE { give back "delete" }
+    if key == K_UP { give back "up" }
+    if key == K_DOWN { give back "down" }
+    if key == K_LEFT { give back "left" }
+    if key == K_RIGHT { give back "right" }
+    if key == K_HOME { give back "home" }
+    if key == K_END { give back "end" }
+    if key == K_PAGE_UP { give back "pageup" }
+    if key == K_PAGE_DOWN { give back "pagedown" }
+    if key == K_SLASH { give back "/" }
+    give back ""
+}
+
+-- auto_save = delay: saves every named file with changes once typing has
+-- stopped for auto_save_delay_ms.
+task auto_save_tick() -> void {
+    if prefs_get("auto_save") != "delay" { give back }
+    if sh_changes() != ap[68] {
+        ap[68] = sh_changes()
+        ap[69] = now()
+        give back
+    }
+    pilot mut delay = prefs_get("auto_save_delay_ms").to_int()
+    if delay < 100 { delay = 100 }
+    if now() - ap[69] < delay { give back }
+    pilot mut waiting = false
+    for each i in 0..tb_path.length() {
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty and tb_path[i] != "" { waiting = true }
+    }
+    if not waiting { give back }
+    pilot why = save_all()
+    if why != "" { status(why) }
+    -- a failed save tries again after another delay, not every frame
+    ap[69] = now()
 }
 
 -- ── sessions ──
@@ -4010,7 +4145,7 @@ task reveal_label() -> word {
 
 task menu_items(m: int) -> List<word> {
     if m == 1 {
-        give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "exit|Exit|"]
+        give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "settings|Settings and Keys|", "-", "exit|Exit|"]
     }
     if m == 2 {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
@@ -4491,6 +4626,7 @@ task save_to(path: word) -> bool {
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
     tb_stamp[a] = disk_stamp(tb_canon[a])
+    prefs_saved(path)
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
@@ -4756,6 +4892,7 @@ task do_action(act: word) -> void {
         if folder_open() { name_box(NAME_FOLDER, target_dir(), "") } else { status("Open a folder first (Ctrl+K Ctrl+O).") }
     }
     else if act == "open_file" { ask_open_file() }
+    else if act == "settings" { open_settings() }
     else if act == "open_folder" { ask_open_folder() }
     else if act == "open_recent" { pl_open(PL_FOLDER) }
     else if act == "save" { save_active() }
@@ -5274,6 +5411,7 @@ task sortie_frame(p: Cockpit) -> bool {
     watch_disk()
     handle_events()
     watch_session()
+    auto_save_tick()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
@@ -5353,6 +5491,7 @@ task sortie_begin(target: word) -> void {
     -- later gets completion and go to definition
     index_symbols()
     load_recent()
+    load_prefs()
     if file != "" { pilot opened = sortie_open_file(file) }
     else if root != "" { restore_session(tree_root()) }
     ap_cockpit.push(p)
