@@ -864,6 +864,55 @@ task hq_find(s: word, needle: word) -> int {
     give back 0 - 1
 }
 
+task hq_digit(b: int) -> bool { give back b >= 48 and b <= 57 }
+
+-- Bytes that end a link word in an output line: space, tab, quotes,
+-- brackets.
+task hq_link_stop(b: int) -> bool {
+    give back b == 32 or b == 9 or b == 34 or b == 39 or b == 40 or b == 41 or b == 91 or b == 93 or b == 60 or b == 62 or b == 96
+}
+
+-- The first "path:line" or "path:line:col" in an output line, for a click
+-- to open: [path start, path end, line number] (byte offsets, end
+-- exclusive; the link's text runs to the end of its last number), or []
+-- when there is none. The path needs a '.', '/' or '\' in it, so times
+-- like 12:30:45 aren't links, and URLs (://) aren't either.
+task hq_link(line: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = line.length()
+    pilot mut a = 0
+    repeat while a < n and out.length() == 0 {
+        repeat while a < n and hq_link_stop(line.byte_at(a)) { a += 1 }
+        pilot mut b = a
+        repeat while b < n and not hq_link_stop(line.byte_at(b)) { b += 1 }
+        -- trailing punctuation isn't part of the location
+        pilot mut e = b
+        repeat while e > a and (line.byte_at(e - 1) == 44 or line.byte_at(e - 1) == 46 or line.byte_at(e - 1) == 59 or line.byte_at(e - 1) == 58) { e -= 1 }
+        pilot mut k = e
+        repeat while k > a and hq_digit(line.byte_at(k - 1)) { k -= 1 }
+        if k < e and k > a + 1 and line.byte_at(k - 1) == 58 {
+            pilot mut path_end = k - 1
+            pilot mut num = line.substring(k, e - k)
+            pilot mut k2 = path_end
+            repeat while k2 > a and hq_digit(line.byte_at(k2 - 1)) { k2 -= 1 }
+            if k2 < path_end and k2 > a + 1 and line.byte_at(k2 - 1) == 58 {
+                num = line.substring(k2, path_end - k2)
+                path_end = k2 - 1
+            }
+            pilot path = line.substring(a, path_end - a)
+            pilot named = path.contains(".") or path.contains("/") or path.contains("\\")
+            if named and not path.contains("://") and num.length() < 10 and num.to_int() > 0 {
+                out.push(a)
+                out.push(path_end)
+                out.push(num.to_int())
+                out.push(e)
+            }
+        }
+        a = b
+    }
+    give back out
+}
+
 task hq_absolute(p: word) -> bool {
     if p.starts_with("/") or p.starts_with("\\") { give back true }
     give back p.length() > 2 and p.byte_at(1) == 58

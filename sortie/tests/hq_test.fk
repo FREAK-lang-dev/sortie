@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems, hq_forget_gone, hq_slashes}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -277,7 +277,27 @@ task t13() -> void {
     }
 }
 
+-- file:line words in output lines open on click
+task link_of(line: word) -> word {
+    pilot l = hq_link(line)
+    if l.length() == 0 { give back "" }
+    give back line.substring(l[0], l[1] - l[0]) + "@" + word_from_int(l[2]) + "#" + line.substring(l[0], l[3] - l[0])
+}
+
+task t14() -> void {
+    test_assert_word("freak check location", "src/a.fk@3#src/a.fk:3:1", link_of(" --> src/a.fk:3:1"))
+    test_assert_word("line only, trailing colon", "main.fk@12#main.fk:12", link_of("main.fk:12: oops"))
+    test_assert_word("windows drive", "C:\\p\\a.fk@7#C:\\p\\a.fk:7:2", link_of("at C:\\p\\a.fk:7:2,"))
+    test_assert_word("in parentheses", "/p/b.fk@4#/p/b.fk:4", link_of("panic (/p/b.fk:4)"))
+    test_assert_word("time isn't a link", "", link_of("12:30:45 started"))
+    test_assert_word("url isn't a link", "", link_of("see http://example.com:80"))
+    test_assert_word("no number", "", link_of("a.fk: nothing"))
+    test_assert_word("line zero isn't a link", "", link_of("a.fk:0"))
+    test_assert_word("second word", "b.fk@9#b.fk:9", link_of("in b.fk:9"))
+}
+
 task main() {
+    t14()
     t13()
     t1()
     t2()
