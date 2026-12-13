@@ -39,6 +39,8 @@ Finding your way
   Ctrl+O               open a file          Ctrl+R  open a recent folder
   Ctrl+P               go to a file in the project
   Ctrl+F               find in the file; Enter / F3 next, Shift for previous
+  Ctrl+Shift+F         search in files (Ctrl+Shift+H with replace); Alt+C
+                       match case, Alt+R regex; .gitignore'd files are skipped
   Ctrl+G               go to a line
   F12 / Ctrl+click     go to where a name is defined
   Rest the mouse on a name to see its signature and docs. Completion pops
@@ -63,6 +65,11 @@ Editing
   Ctrl+A select all    Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
                        (the system clipboard)
   Ctrl+D duplicate line
+  Alt+Up / Alt+Down    move lines; Shift+Alt+Up / Down copies them
+  Ctrl+Shift+K         delete lines
+  Ctrl+Enter           new line below (Ctrl+Shift+Enter above)
+  Ctrl+/               toggle comments (Ctrl+K Ctrl+C / Ctrl+K Ctrl+U also work)
+  Ctrl+H               replace in the file; Ctrl+Enter replaces every match
   Tab / Shift+Tab      indent / outdent
   Ctrl+Left/Right      word jumps; Shift adds to the selection
   Home / End / PgUp / PgDn, Ctrl+Home / Ctrl+End
