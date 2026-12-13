@@ -653,6 +653,8 @@ task caret_out_of_folds() -> void {
 -- Ctrl+K Ctrl+L (or a click on the arrow): folds or unfolds at line.
 task toggle_fold_at(line: int) -> void {
     if ap[1] < 0 { give back }
+    -- blocks as the text is now (an edit this frame hasn't synced yet)
+    fold_sync(tb_id[ap[1]], tab_is_freak())
     pilot s = fold_toggle(tb_id[ap[1]], line)
     if s < 0 {
         status("No block to fold here.")
@@ -5429,6 +5431,7 @@ task do_action(act: word) -> void {
     }
     else if act == "fold" { toggle_fold_at(sh_cursor_line()) }
     else if act == "fold_all" {
+        fold_sync(tb_id[ap[1]], tab_is_freak())
         fold_all(tb_id[ap[1]])
         caret_out_of_folds()
         touched()
