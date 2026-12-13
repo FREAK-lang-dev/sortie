@@ -3674,6 +3674,10 @@ task paste_files() -> void {
         after_files_changed(dest)
         give back
     }
+    if tree_kind_of(src) == 3 {
+        status("Copying a link isn't supported; copy the file it points to instead.")
+        give back
+    }
     pilot dest = deck_path(dir, deck_free_name(dir, name))
     pilot why = deck_copy(src, dest)
     if why != "" { status(why) } else { status("Pasted " + tree_base(dest) + " in " + rel_path(dir)) }
