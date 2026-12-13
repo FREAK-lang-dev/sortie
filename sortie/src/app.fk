@@ -3122,7 +3122,8 @@ task load_prefs() -> void {
 
 task prefs_saved(path: word) -> void {
     pilot sp = settings_path()
-    if sp == "" or not same_path(path, sp) { give back }
+    -- by real path, so a link or another spelling of the folder counts too
+    if sp == "" or not same_path(canon(path), canon(sp)) { give back }
     load_prefs()
     if prefs_error_count() == 0 { status("Settings applied") }
 }
