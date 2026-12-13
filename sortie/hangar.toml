@@ -17,6 +17,7 @@ deck = "src/deck.fk"
 fg_regex = "src/fg_regex.fk"
 fg_ignore = "src/fg_ignore.fk"
 search = "src/search.fk"
+prefs = "src/prefs.fk"
 app = "src/app.fk"
 
 [exports]
@@ -65,3 +66,4 @@ radar = "tests/radar_test.fk"
 deck = "tests/deck_test.fk"
 search = "tests/search_test.fk"
 rx = "tests/rx_test.fk"
+prefs = "tests/prefs_test.fk"
