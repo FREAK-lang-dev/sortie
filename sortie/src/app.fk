@@ -2240,9 +2240,11 @@ task remember_folder(path: word) -> void {
 }
 
 -- Opens a folder (or a file and its folder) as the project.
+-- Opens a folder (or a file's folder). The path is used as given: typed
+-- input is trimmed where it is read; picker and recent paths may really
+-- start or end with a space.
 task open_target(target: word) -> bool {
-    pilot mut path = target.trim()
-    path = home_path(path)
+    pilot path = target
     pilot kind = tree_kind_of(path)
     if kind == 0 {
         status("Couldn't find " + path)
