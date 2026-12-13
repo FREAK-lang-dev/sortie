@@ -1,0 +1,144 @@
+-- sortie::search: find in files (Ctrl+Shift+F). Scans texts for a plain
+-- query, keeps every hit with its line, and builds the rows the search
+-- view shows: a header per file, then that file's hits. Also replaces a
+-- query in a whole text, for replace in files.
+
+use self::scout::{scout_find_from}
+
+-- hits: file path, 0-based line, byte column, the line's text
+pilot mut sr_path: List<word> = []
+pilot mut sr_line: List<int> = []
+pilot mut sr_col: List<int> = []
+pilot mut sr_text: List<word> = []
+-- rows: a hit index (>= 0), or -(i + 1) for the header of the file whose
+-- first hit is i
+pilot mut sr_rows: List<int> = []
+-- [files with hits, stopped at the limit (1), matches the last replace made]
+pilot mut sr_meta: List<int> = [0, 0, 0]
+
+-- More hits than this stops the scan: the view says the list is cut.
+fixed pilot SR_MAX_HITS = 5000
+-- Files bigger than this (bytes) aren't read: logs, dumps, binaries.
+fixed pilot SR_MAX_FILE = 4194304
+
+task sr_clear() -> void {
+    sr_path.clear()
+    sr_line.clear()
+    sr_col.clear()
+    sr_text.clear()
+    sr_rows.clear()
+    sr_meta[0] = 0
+    sr_meta[1] = 0
+}
+
+task sr_hit_count() -> int { give back sr_path.length() }
+task sr_file_count() -> int { give back sr_meta[0] }
+task sr_cut_short() -> bool { give back sr_meta[1] == 1 }
+task sr_hit_path(i: int) -> word { give back sr_path[i] }
+task sr_hit_line(i: int) -> int { give back sr_line[i] }
+task sr_hit_col(i: int) -> int { give back sr_col[i] }
+task sr_hit_text(i: int) -> word { give back sr_text[i] }
+task sr_row_count() -> int { give back sr_rows.length() }
+task sr_row(i: int) -> int { give back sr_rows[i] }
+task sr_replaced() -> int { give back sr_meta[2] }
+
+-- Adds the hits of q in text (one per match, overlapping ones too) for
+-- path. Gives back false once the hit limit is reached.
+task sr_scan(path: word, text: word, q: word, fold: bool) -> bool {
+    if q == "" or sr_meta[1] == 1 { give back sr_meta[1] == 0 }
+    if scout_find_from(text, q, 0, fold) < 0 { give back true }
+    pilot lines = text.split("\n")
+    pilot mut found = false
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        pilot mut at = scout_find_from(line, q, 0, fold)
+        repeat while at >= 0 {
+            if sr_path.length() >= SR_MAX_HITS {
+                sr_meta[1] = 1
+                if found { sr_meta[0] = sr_meta[0] + 1 }
+                give back false
+            }
+            sr_path.push(path)
+            sr_line.push(i)
+            sr_col.push(at)
+            sr_text.push(line)
+            found = true
+            at = scout_find_from(line, q, at + 1, fold)
+        }
+    }
+    if found { sr_meta[0] = sr_meta[0] + 1 }
+    give back true
+}
+
+-- Reads a file from disk and scans it. Skips big files and files with a
+-- NUL byte (binaries). Gives back false once the hit limit is reached.
+task sr_scan_file(path: word, q: word, fold: bool) -> bool {
+    pilot st = fs::stat_checked(path)
+    pilot mut wanted = fs::result_ok(st) and fs::result_kind(st) == 1
+    if wanted and fs::result_size(st) > SR_MAX_FILE { wanted = false }
+    fs::result_release(st)
+    if not wanted { give back true }
+    pilot t = fs::read_ticket(path)
+    pilot mut text = ""
+    pilot read = fs::result_ok(t)
+    if read { text = fs::result_word(t) }
+    fs::result_release(t)
+    if not read or sr_binary(text) { give back true }
+    give back sr_scan(path, text, q, fold)
+}
+
+-- A NUL byte in the first 8 KiB means a binary file (what git checks too).
+task sr_binary(text: word) -> bool {
+    pilot mut n = text.length()
+    if n > 8192 { n = 8192 }
+    for each i in 0..n {
+        if text.byte_at(i) == 0 { give back true }
+    }
+    give back false
+}
+
+-- Builds the rows after a scan: a header before each file's first hit.
+task sr_finish() -> void {
+    sr_rows.clear()
+    pilot mut last = ""
+    for each i in 0..sr_path.length() {
+        if i == 0 or sr_path[i] != last {
+            sr_rows.push(0 - (i + 1))
+            last = sr_path[i]
+        }
+        sr_rows.push(i)
+    }
+}
+
+-- How many hits the file whose first hit is i has.
+task sr_hits_in(i: int) -> int {
+    pilot p: word = sr_path[i]
+    pilot mut n = 0
+    pilot mut k = i
+    repeat while k < sr_path.length() and sr_path[k] == p {
+        n += 1
+        k += 1
+    }
+    give back n
+}
+
+-- The text with every match of q replaced, left to right, matches not
+-- overlapping. sr_replaced() tells how many it replaced.
+task sr_replace_in(text: word, q: word, repl: word, fold: bool) -> word {
+    sr_meta[2] = 0
+    if q == "" { give back text }
+    pilot mut parts: List<word> = []
+    pilot mut from = 0
+    pilot mut at = scout_find_from(text, q, 0, fold)
+    repeat while at >= 0 {
+        parts.push(text.substring(from, at - from))
+        parts.push(repl)
+        sr_meta[2] = sr_meta[2] + 1
+        from = at + q.length()
+        at = scout_find_from(text, q, from, fold)
+    }
+    if sr_meta[2] == 0 { give back text }
+    parts.push(text.substring(from, text.length() - from))
+    give back parts.join("")
+}
