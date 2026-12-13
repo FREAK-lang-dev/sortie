@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group}
+use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 
 -- typing joins one undo step
 task t1() -> void {
@@ -108,6 +108,86 @@ task t9() -> void {
     test_assert("undo is per tab", none == false)
 }
 
+-- alt+up/down moves lines, the cursor follows, one undo takes it back
+task t10() -> void {
+    sh_load("a\nb\nc", 1)
+    sh_set_cursor(2, 1, false)
+    sh_move_lines(true)
+    test_assert_word("move up", "a\nc\nb", sh_text())
+    test_assert_int("cursor follows the line", 1, sh_cursor_line())
+    test_assert_int("cursor keeps its column", 1, sh_cursor_col())
+    sh_move_lines(true)
+    test_assert_word("move up again", "c\na\nb", sh_text())
+    sh_move_lines(true)
+    test_assert_word("top line stays", "c\na\nb", sh_text())
+    pilot u = sh_undo()
+    test_assert_word("one undo per move", "a\nc\nb", sh_text())
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(1, 1, true)
+    sh_move_lines(false)
+    test_assert_word("a selection moves down whole", "b\na\nc", sh_text())
+    sh_set_cursor(2, 0, false)
+    sh_move_lines(false)
+    test_assert_word("bottom line stays", "b\na\nc", sh_text())
+}
+
+-- shift+alt copies lines, ctrl+shift+k deletes them
+task t11() -> void {
+    sh_load("x\ny", 1)
+    sh_set_cursor(0, 1, false)
+    sh_copy_lines(false)
+    test_assert_word("copy down", "x\nx\ny", sh_text())
+    test_assert_int("cursor on the copy", 1, sh_cursor_line())
+    sh_copy_lines(true)
+    test_assert_word("copy up", "x\nx\nx\ny", sh_text())
+    test_assert_int("cursor stays on the upper line", 1, sh_cursor_line())
+    sh_load("one\ntwo\nthree", 1)
+    sh_set_cursor(1, 2, false)
+    sh_delete_lines()
+    test_assert_word("delete a middle line", "one\nthree", sh_text())
+    test_assert_int("cursor on the next line", 1, sh_cursor_line())
+    sh_delete_lines()
+    test_assert_word("delete the last line", "one", sh_text())
+    sh_delete_lines()
+    test_assert_word("delete the only line", "", sh_text())
+    pilot u = sh_undo()
+    test_assert_word("undo brings it back", "one", sh_text())
+}
+
+-- ctrl+enter opens a line, comments toggle at the smallest indent
+task t12() -> void {
+    sh_load("    say 1", 1)
+    sh_set_cursor(0, 5, false)
+    sh_open_line(false)
+    test_assert_word("open below keeps the indent", "    say 1\n    ", sh_text())
+    test_assert_int("cursor on the new line", 1, sh_cursor_line())
+    sh_load("task main() {\n}", 1)
+    sh_open_line(false)
+    test_assert_word("below a brace, one step more", "task main() {\n    \n}", sh_text())
+    sh_set_cursor(0, 0, false)
+    sh_open_line(true)
+    test_assert_word("open above", "\ntask main() {\n    \n}", sh_text())
+    test_assert_int("cursor on the line above", 0, sh_cursor_line())
+    sh_load("    a\n\n  b", 1)
+    sh_select_all()
+    sh_comment_lines("--", 0)
+    test_assert_word("comment at the smallest indent", "  --   a\n\n  -- b", sh_text())
+    sh_comment_lines("--", 0)
+    test_assert_word("toggle takes it back", "    a\n\n  b", sh_text())
+    sh_load("-- x\ny", 1)
+    sh_select_all()
+    sh_comment_lines("--", 0)
+    test_assert_word("mixed lines get commented", "-- -- x\n-- y", sh_text())
+    sh_comment_lines("--", 2)
+    sh_comment_lines("--", 2)
+    test_assert_word("uncomment twice", "x\ny", sh_text())
+    sh_load("--x", 1)
+    sh_set_cursor(0, 3, false)
+    sh_comment_lines("--", 2)
+    test_assert_word("marker without a space", "x", sh_text())
+    test_assert_int("cursor moves with the text", 1, sh_cursor_col())
+}
+
 task main() {
     t1()
     t2()
@@ -118,4 +198,7 @@ task main() {
     t7()
     t8()
     t9()
+    t10()
+    t11()
+    t12()
 }

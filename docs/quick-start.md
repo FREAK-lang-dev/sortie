@@ -39,7 +39,7 @@ panel at the bottom. If the program reads input (`ask("Name: ")`), type it
 in the line under the output and press Enter. Saving a `.fk` file checks
 it: errors get a red squiggle, and **Ctrl+Shift+M** lists them.
 
-The icons on the far left open the file tree (Ctrl+B), Go to file (Ctrl+P)
+The icons on the far left open the file tree (Ctrl+B), search in files (Ctrl+Shift+F)
 and the problems list (Ctrl+Shift+M, with a red count when there are any).
 
 The menu bar works like VS Code's: File has New Text File, Open File, Open
@@ -55,8 +55,16 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+Shift+B build | same (or F7) |
 | Ctrl+P go to file | same |
 | Ctrl+F find, F3 next | same |
+| Ctrl+H replace | same |
+| Ctrl+Shift+F find in files, Ctrl+Shift+H replace in files | same; Alt+C match case, Alt+R regex |
+| Alt+Up/Down move line, Shift+Alt+Up/Down copy line | same |
+| Ctrl+Shift+K delete line | same |
+| Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
+| Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+G go to line | same |
+| Ctrl+Shift+O go to symbol, Ctrl+T in workspace | same |
 | F12 go to definition | same, or Ctrl+click |
+| F8 next problem, Shift+F8 previous | same |
 | Ctrl+Space completion | shows up as you type |
 | Ctrl+J panel | same |
 | Ctrl+` terminal | Ctrl+Shift+J |

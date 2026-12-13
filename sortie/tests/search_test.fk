@@ -1,0 +1,118 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex}
+
+-- hits keep their line and column; CR LF lines lose the CR
+task t1() -> void {
+    sr_clear()
+    pilot more = sr_scan("a.fk", "say 1\r\nsay say\r\nnope", "say", false)
+    test_assert_int("three hits", 3, sr_hit_count())
+    test_assert_int("one file", 1, sr_file_count())
+    test_assert_int("second line", 1, sr_hit_line(2))
+    test_assert_int("second match on the line", 4, sr_hit_col(2))
+    test_assert_word("line text without CR", "say say", sr_hit_text(1))
+    pilot none = sr_scan("b.fk", "nothing here", "say", false)
+    test_assert_int("a file without hits isn't counted", 1, sr_file_count())
+    pilot folded = sr_scan("c.fk", "SAY it", "say", true)
+    test_assert_int("case folded hit", 4, sr_hit_count())
+    test_assert_word("its file", "c.fk", sr_hit_path(3))
+}
+
+-- rows: a header per file, then its hits
+task t2() -> void {
+    sr_clear()
+    pilot a = sr_scan("a.fk", "x\nx", "x", false)
+    pilot b = sr_scan("b.fk", "x", "x", false)
+    sr_finish()
+    test_assert_int("2 headers + 3 hits", 5, sr_row_count())
+    test_assert_int("header of a", 0 - 1, sr_row(0))
+    test_assert_int("first hit", 0, sr_row(1))
+    test_assert_int("header of b", 0 - 3, sr_row(3))
+    test_assert_int("a has two hits", 2, sr_hits_in(0))
+    test_assert_int("b has one", 1, sr_hits_in(2))
+}
+
+-- replace in a whole text, matches don't overlap
+task t3() -> void {
+    test_assert_word("replace all", "shout 1\nshout shout", sr_replace_in("say 1\nsay say", "say", "shout", false))
+    test_assert_int("three replaced", 3, sr_replaced())
+    test_assert_word("no overlap", "Xa", sr_replace_in("aaa", "aa", "X", false))
+    test_assert_word("fold", "b b", sr_replace_in("A a", "a", "b", true))
+    test_assert_word("no match keeps the text", "abc", sr_replace_in("abc", "z", "y", false))
+    test_assert_int("none replaced", 0, sr_replaced())
+}
+
+-- files on disk: read and scanned; binaries skipped
+task t4() -> void {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-search-test-")
+    if not fs::result_ok(made) {
+        test_assert_word("make the test folder", "", fs::result_error(made))
+        fs::result_release(made)
+        give back
+    }
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+    fs::write(root + "/a.fk", "pilot x = 1\nsay x\n")
+    sr_clear()
+    pilot more = sr_scan_file(root + "/a.fk", "x", false)
+    test_assert_int("two hits from disk", 2, sr_hit_count())
+    pilot gone = sr_scan_file(root + "/missing.fk", "x", false)
+    test_assert("a missing file is skipped, the scan goes on", gone)
+    test_assert("not cut short", not sr_cut_short())
+    fs::delete(root + "/a.fk")
+    fs::delete(root)
+}
+
+-- regex mode: hits carry their length; replace keeps CR LF line ends
+task t5() -> void {
+    test_assert_word("a bad regex says why", "unclosed regex group", sr_prepare("(a", true, false))
+    test_assert("plain after a bad regex", not sr_regex())
+    test_assert_word("compiles", "", sr_prepare("pilot [a-z_]+", true, false))
+    test_assert("regex mode", sr_regex())
+    sr_clear()
+    pilot more = sr_scan("a.fk", "pilot ab = 1\r\n  pilot c_d = pilot x", "unused", false)
+    test_assert_int("three hits", 3, sr_hit_count())
+    test_assert_int("first length", 8, sr_hit_len(0))
+    test_assert_int("second line", 1, sr_hit_line(1))
+    test_assert_int("its column", 2, sr_hit_col(1))
+    test_assert_int("its length", 9, sr_hit_len(1))
+    test_assert_int("third column", 14, sr_hit_col(2))
+    test_assert_word("replace", "let = 1\r\n  let = let", sr_replace_in("pilot ab = 1\r\n  pilot c_d = pilot x", "unused", "let", false))
+    test_assert_int("three replaced", 3, sr_replaced())
+    test_assert_word("ignore case", "", sr_prepare("SAY", true, true))
+    test_assert_word("folded replace", "x 1\nx", sr_replace_in("say 1\nSay", "SAY", "x", false))
+    test_assert_word("back to plain", "", sr_prepare("x", false, false))
+    sr_clear()
+    pilot more2 = sr_scan("b.fk", "xx", "x", false)
+    test_assert_int("plain length", 1, sr_hit_len(1))
+}
+
+-- a regex on a long line stops at the hit limit and says so
+task t6() -> void {
+    pilot mut parts: List<word> = []
+    for each i in 0..6000 { parts.push("ab") }
+    pilot line = parts.join("")
+    sr_clear()
+    test_assert_word("regex compiles", "", sr_prepare("a", true, false))
+    test_assert("plain a is a plain pattern but still regex mode", sr_regex())
+    test_assert("cut at the limit", not sr_scan("long.txt", line, "a", false))
+    test_assert_int("5000 hits kept", 5000, sr_hit_count())
+    test_assert("says it was cut", sr_cut_short())
+    sr_clear()
+    test_assert_word("class compiles", "", sr_prepare("[ab]", true, false))
+    test_assert("cut again", not sr_scan("long.txt", line, "[ab]", false))
+    test_assert_int("5000 again", 5000, sr_hit_count())
+    test_assert_int("hit 4999 starts at byte 4999", 4999, sr_hit_col(4999))
+    -- back to plain text for the other tests
+    test_assert_word("plain again", "", sr_prepare("", false, false))
+}
+
+task main() {
+    t6()
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+}

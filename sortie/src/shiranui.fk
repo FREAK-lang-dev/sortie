@@ -600,6 +600,185 @@ task sh_duplicate_line() -> void {
     sh_break_group()
 }
 
+-- ── line commands ───────────────────────────────────────────────────────
+
+-- The lines the selection touches (or the cursor's line): [first, last].
+-- A selection that ends at column 0 of a line doesn't take that line.
+task sh_line_span() -> List<int> {
+    pilot s = sh_selection()
+    pilot mut last = s[2]
+    if s[2] > s[0] and s[3] == 0 { last = s[2] - 1 }
+    give back [s[0], last]
+}
+
+-- Puts cursor and anchor back after raw edits, moved by dl lines.
+task sh_restore(cl: int, cc: int, al: int, ac: int, dl: int) -> void {
+    sh_cur[0] = cl + dl
+    sh_cur[1] = cc
+    sh_cur[2] = al + dl
+    sh_cur[3] = ac
+    sh_clamp()
+}
+
+-- Alt+Up / Alt+Down: moves the touched lines one line up or down.
+task sh_move_lines(up: bool) -> void {
+    pilot span = sh_line_span()
+    pilot first = span[0]
+    pilot last = span[1]
+    if up and first == 0 { give back }
+    if not up and last + 1 >= sh_lines.length() { give back }
+    pilot cl = sh_cur[0]
+    pilot cc = sh_cur[1]
+    pilot al = sh_cur[2]
+    pilot ac = sh_cur[3]
+    sh_break_group()
+    if up {
+        pilot above: word = sh_lines[first - 1]
+        sh_raw_delete(first - 1, 0, first, 0)
+        pilot end_line: word = sh_lines[last - 1]
+        sh_raw_insert(last - 1, end_line.length(), "\n" + above)
+        sh_restore(cl, cc, al, ac, 0 - 1)
+    } else {
+        pilot below: word = sh_lines[last + 1]
+        pilot last_line: word = sh_lines[last]
+        sh_raw_delete(last, last_line.length(), last + 1, below.length())
+        sh_raw_insert(first, 0, below + "\n")
+        sh_restore(cl, cc, al, ac, 1)
+    }
+    sh_break_group()
+}
+
+-- Shift+Alt+Up / Shift+Alt+Down: copies the touched lines above or below;
+-- the selection follows the copy.
+task sh_copy_lines(up: bool) -> void {
+    pilot span = sh_line_span()
+    pilot first = span[0]
+    pilot last = span[1]
+    pilot mut parts: List<word> = []
+    for each i in first..last + 1 { parts.push(sh_lines[i]) }
+    pilot block = parts.join("\n")
+    pilot cl = sh_cur[0]
+    pilot cc = sh_cur[1]
+    pilot al = sh_cur[2]
+    pilot ac = sh_cur[3]
+    sh_break_group()
+    if up {
+        sh_raw_insert(first, 0, block + "\n")
+        sh_restore(cl, cc, al, ac, 0)
+    } else {
+        pilot end_line: word = sh_lines[last]
+        sh_raw_insert(last, end_line.length(), "\n" + block)
+        sh_restore(cl, cc, al, ac, last - first + 1)
+    }
+    sh_break_group()
+}
+
+-- Ctrl+Shift+K: deletes the touched lines.
+task sh_delete_lines() -> void {
+    pilot span = sh_line_span()
+    pilot first = span[0]
+    pilot last = span[1]
+    pilot n = sh_lines.length()
+    pilot cells = sh_cells(sh_lines[sh_cur[0]], sh_cur[1])
+    sh_break_group()
+    if last + 1 < n {
+        sh_raw_delete(first, 0, last + 1, 0)
+    } else if first > 0 {
+        pilot prev: word = sh_lines[first - 1]
+        pilot end_line: word = sh_lines[last]
+        sh_raw_delete(first - 1, prev.length(), last, end_line.length())
+    } else {
+        pilot end_line2: word = sh_lines[last]
+        sh_raw_delete(first, 0, last, end_line2.length())
+    }
+    pilot mut l = first
+    if l >= sh_lines.length() { l = sh_lines.length() - 1 }
+    sh_set_cursor(l, sh_col_at(sh_lines[l], cells), false)
+    sh_break_group()
+}
+
+-- Ctrl+Enter / Ctrl+Shift+Enter: a new indented line below or above the
+-- cursor's line, without splitting it.
+task sh_open_line(above: bool) -> void {
+    pilot l = sh_cur[0]
+    pilot line: word = sh_lines[l]
+    pilot mut indent = sh_leading_ws(line)
+    -- below a line that opens a block, one indent step more (like Enter)
+    if not above and line.trim().ends_with("{") { indent = indent + " ".repeated(SH_TAB) }
+    sh_break_group()
+    if above {
+        sh_raw_insert(l, 0, indent + "\n")
+        sh_set_cursor(l, indent.length(), false)
+    } else {
+        sh_raw_insert(l, line.length(), "\n" + indent)
+    }
+    sh_break_group()
+}
+
+-- True when a line (after its indent) starts with the comment marker.
+task sh_is_commented(line: word, marker: word) -> bool {
+    pilot ws = sh_leading_ws(line)
+    pilot rest = line.substring(ws.length(), line.length() - ws.length())
+    give back rest.starts_with(marker)
+}
+
+-- Comments (mode 1), uncomments (mode 2) or toggles (mode 0) the touched
+-- lines with `marker` ("--" for FREAK). Blank lines are left alone; new
+-- markers line up at the smallest indent.
+task sh_comment_lines(marker: word, mode: int) -> void {
+    pilot span = sh_line_span()
+    pilot first = span[0]
+    pilot last = span[1]
+    pilot mut all = true
+    pilot mut any = false
+    pilot mut col = 0 - 1
+    for each i in first..last + 1 {
+        pilot line: word = sh_lines[i]
+        if line.trim() != "" {
+            any = true
+            if not sh_is_commented(line, marker) { all = false }
+            pilot w = sh_leading_ws(line).length()
+            if col < 0 or w < col { col = w }
+        }
+    }
+    if not any { give back }
+    pilot mut remove = all
+    if mode == 1 { remove = false }
+    if mode == 2 { remove = true }
+    pilot cl = sh_cur[0]
+    pilot mut cc = sh_cur[1]
+    pilot al = sh_cur[2]
+    pilot mut ac = sh_cur[3]
+    sh_break_group()
+    for each i in first..last + 1 {
+        pilot line: word = sh_lines[i]
+        if line.trim() != "" {
+            if remove {
+                if sh_is_commented(line, marker) {
+                    pilot at = sh_leading_ws(line).length()
+                    pilot mut k = marker.length()
+                    if at + k < line.length() and line.byte_at(at + k) == 32 { k += 1 }
+                    sh_raw_delete(i, at, i, at + k)
+                    if i == cl and cc > at {
+                        cc = cc - k
+                        if cc < at { cc = at }
+                    }
+                    if i == al and ac > at {
+                        ac = ac - k
+                        if ac < at { ac = at }
+                    }
+                }
+            } else {
+                sh_raw_insert(i, col, marker + " ")
+                if i == cl and cc >= col { cc = cc + marker.length() + 1 }
+                if i == al and ac >= col { ac = ac + marker.length() + 1 }
+            }
+        }
+    }
+    sh_restore(cl, cc, al, ac, 0)
+    sh_break_group()
+}
+
 -- ── undo / redo ─────────────────────────────────────────────────────────
 
 -- Index of the newest record of this tab in a stack, or -1.

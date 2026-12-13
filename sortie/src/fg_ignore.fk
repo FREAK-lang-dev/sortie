@@ -1,0 +1,364 @@
+-- Vendored from FreakGrep (FREAK-lang-dev/freakgrep) src/ignore.fk at eb16c67.
+-- Only the fg_report stub at the end is Sortie's.
+
+-- Scoped .gitignore rules for a single-threaded depth-first walker.
+-- Rules loaded in traversal order; last match wins. The walker must prune
+-- excluded directories (a negation cannot rescue a child of a pruned parent).
+-- Bounds: UTF-8/NUL-free files <= 64 KiB, patterns <= 1,024 bytes, <= 2,048
+-- simultaneously active rules. Exceeding these bounds is a reported I/O error.
+-- Wildcards operate on bytes, case-sensitively, with '/' as the separator.
+-- Not Git's repository/configuration machinery: no info/exclude or global rules;
+-- parent scopes come from the caller. Symlink .gitignore files are not followed.
+
+pilot fg_ig_scopes: List<word> = []
+pilot fg_ig_patterns: List<word> = []
+pilot fg_ig_flags: List<int> = []
+
+task fg_ig_mark() -> int {
+    give back fg_ig_patterns.length()
+}
+
+task fg_ig_restore(mark: int) -> void {
+    repeat until fg_ig_patterns.length() <= mark {
+        fg_ig_patterns.pop()
+        fg_ig_scopes.pop()
+        fg_ig_flags.pop()
+    }
+}
+
+task fg_ig_load_error(path: word, detail: word) -> bool {
+    fg_report(path, detail)
+    give back false
+}
+
+-- If a run of stars occupies a whole path component, identify its special
+-- endpoint: trailing /**, leading **/, or a/**/b. Other star runs act as '*'.
+-- 'after' is the end of the run (exclusive).
+task fg_ig_glob_end(pat: word, at: int, after: int, plen: int) -> int {
+    if after - at < 2 { give back 0 }
+    if at > 0 and pat.char_at(at - 1) != "/" { give back 0 }
+    if after == plen { give back after }
+    if pat.char_at(after) == "/" { give back after + 1 }
+    -- An escaped separator must still consume its literal slash.
+    if after + 1 < plen and pat.char_at(after) == "\\" and pat.char_at(after + 1) == "/" { give back after }
+    give back 0
+}
+
+task fg_ig_add_line(scope: word, text: word) -> bool {
+    pilot mut start = 0
+    pilot mut end = text.byte_length()
+    if end > start and text.char_at(end - 1) == "\r" { end -= 1 }
+    -- Only unescaped *spaces* at the end of .gitignore lines are discarded.
+    pilot mut trimming = true
+    repeat until end <= start or not trimming {
+        if text.char_at(end - 1) != " " {
+            trimming = false
+        } else {
+            pilot mut before = end - 2
+            repeat until before < start or text.char_at(before) != "\\" { before -= 1 }
+            if (end - before - 2) % 2 == 1 { trimming = false }
+            else { end -= 1 }
+        }
+    }
+    if end <= start or text.char_at(start) == "#" { give back true }
+    pilot mut flags = 0
+    if text.char_at(start) == "!" { flags += 2; start += 1 }
+    pilot mut anchored = false
+    if end > start and text.char_at(start) == "/" { anchored = true; start += 1 }
+    if end > start and text.char_at(end - 1) == "/" { flags += 1; end -= 1 }
+    if end <= start { give back true }
+    if end - start > 1024 or fg_ig_mark() >= 2048 { give back false }
+    pilot pat = text.substring(start, end - start)
+    if anchored or pat.contains("/") { flags += 4 }
+    if pat.contains("*") or pat.contains("?") or pat.contains("[") or pat.contains("\\") { flags += 8 }
+    if pat.contains("**") { flags += 16 }
+    fg_ig_scopes.push(scope)
+    fg_ig_patterns.push(pat)
+    fg_ig_flags.push(flags)
+    give back true
+}
+
+task fg_ig_push(dir: word) -> bool {
+    pilot mut scope = dir
+    if not scope.ends_with("/") { scope += "/" }
+    pilot path = scope + ".gitignore"
+    pilot info = fs::stat_checked(path)
+    if not fs::result_ok(info) {
+        pilot missing = fs::result_missing(info)
+        pilot detail = fs::result_error(info)
+        fs::result_release(info)
+        if missing { give back true }
+        give back fg_ig_load_error(path, detail)
+    }
+    pilot kind = fs::result_kind(info)
+    fs::result_release(info)
+    if kind == 3 { give back true }
+    if kind != 1 { give back fg_ig_load_error(path, "not a regular file") }
+    pilot read_ticket = fs::read_bytes_limit_ticket(path, 65536)
+    if not fs::result_ok(read_ticket) {
+        pilot missing = fs::result_missing(read_ticket)
+        pilot detail = fs::result_error(read_ticket)
+        fs::result_release(read_ticket)
+        if missing { give back true }
+        give back fg_ig_load_error(path, detail)
+    }
+    pilot bytes: ByteBuffer = fs::result_bytes(read_ticket)
+    fs::result_release(read_ticket)
+    pilot contents = bytes.to_word()
+    pilot valid = bytes.status() == 0
+    bytes.release()
+    if not valid { give back fg_ig_load_error(path, "expected UTF-8 without NUL bytes") }
+    pilot mark = fg_ig_mark()
+    pilot length = contents.byte_length()
+    pilot mut start = 0
+    if length >= 3 and contents.starts_with("\xEF\xBB\xBF") { start = 3 }
+    pilot mut n = start
+    repeat until n > length {
+        if n == length or contents.char_at(n) == "\n" {
+            if not fg_ig_add_line(scope, contents.substring(start, n - start)) {
+                fg_ig_restore(mark)
+                give back fg_ig_load_error(path, "pattern exceeds 1024 bytes or more than 2048 rules are active")
+            }
+            start = n + 1
+        }
+        n += 1
+    }
+    give back true
+}
+
+task fg_ig_ascii_class(name: word, c: word) -> int {
+    pilot upper = c >= "A" and c <= "Z"
+    pilot lower = c >= "a" and c <= "z"
+    pilot digit = c >= "0" and c <= "9"
+    pilot alpha = upper or lower
+    pilot control = c < "\x20" or c == "\x7f"
+    pilot space = c == " " or (c >= "\x09" and c <= "\x0d")
+    pilot graph = c >= "!" and c <= "~"
+    pilot mut match = false
+    if name == "alnum" { match = alpha or digit }
+    else if name == "alpha" { match = alpha }
+    else if name == "blank" { match = c == "\t" or c == " " }
+    else if name == "cntrl" { match = control }
+    else if name == "digit" { match = digit }
+    else if name == "graph" { match = graph }
+    else if name == "lower" { match = lower }
+    else if name == "print" { match = graph or c == " " }
+    else if name == "punct" { match = graph and not alpha and not digit }
+    else if name == "space" { match = space }
+    else if name == "upper" { match = upper }
+    else if name == "xdigit" { match = digit or (c >= "A" and c <= "F") or (c >= "a" and c <= "f") }
+    else { give back -1 }
+    if match { give back 1 }
+    give back 0
+}
+
+-- The offset immediately after one atom, positive on match, negative on
+-- non-match, zero for malformed input. No wildcard atom matches '/'.
+task fg_ig_bracket(pat: word, at: int, plen: int, c: word) -> int {
+    pilot mut i = at + 1
+    if i == plen { give back 0 }
+    pilot invert = pat.char_at(i) == "!" or pat.char_at(i) == "^"
+    if invert { i += 1 }
+    pilot mut initial = true
+    pilot mut hit = false
+    pilot mut previous = ""
+    repeat until i >= plen {
+        pilot mut token = pat.char_at(i)
+        if token == "]" and not initial {
+            if c != "/" and hit != invert { give back i + 1 }
+            give back 0 - (i + 1)
+        }
+        initial = false
+        if token == "\\" {
+            i += 1
+            if i == plen { give back 0 }
+            token = pat.char_at(i)
+            if token == c { hit = true }
+            previous = token
+        } else if token == "-" and previous != "" and i + 1 < plen and pat.char_at(i + 1) != "]" {
+            i += 1
+            if pat.char_at(i) == "\\" {
+                i += 1
+                if i == plen { give back 0 }
+            }
+            if c >= previous and c <= pat.char_at(i) { hit = true }
+            previous = ""
+        } else if token == "[" and i + 1 < plen and pat.char_at(i + 1) == ":" {
+            pilot begin = i + 2
+            pilot mut close = begin
+            repeat until close >= plen or pat.char_at(close) == "]" { close += 1 }
+            if close > begin and close < plen and pat.char_at(close - 1) == ":" {
+                pilot named = fg_ig_ascii_class(pat.substring(begin, close - begin - 1), c)
+                if named < 0 { give back 0 }
+                if named == 1 { hit = true }
+                i = close
+                previous = ""
+            } else {
+                if c == "[" { hit = true }
+                previous = "["
+            }
+        } else {
+            if token == c { hit = true }
+            previous = token
+        }
+        i += 1
+    }
+    give back 0
+}
+
+task fg_ig_atom(pat: word, at: int, plen: int, c: word) -> int {
+    pilot token = pat.char_at(at)
+    if token == "[" { give back fg_ig_bracket(pat, at, plen, c) }
+    if token == "\\" {
+        if at + 1 >= plen { give back 0 }
+        if pat.char_at(at + 1) == c { give back at + 2 }
+        give back 0 - (at + 2)
+    }
+    if token == "?" {
+        if c != "/" { give back at + 1 }
+        give back 0 - (at + 1)
+    }
+    if token == c { give back at + 1 }
+    give back 0 - (at + 1)
+}
+
+task fg_ig_star_end(pat: word, at: int, plen: int) -> int {
+    pilot mut after = at + 1
+    repeat until after >= plen or pat.char_at(after) != "*" { after += 1 }
+    give back after
+}
+
+-- Greedy component wildcard matching; no allocations or recursion. Once a
+-- literal separator matches, a previous component's star is no longer usable.
+task fg_ig_flat(pat: word, name: word) -> bool {
+    pilot plen = pat.byte_length()
+    pilot nlen = name.byte_length()
+    pilot mut p = 0
+    pilot mut s = 0
+    pilot mut star_p = -1
+    pilot mut star_s = -1
+    repeat until false {
+        if p < plen and pat.char_at(p) == "*" {
+            p = fg_ig_star_end(pat, p, plen)
+            star_p = p
+            star_s = s
+        } else if p == plen and s == nlen {
+            give back true
+        } else {
+            pilot mut next = -1
+            if p < plen and s < nlen { next = fg_ig_atom(pat, p, plen, name.char_at(s)) }
+            if next == 0 { give back false }
+            if next > 0 {
+                p = next
+                if name.char_at(s) == "/" { star_p = -1 }
+                s += 1
+            } else {
+                if star_p < 0 or star_s >= nlen or name.char_at(star_s) == "/" { give back false }
+                star_s += 1
+                s = star_s
+                p = star_p
+            }
+        }
+    }
+    give back false
+}
+
+-- For slash-bearing patterns with '**', use a rolling two-row DP to avoid
+-- exponential globstar backtracking. Each byte holds reachability of a path
+-- prefix; '**/' matches zero components or any number ending at a slash.
+task fg_ig_deep(pat: word, name: word) -> bool {
+    pilot plen = pat.byte_length()
+    pilot nlen = name.byte_length()
+    pilot mut row: ByteBuffer = ByteBuffer::with_capacity(nlen + 1)
+    pilot mut next_row: ByteBuffer = ByteBuffer::with_capacity(nlen + 1)
+    row.write_byte(1)
+    pilot mut j = 0
+    repeat until j >= nlen { row.write_byte(0); j += 1 }
+    pilot mut p = 0
+    pilot mut valid = true
+    repeat until p >= plen or not valid {
+        row.seek(0)
+        next_row.clear()
+        if pat.char_at(p) == "*" {
+            pilot after = fg_ig_star_end(pat, p, plen)
+            pilot deep = fg_ig_glob_end(pat, p, after, plen)
+            pilot mut new_prev = row.read_byte() == 1
+            pilot mut any_prev = new_prev
+            if new_prev { next_row.write_byte(1) } else { next_row.write_byte(0) }
+            j = 0
+            repeat until j >= nlen {
+                pilot c = name.char_at(j)
+                pilot old = row.read_byte() == 1
+                if deep == 0 { new_prev = old or (new_prev and c != "/") }
+                else if deep == after { new_prev = old or any_prev }
+                else { new_prev = old or (any_prev and c == "/") }
+                any_prev = any_prev or old
+                if new_prev { next_row.write_byte(1) } else { next_row.write_byte(0) }
+                j += 1
+            }
+            if deep == 0 { p = after } else { p = deep }
+        } else {
+            pilot end = fg_ig_atom(pat, p, plen, "")
+            if end == 0 {
+                valid = false
+            } else {
+                next_row.write_byte(0)
+                j = 0
+                repeat until j >= nlen {
+                    if row.read_byte() == 1 and fg_ig_atom(pat, p, plen, name.char_at(j)) > 0 {
+                        next_row.write_byte(1)
+                    } else { next_row.write_byte(0) }
+                    j += 1
+                }
+                if end > 0 { p = end } else { p = 0 - end }
+            }
+        }
+        pilot swap = row
+        row = next_row
+        next_row = swap
+    }
+    row.seek(nlen)
+    pilot matched = valid and row.read_byte() == 1
+    row.release()
+    next_row.release()
+    give back matched
+}
+
+task fg_ig_match(path: word, is_dir: bool) -> bool {
+    pilot mut i = fg_ig_mark() - 1
+    if i < 0 { give back false }
+    pilot length = path.byte_length()
+    pilot mut base = length
+    repeat until base <= 0 or path.char_at(base - 1) == "/" { base -= 1 }
+    pilot basename = path.substring(base, length - base)
+    repeat until i < 0 {
+        pilot flags = fg_ig_flags[i]
+        if is_dir or flags % 2 == 0 {
+            pilot scope = fg_ig_scopes[i]
+            pilot prefix = scope.byte_length()
+            if prefix < length and path.starts_with(scope) {
+                pilot mut candidate = basename
+                pilot scoped = (flags / 4) % 2 == 1
+                if scoped and prefix != base { candidate = path.substring(prefix, length - prefix) }
+                pilot pat = fg_ig_patterns[i]
+                pilot mut hit = false
+                if (flags / 8) % 2 == 0 { hit = pat == candidate }
+                else if scoped and flags >= 16 { hit = fg_ig_deep(pat, candidate) }
+                else { hit = fg_ig_flat(pat, candidate) }
+                if hit { give back (flags / 2) % 2 == 0 }
+            }
+        }
+        i -= 1
+    }
+    give back false
+}
+
+-- Sortie: FreakGrep's CLI prints load errors; Sortie keeps the last one
+-- so the search view can show it.
+pilot mut fg_ig_errors: List<word> = [""]
+
+task fg_report(path: word, why: word) -> void {
+    fg_ig_errors[0] = path + ": " + why
+}
+
+task fg_ig_last_error() -> word { give back fg_ig_errors[0] }

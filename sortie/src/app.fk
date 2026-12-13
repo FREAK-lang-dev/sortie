@@ -5,11 +5,12 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
+use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
-use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -67,7 +68,9 @@ task iro_color(kind: int) -> int {
 --  4 editor scroll y px, 5 editor scroll x px, 6 drag (0 none, 1 text,
 --  2 sidebar edge), 7 last click ms, 8 last click line, 9 click count,
 --  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree,
---  2 find bar, 3 the run's input line, 4 the terminal's input line),
+--  2 find bar, 3 the run's input line, 4 the terminal's input line,
+--  5 the find bar's replace field, 6 the search view's query, 7 its
+--  replace field),
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
@@ -89,13 +92,19 @@ task iro_color(kind: int) -> int {
 --  for, 55 when Ctrl+K started a chord (0 none), 56 what the right-click
 --  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
---  last warned about unsaved changes]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0]
+--  last warned about unsaved changes, 62 the find bar shows its replace row,
+--  63 sidebar view (0 explorer, 1 search), 64 search results scroll px,
+--  65 search matches case (Alt+C), 66 search uses a regex (Alt+R),
+--  67 when open files were last compared with the disk]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
---  explorer clipboard's path]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", ""]
+--  explorer clipboard's path, the replace text, the search view's query,
+--  its replace text, the query its results are for, why that regex isn't
+--  valid ("" when it is), the open tabs the session file last saved, the
+--  folder the search results are for]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -111,6 +120,9 @@ pilot mut tb_col: List<int> = []
 pilot mut tb_scroll: List<int> = []
 pilot mut tb_dirty: List<int> = []
 pilot mut tb_crlf: List<int> = []
+-- "size:modified ms" of the file when it was opened, saved or reloaded;
+-- "" for untitled tabs, "gone" once it was deleted on disk
+pilot mut tb_stamp: List<word> = []
 -- canonical paths, to match freak's file names
 pilot mut tb_canon: List<word> = []
 -- where each tab was painted last frame: x0, x1 per tab
@@ -133,6 +145,8 @@ fixed pilot K_HOME = 62
 fixed pilot K_END = 63
 fixed pilot K_PAGE_UP = 64
 fixed pilot K_PAGE_DOWN = 65
+-- the / key (Sortie's backends: patch 0002 on Windows, ui_x11.c on Linux)
+fixed pilot K_SLASH = 66
 
 -- ── geometry ────────────────────────────────────────────────────────────
 
@@ -265,6 +279,7 @@ task sortie_open_file(path: word) -> bool {
     tb_dirty.push(0)
     if text.contains("\r\n") { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push(canon(path))
+    tb_stamp.push(disk_stamp(tb_canon[tb_canon.length() - 1]))
     sh_load(text, id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -291,6 +306,7 @@ task save_active() -> void {
     if fs::result_ok(t) {
         sh_mark_saved()
         tb_dirty[a] = 0
+        tb_stamp[a] = disk_stamp(tb_canon[a])
         status("Saved " + tb_name[a])
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
@@ -299,6 +315,85 @@ task save_active() -> void {
     }
     fs::result_release(t)
     sh_break_group()
+}
+
+-- ── files changed outside Sortie ────────────────────────────────────────
+-- About once a second the open files are compared with the disk. A file
+-- with no unsaved changes is reloaded (as one undo step when it's the
+-- active tab); one with unsaved changes keeps them and the status bar says
+-- so; a deleted file stays open and Save writes it again.
+
+fixed pilot DISK_CHECK_MS = 1000
+
+-- "size:modified ms" of a file, "gone" when it doesn't exist, "?" when it
+-- can't be read (no news, so nothing is reloaded).
+task disk_stamp(path: word) -> word {
+    if path == "" { give back "" }
+    pilot t = fs::stat_checked(path)
+    pilot mut out = "?"
+    if fs::result_ok(t) {
+        if fs::result_kind(t) == 1 { out = word_from_int(fs::result_size(t)) + ":" + word_from_int(fs::result_modified_ms(t)) }
+    } else if fs::result_missing(t) { out = "gone" }
+    fs::result_release(t)
+    give back out
+}
+
+task watch_disk() -> void {
+    if now() - ap[67] < DISK_CHECK_MS { give back }
+    ap[67] = now()
+    for each i in 0..tb_path.length() {
+        pilot was: word = tb_stamp[i]
+        if was != "" {
+            pilot st = disk_stamp(tb_canon[i])
+            if st != "?" and st != was { disk_changed(i, st) }
+        }
+    }
+}
+
+task disk_changed(i: int, st: word) -> void {
+    if st == "gone" {
+        tb_stamp[i] = st
+        status(tb_name[i] + " was deleted outside Sortie; Save writes it again")
+        give back
+    }
+    pilot mut dirty = tb_dirty[i] == 1
+    if i == ap[1] { dirty = sh_dirty() }
+    if dirty {
+        tb_stamp[i] = st
+        status(tb_name[i] + " changed outside Sortie; your unsaved changes are kept (Saving overwrites the other version)")
+        give back
+    }
+    pilot t = fs::read_ticket(tb_canon[i])
+    if not fs::result_ok(t) {
+        -- maybe mid-write; the next look tries again
+        fs::result_release(t)
+        give back
+    }
+    pilot raw = fs::result_word(t)
+    fs::result_release(t)
+    tb_stamp[i] = st
+    if raw.contains("\r\n") { tb_crlf[i] = 1 } else { tb_crlf[i] = 0 }
+    pilot text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if i == ap[1] {
+        if text == sh_text() { give back }
+        pilot line = sh_cursor_line()
+        pilot col = sh_cursor_col()
+        sh_select_all()
+        sh_insert_text(text)
+        sh_set_cursor(line, col, false)
+        sh_mark_saved()
+        sh_break_group()
+        touched()
+    } else {
+        if text == tb_text[i] { give back }
+        tb_text[i] = text
+        -- its undo steps were for the old text
+        sh_forget(tb_id[i])
+        sumi_redraw()
+    }
+    status("Reloaded " + tb_name[i] + " (changed outside Sortie)")
+    check_file(tb_path[i])
+    if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], text) }
 }
 
 -- Closes a tab; a tab with unsaved changes needs a second click (or Ctrl+W).
@@ -325,6 +420,7 @@ task close_tab(i: int) -> void {
     drop_i(tb_dirty, i)
     drop_i(tb_crlf, i)
     drop_w(tb_canon, i)
+    drop_w(tb_stamp, i)
     if was_active {
         pilot mut next = i
         if next >= tb_path.length() { next = tb_path.length() - 1 }
@@ -361,6 +457,10 @@ task paste_text(text: word) -> void {
     }
     if bar_has_focus() {
         pl_type(text)
+        give back
+    }
+    if search_has_focus() {
+        search_type(text)
         give back
     }
     sh_break_group()
@@ -408,6 +508,8 @@ task request_paste() -> void {
     } else if bar_has_focus() {
         ap[41] = 0 - 1
         ap[42] = ap[43]
+    } else if search_has_focus() {
+        ap[41] = 0 - 50 - ap[12]
     } else if ap[1] >= 0 {
         ap[41] = tb_id[ap[1]]
     }
@@ -421,9 +523,11 @@ task drop_input_paste(slot: int) -> void {
 }
 
 task paste_target_ok() -> bool {
+    -- a search view field: -56 the query, -57 its replace text
+    if ap[41] <= 0 - 50 { give back search_has_focus() and ap[12] == 0 - 50 - ap[41] }
     if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() / 2 }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == ap[43] }
-    give back not bar_has_focus() and not input_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
+    give back not bar_has_focus() and not input_has_focus() and not search_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
 }
 
 -- Pastes the system clipboard's text (Windows line ends become \n). An
@@ -494,6 +598,12 @@ task key_editor(key: int) -> void {
     if ap[1] < 0 { give back }
     pilot c = ctrl()
     pilot s = shift()
+    if alt() and not c and (key == K_UP or key == K_DOWN) {
+        -- Alt+Up/Down moves the lines, Shift+Alt+Up/Down copies them
+        if s { sh_copy_lines(key == K_UP) } else { sh_move_lines(key == K_UP) }
+        touched()
+        give back
+    }
     if key == K_LEFT {
         if c { sh_move(9, 1, s) } else { sh_move(1, 1, s) }
     } else if key == K_RIGHT {
@@ -561,7 +671,7 @@ task key_command(key: int) -> bool {
         give back true
     }
     -- the command bar takes pastes even with no file open
-    if key == 22 and bar_has_focus() {
+    if key == 22 and (bar_has_focus() or search_has_focus()) {
         request_paste()
         give back true
     }
@@ -592,11 +702,26 @@ task key_command(key: int) -> bool {
         pilot r2 = sh_redo()
     } else if key == 4 {
         sh_duplicate_line()
+    } else if key == 8 {
+        open_replace()
+    } else if key == K_SLASH {
+        comment_lines(0)
+    } else if key == 11 and s {
+        sh_delete_lines()
+    } else if key == K_ENTER {
+        sh_open_line(s)
     } else {
         give back false
     }
     touched()
     give back true
+}
+
+-- Comments (1), uncomments (2) or toggles (0) the selected lines.
+task comment_lines(mode: int) -> void {
+    if ap[1] < 0 { give back }
+    sh_comment_lines("--", mode)
+    touched()
 }
 
 task click_editor(x: int, y: int) -> void {
@@ -689,7 +814,7 @@ task press(x: int, y: int) -> void {
     -- Search closes Go to file instead of reopening it empty
     if x < ACT_W {
         pilot slot = act_slot(y)
-        if ap[35] > 0 and slot != ACT_SEARCH { pl_close() }
+        if ap[35] > 0 { pl_close() }
         act_press(slot)
         give back
     }
@@ -704,7 +829,7 @@ task press(x: int, y: int) -> void {
             ap[6] = 2
             give back
         }
-        click_tree(y)
+        if ap[63] == 1 { press_search(x, y) } else { click_tree(y) }
         give back
     }
     if y < MB_H + TAB_H {
@@ -737,6 +862,8 @@ task wheel(dy: int) -> void {
         ap[33] = ap[33] - dy * 3
         ap[34] = 0
         settle_panel()
+    } else if ap[16] == 1 and ap[63] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
+        ap[64] = ap[64] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if shift() {
@@ -764,6 +891,7 @@ task handle_events() -> void {
             } else if pressed != 0 and file_key(key) {
             } else if pressed != 0 and key_global(key) {
             } else if pressed != 0 and pl_key(key) {
+            } else if pressed != 0 and search_key(key) {
             } else if pressed != 0 and tree_key(key) {
             } else if pressed != 0 and input_key(key) {
             } else if pressed != 0 and completion_key(key) {
@@ -785,6 +913,8 @@ task handle_events() -> void {
                 input_type(char_to_word(ch))
             } else if ch >= 32 and bar_has_focus() and (not ctrl() or alt()) {
                 pl_type(char_to_word(ch))
+            } else if ch >= 32 and search_has_focus() and (not ctrl() or alt()) {
+                search_type(char_to_word(ch))
             } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
                 ap[12] = 0
                 sh_insert_text(char_to_word(ch))
@@ -851,6 +981,9 @@ task settle_scroll() -> void {
     pilot max_tree = tree_count() * ROW_H - (ap[25] - STATUS_H - TREE_Y) + ROW_H
     if ap[3] > max_tree { ap[3] = max_tree }
     if ap[3] < 0 { ap[3] = 0 }
+    pilot max_hits = sr_row_count() * ROW_H - (ap[25] - STATUS_H - SR_LIST_Y) + ROW_H
+    if ap[64] > max_hits { ap[64] = max_hits }
+    if ap[64] < 0 { ap[64] = 0 }
 }
 
 -- ── painting ────────────────────────────────────────────────────────────
@@ -909,8 +1042,8 @@ task act_slot(y: int) -> int {
 }
 
 task act_on(slot: int) -> bool {
-    if slot == ACT_EXPLORER { give back ap[16] == 1 }
-    if slot == ACT_SEARCH { give back ap[35] == PL_FILES }
+    if slot == ACT_EXPLORER { give back ap[16] == 1 and ap[63] == 0 }
+    if slot == ACT_SEARCH { give back ap[16] == 1 and ap[63] == 1 }
     if slot == ACT_PROBLEMS { give back ap[30] == 1 and ap[32] == 1 }
     give back false
 }
@@ -928,9 +1061,16 @@ task act_color(slot: int) -> int {
 
 task act_press(slot: int) -> void {
     if slot == ACT_EXPLORER {
-        if ap[16] == 1 { ap[16] = 0 } else { ap[16] = 1 }
+        if act_on(ACT_EXPLORER) { ap[16] = 0 } else {
+            ap[16] = 1
+            ap[63] = 0
+            if ap[12] == 6 or ap[12] == 7 { ap[12] = 0 }
+        }
     } else if slot == ACT_SEARCH {
-        if ap[35] == PL_FILES { pl_close() } else { pl_open(PL_FILES) }
+        if act_on(ACT_SEARCH) {
+            ap[16] = 0
+            if ap[12] == 6 or ap[12] == 7 { ap[12] = 0 }
+        } else { open_search(false) }
     } else if slot == ACT_PROBLEMS {
         if act_on(ACT_PROBLEMS) {
             ap[30] = 0
@@ -945,7 +1085,7 @@ task act_press(slot: int) -> void {
 
 task act_tip(slot: int) -> word {
     if slot == ACT_EXPLORER { give back "Explorer   Ctrl+B" }
-    if slot == ACT_SEARCH { give back "Go to file   Ctrl+P" }
+    if slot == ACT_SEARCH { give back "Search   Ctrl+Shift+F" }
     if slot == ACT_PROBLEMS { give back "Problems   Ctrl+Shift+M" }
     give back ""
 }
@@ -980,6 +1120,10 @@ task paint_sidebar() -> void {
     pilot h = ap[25] - STATUS_H
     sumi_rect(x0, 0, sw, h, 0, C_SIDE, 255)
     sumi_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
+    if ap[63] == 1 {
+        paint_search()
+        give back
+    }
     sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
     if not folder_open() {
         sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
@@ -1402,6 +1546,7 @@ fixed pilot PROB_H = 24
 fixed pilot K_F5 = 54
 fixed pilot K_F7 = 56
 fixed pilot K_F3 = 52
+fixed pilot K_F8 = 57
 fixed pilot C_ERR = 0xFF5F7A
 fixed pilot C_WARN = 0xF9C97C
 fixed pilot C_OK = 0x7FD99A
@@ -1474,6 +1619,7 @@ task save_all() -> word {
             pilot t = fs::write_checked(tb_path[i], text)
             if fs::result_ok(t) {
                 tb_dirty[i] = 0
+                tb_stamp[i] = disk_stamp(tb_canon[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -1559,6 +1705,14 @@ task key_global(key: int) -> bool {
         sumi_redraw()
         give back true
     }
+    if c and s and key == 15 {
+        pl_open(PL_SYMBOL)
+        give back true
+    }
+    if c and not s and key == 20 {
+        pl_open(PL_WSYMBOL)
+        give back true
+    }
     if c and not s and key == 16 {
         pl_open(PL_FILES)
         give back true
@@ -1571,8 +1725,20 @@ task key_global(key: int) -> bool {
         pl_open(PL_FIND)
         give back true
     }
+    if c and s and key == 6 {
+        open_search(false)
+        give back true
+    }
+    if c and s and key == 8 {
+        open_search(true)
+        give back true
+    }
     if key == K_F12 {
         goto_definition()
+        give back true
+    }
+    if key == K_F8 {
+        next_problem(not s)
         give back true
     }
     if key == K_F3 {
@@ -1706,6 +1872,7 @@ task paint_panel() -> void {
             pilot line = hq_line(i)
             pilot y = by + (i - ap[33]) * OUT_LH
             if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
+            if line != "" { paint_link(line, x0 + 16, y) }
             i += 1
         }
         if hq_input_open() { paint_input_row(0, x0, by + rows * OUT_LH + 2, w) }
@@ -1719,6 +1886,7 @@ task paint_panel() -> void {
             if line.starts_with(mark) { color = C_ACCENT }
             else if line.starts_with("(") { color = C_DIM }
             if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
+            if line != "" { paint_link(line, x0 + 16, y) }
             i += 1
         }
         paint_input_row(2, x0, by + rows * OUT_LH + 2, w)
@@ -1750,14 +1918,118 @@ task goto_problem(i: int) -> void {
     if i < 0 or i >= hq_problem_count() { give back }
     pilot path = hq_problem_path(i)
     if path == "" { give back }
+    open_at(path, hq_problem_line(i))
+}
+
+-- Opens a file with the caret on 1-based line `at`, at its first non-blank.
+task open_at(path: word, at: int) -> void {
     if not sortie_open_file(path) { give back }
-    pilot mut line = hq_problem_line(i) - 1
+    pilot mut line = at - 1
     if line >= sh_line_count() { line = sh_line_count() - 1 }
     if line < 0 { line = 0 }
     sh_set_cursor(line, sh_leading_ws(sh_line(line)).length(), false)
     center_on(line)
     ap[12] = 0
     touched()
+}
+
+-- The problem of a file with the lowest line (first) or highest line (not first).
+task problem_edge(path: word, first: bool) -> int {
+    pilot mut best = 0 - 1
+    for each i in 0..hq_problem_count() {
+        if hq_problem_path(i) != "" and same_path(hq_problem_path(i), path) {
+            pilot l = hq_problem_line(i)
+            if best < 0 { best = i }
+            else if first and l < hq_problem_line(best) { best = i }
+            else if not first and l > hq_problem_line(best) { best = i }
+        }
+    }
+    give back best
+}
+
+-- F8 / Shift+F8: the next (previous) problem after (before) the caret in
+-- this file, then the first (last) one of the next (previous) file in the
+-- problems list, wrapping around.
+task next_problem(forward: bool) -> void {
+    pilot n = hq_problem_count()
+    if n == 0 {
+        status("No problems")
+        give back
+    }
+    pilot mut mine = ""
+    pilot mut cur = 0
+    if ap[1] >= 0 {
+        mine = tb_canon[ap[1]]
+        cur = sh_cursor_line() + 1
+    }
+    pilot mut best = 0 - 1
+    pilot mut anchor = 0 - 1
+    if not forward { anchor = n }
+    for each i in 0..n {
+        pilot p = hq_problem_path(i)
+        if mine != "" and p != "" and same_path(p, mine) {
+            pilot l = hq_problem_line(i)
+            if forward and l > cur and (best < 0 or l < hq_problem_line(best)) { best = i }
+            if not forward and l < cur and (best < 0 or l > hq_problem_line(best)) { best = i }
+            if forward { anchor = i }
+            else if anchor == n { anchor = i }
+        }
+    }
+    if best < 0 {
+        for each k in 0..n {
+            if best < 0 {
+                pilot mut j = anchor + k + 1
+                if not forward { j = anchor - k - 1 }
+                if j >= n { j = j - n }
+                if j < 0 { j = j + n }
+                pilot p = hq_problem_path(j)
+                if p != "" and (mine == "" or not same_path(p, mine)) { best = problem_edge(p, forward) }
+            }
+        }
+    }
+    -- only this file has problems: wrap around inside it
+    if best < 0 and mine != "" { best = problem_edge(mine, forward) }
+    if best < 0 {
+        status("No problems in files")
+        give back
+    }
+    goto_problem(best)
+    status(hq_problem_msg(best))
+}
+
+-- A click on "path:line" in the output or terminal panel opens it. Relative
+-- paths are tried from the folder the job started in, then the project.
+-- True when the line had a location (found or not).
+task open_link(line: word, slot: int) -> bool {
+    pilot l = hq_link(line)
+    if l.length() == 0 { give back false }
+    pilot p = line.substring(l[0], l[1] - l[0])
+    pilot mut tries: List<word> = []
+    if hq_absolute(p) { tries.push(p) }
+    else {
+        if hq_cwd_of(slot) != "" { tries.push(tree_join(hq_cwd_of(slot), p)) }
+        if tree_root() != "" { tries.push(tree_join(tree_root(), p)) }
+    }
+    for each i in 0..tries.length() {
+        pilot t: word = tries[i]
+        pilot kind = tree_kind_of(t)
+        if kind == 1 or kind == 3 {
+            open_at(t, l[2])
+            give back true
+        }
+    }
+    status("Couldn't find " + p)
+    give back true
+}
+
+-- Underlines the location a click on this output line would open.
+task paint_link(line: word, x: int, y: int) -> void {
+    pilot l = hq_link(line)
+    if l.length() == 0 { give back }
+    pilot cw = cell_w()
+    pilot x1 = x + sh_cells(line, l[0]) * cw
+    pilot x2 = x + sh_cells(line, l[3]) * cw
+    sumi_rect(x1, y + 17, x2 - x1, 1, 0, C_DIM, 255)
 }
 
 task press_panel(x: int, y: int) -> void {
@@ -1783,6 +2055,12 @@ task press_panel(x: int, y: int) -> void {
             ap[34] = 1
         }
         give back
+    }
+    pilot by = y0 + PANEL_HEAD + 4
+    if ap[32] != 1 and y >= by and y < by + panel_rows() * OUT_LH {
+        pilot row = (y - by) / OUT_LH + ap[33]
+        if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0) { give back }
+        if ap[32] == 2 and row < hq_term_line_count() and open_link(hq_term_line(row), 2) { give back }
     }
     if ap[32] == 1 {
         pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]
@@ -2051,6 +2329,9 @@ fixed pilot PL_FOLDER = 4
 -- a name to type (new file, new folder, rename, typed paths), and a yes/no
 fixed pilot PL_NAME = 5
 fixed pilot PL_ASK = 6
+-- go to a definition: in this file (Ctrl+Shift+O) or the whole folder (Ctrl+T)
+fixed pilot PL_SYMBOL = 7
+fixed pilot PL_WSYMBOL = 8
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -2063,13 +2344,14 @@ pilot mut recent: List<word> = []
 task pl_text() -> word { give back ap_w[3] }
 
 -- Typing goes to the bar: always for the pickers, for find until you click
--- into the editor (ap[12] == 2 is "find has focus").
+-- into the editor (ap[12] == 2 is "find has focus", 5 its replace field).
 task bar_has_focus() -> bool {
-    if ap[35] == PL_FIND { give back ap[12] == 2 }
+    if ap[35] == PL_FIND { give back ap[12] == 2 or ap[12] == 5 }
     give back ap[35] > 0
 }
 
 task pl_open(mode: int) -> void {
+    if mode != PL_FIND { ap[62] = 0 }
     ap[35] = mode
     ap[43] = ap[43] + 1
     ap[44] = 0
@@ -2093,7 +2375,8 @@ task pl_open(mode: int) -> void {
 
 task pl_close() -> void {
     ap[35] = 0
-    if ap[12] == 2 { ap[12] = 0 }
+    ap[62] = 0
+    if ap[12] == 2 or ap[12] == 5 { ap[12] = 0 }
     sumi_redraw()
 }
 
@@ -2104,12 +2387,79 @@ task pl_refresh() -> void {
     if ap[35] == PL_FILES {
         pilot best = scout_best(pl_text(), PL_ROWS)
         for each i in 0..best.length() { pl_items.push(best[i]) }
+    } else if ap[35] == PL_SYMBOL or ap[35] == PL_WSYMBOL {
+        pl_symbols()
     } else if ap[35] == PL_FOLDER {
         for each i in 0..recent.length() {
             pilot r: word = recent[i]
             if pl_text() == "" or scout_score(pl_text(), r) >= 0 { pl_items.push(i) }
         }
     }
+}
+
+-- Definitions for Go to Symbol: this file's in line order, or the
+-- folder's best matches for the text.
+task pl_symbols() -> void {
+    pilot q = pl_text().trim()
+    pilot mut mine = ""
+    if ap[1] >= 0 { mine = tb_canon[ap[1]] }
+    pilot root = tree_root()
+    pilot mut score: List<int> = []
+    for each d in 0..radar_count() {
+        pilot path = radar_path(d)
+        pilot k = radar_kind(d)
+        pilot mut keep = path != "" and k >= 1 and k <= 5
+        if keep and ap[35] == PL_SYMBOL { keep = mine != "" and same_path(path, mine) }
+        if keep and ap[35] == PL_WSYMBOL { keep = root != "" and hq_under(path, root) }
+        pilot mut sc = 0
+        if keep and q != "" {
+            sc = scout_score(q, radar_name(d))
+            keep = sc >= 0
+        }
+        if keep {
+            -- insertion keeps the list sorted: by line in a file, by score
+            -- (then name) across the folder
+            pl_items.push(d)
+            score.push(sc)
+            pilot mut at = pl_items.length() - 1
+            repeat while at > 0 and sym_before(d, sc, pl_items[at - 1], score[at - 1]) {
+                pl_items[at] = pl_items[at - 1]
+                score[at] = score[at - 1]
+                at -= 1
+            }
+            pl_items[at] = d
+            score[at] = sc
+            -- across the folder only the best rows are shown: keep the list short
+            if ap[35] == PL_WSYMBOL and pl_items.length() > PL_ROWS {
+                pl_items.pop()
+                pilot gone = score.pop()
+            }
+        }
+    }
+}
+
+task sym_before(a: int, sa: int, b: int, sb: int) -> bool {
+    if ap[35] == PL_SYMBOL {
+        if pl_text().trim() != "" and sa != sb { give back sa > sb }
+        give back radar_line(a) < radar_line(b)
+    }
+    if sa != sb { give back sa > sb }
+    give back radar_name(a).length() < radar_name(b).length()
+}
+
+task sym_kind(k: int) -> word {
+    if k == 1 { give back "task" }
+    if k == 2 { give back "shape" }
+    if k == 3 { give back "doctrine" }
+    if k == 4 { give back "route" }
+    give back "pilot"
+}
+
+-- The first row the bar shows: lists longer than PL_ROWS (a big file's
+-- symbols) scroll so the picked row stays in view.
+task pl_first() -> int {
+    if ap[36] < PL_ROWS { give back 0 }
+    give back ap[36] - PL_ROWS + 1
 }
 
 -- Lower-case query = case-insensitive find; any capital makes it exact.
@@ -2173,6 +2523,115 @@ task find_step(back: bool) -> void {
         tries += 1
     }
     status("No match for " + q)
+}
+
+-- Ctrl+H: the find bar with its replace row.
+task open_replace() -> void {
+    if ap[1] < 0 { give back }
+    pl_open(PL_FIND)
+    ap[62] = 1
+    if pl_text() != "" { ap[12] = 5 }
+}
+
+-- True when the selection is exactly a match of the find text.
+task selection_is_match() -> bool {
+    pilot q = pl_text()
+    if q == "" or not sh_has_selection() { give back false }
+    pilot sel = sh_selected_text()
+    if sel.length() != q.length() or sel.contains("\n") { give back false }
+    give back scout_find_from(sel, q, 0, find_fold()) == 0
+}
+
+-- Enter in the replace field: replaces the selected match, then selects
+-- the next one.
+task replace_one() -> void {
+    if ap[1] < 0 or pl_text() == "" { give back }
+    if selection_is_match() {
+        pilot s = sh_selection()
+        sh_break_group()
+        sh_raw_delete(s[0], s[1], s[2], s[3])
+        sh_raw_insert(s[0], s[1], ap_w[10])
+        sh_break_group()
+    }
+    find_step(false)
+    touched()
+}
+
+-- Ctrl+Enter in the replace field: every match in the file, one undo step.
+task replace_all() -> void {
+    pilot q = pl_text()
+    if ap[1] < 0 or q == "" { give back }
+    pilot count = buffer_replace_all(q, ap_w[10], find_fold())
+    if count == 0 { status("No match for " + q) }
+    else if count == 1 { status("Replaced 1 match") }
+    else { status("Replaced " + word_from_int(count) + " matches") }
+    touched()
+}
+
+-- Puts the pieces between [start, end) spans of line i and repl together
+-- and swaps the line for it in one edit: many matches on a long line cost
+-- one rebuild, not one per match.
+task replace_spans(i: int, spans: List<int>, repl: word) -> void {
+    pilot line = sh_line(i)
+    pilot mut parts: List<word> = []
+    pilot mut from = 0
+    pilot mut k = 0
+    repeat while k < spans.length() {
+        parts.push(line.substring(from, spans[k] - from))
+        parts.push(repl)
+        from = spans[k + 1]
+        k += 2
+    }
+    parts.push(line.substring(from, line.length() - from))
+    sh_raw_delete(i, spans[0], i, spans[spans.length() - 1])
+    pilot joined = parts.join("")
+    -- only the changed middle goes in: the line's start and end stay
+    sh_raw_insert(i, spans[0], joined.substring(spans[0], joined.length() - spans[0] - (line.length() - spans[spans.length() - 1])))
+}
+
+-- Replaces every match of the search view's regex in the file (one undo
+-- step); gives back how many it replaced.
+task buffer_replace_regex(repl: word) -> int {
+    pilot mut count = 0
+    sh_break_group()
+    for each i in 0..sh_line_count() {
+        pilot spans = sr_spans(sh_line(i))
+        if spans.length() > 0 {
+            replace_spans(i, spans, repl)
+            count += spans.length() / 2
+        }
+    }
+    sh_break_group()
+    give back count
+}
+
+-- Replaces every match of q in the active buffer as one undo step; gives
+-- back how many it replaced.
+task buffer_replace_all(q: word, repl: word, fold: bool) -> int {
+    pilot mut count = 0
+    sh_break_group()
+    for each i in 0..sh_line_count() {
+        pilot line = sh_line(i)
+        if line.length() >= q.length() {
+            -- matches that don't overlap, left to right
+            pilot all = scout_find_all(line, q, fold)
+            pilot mut spans: List<int> = []
+            pilot mut next_free = 0
+            for each k in 0..all.length() {
+                if all[k] >= next_free {
+                    spans.push(all[k])
+                    spans.push(all[k] + q.length())
+                    next_free = all[k] + q.length()
+                }
+            }
+            if spans.length() > 0 {
+                replace_spans(i, spans, repl)
+                count += spans.length() / 2
+            }
+        }
+    }
+    sh_break_group()
+    give back count
 }
 
 -- How many lines hold a match, and the total matches ("" when no text).
@@ -2239,6 +2698,117 @@ task remember_folder(path: word) -> void {
     fs::result_release(t)
 }
 
+-- ── sessions ──
+-- Each folder remembers its open files, caret lines and active tab in
+-- session.txt next to recent.txt; opening the folder again brings them
+-- back. Blocks: "folder<TAB>path", then "tab<TAB>line<TAB>col<TAB>path"
+-- lines and "active<TAB>n". The newest folder comes first; 20 are kept.
+
+fixed pilot SESSION_FOLDERS = 20
+
+task session_lines() -> List<word> {
+    pilot mut out: List<word> = []
+    pilot dir = config_dir()
+    if dir == "" { give back out }
+    pilot t = fs::read_ticket(tree_join(dir, "session.txt"))
+    if fs::result_ok(t) {
+        pilot lines = fs::result_word(t).replace("\r", "").split("\n")
+        for each i in 0..lines.length() {
+            pilot l: word = lines[i]
+            if l != "" { out.push(l) }
+        }
+    }
+    fs::result_release(t)
+    give back out
+}
+
+-- What the session file would say about the open tabs (no carets: those
+-- change all the time and are only written when the session is saved
+-- for another reason).
+task session_shape() -> word {
+    pilot root = tree_root()
+    if root == "" { give back "" }
+    pilot mut out = root
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        if p != "" { out = out + "\n" + p }
+    }
+    give back out + "\n" + word_from_int(ap[1])
+}
+
+task save_session() -> void {
+    pilot root = tree_root()
+    pilot dir = config_dir()
+    if root == "" or dir == "" { give back }
+    ap_w[15] = session_shape()
+    stash()
+    pilot mut block: List<word> = ["folder\t" + root]
+    pilot mut active = 0 - 1
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        if p != "" {
+            if i == ap[1] { active = n }
+            block.push("tab\t" + word_from_int(tb_line[i]) + "\t" + word_from_int(tb_col[i]) + "\t" + p)
+            n += 1
+        }
+    }
+    block.push("active\t" + word_from_int(active))
+    -- keep the other folders' blocks, newest first
+    pilot old = session_lines()
+    pilot mut folders = 1
+    pilot mut skip = false
+    for each i in 0..old.length() {
+        pilot l: word = old[i]
+        if l.starts_with("folder\t") {
+            skip = same_path(l.substring(7, l.length() - 7), root) or folders >= SESSION_FOLDERS
+            if not skip { folders += 1 }
+        }
+        if not skip { block.push(l) }
+    }
+    if tree_kind_of(dir) != 2 {
+        pilot up = dir_of(dir)
+        if tree_kind_of(up) != 2 { fs::make_dir(up) }
+        fs::make_dir(dir)
+    }
+    pilot t = fs::write_checked(tree_join(dir, "session.txt"), block.join("\n") + "\n")
+    fs::result_release(t)
+}
+
+-- Saves the session when the set of open files or the active tab changed.
+task watch_session() -> void {
+    if tree_root() == "" { give back }
+    if session_shape() != ap_w[15] { save_session() }
+}
+
+-- Reopens the files a folder had open last time.
+task restore_session(root: word) -> void {
+    pilot lines = session_lines()
+    pilot mut mine = false
+    pilot mut opened: List<int> = []
+    pilot mut active = 0 - 1
+    for each i in 0..lines.length() {
+        pilot l: word = lines[i]
+        if l.starts_with("folder\t") { mine = same_path(l.substring(7, l.length() - 7), root) }
+        else if mine and l.starts_with("tab\t") {
+            pilot f = l.split("\t")
+            if f.length() >= 4 {
+                pilot mut path: word = f[3]
+                for each k in 4..f.length() { path = path + "\t" + f[k] }
+                if tree_kind_of(path) == 1 and sortie_open_file(path) {
+                    pilot line: word = f[1]
+                    pilot col: word = f[2]
+                    sh_set_cursor(line.to_int(), col.to_int(), false)
+                    center_on(sh_cursor_line())
+                    opened.push(ap[1])
+                } else { opened.push(0 - 1) }
+            }
+        } else if mine and l.starts_with("active\t") { active = l.substring(7, l.length() - 7).to_int() }
+    }
+    if active >= 0 and active < opened.length() and opened[active] >= 0 { activate(opened[active]) }
+    ap_w[15] = session_shape()
+}
+
 -- Opens a folder (or a file and its folder) as the project.
 -- Opens a folder (or a file's folder). The path is used as given: typed
 -- input is trimmed where it is read; picker and recent paths may really
@@ -2252,13 +2822,17 @@ task open_target(target: word) -> bool {
     }
     pilot mut root = canon(path)
     if kind == 1 { root = dir_of(root) }
+    -- the folder being left keeps its session
+    save_session()
     tree_set_root(root)
+    forget_search()
     scout_index(root)
     index_symbols()
     ap[3] = 0
     ap[16] = 1
     remember_folder(root)
     if kind == 1 { pilot opened = sortie_open_file(path) }
+    else { restore_session(root) }
     sumi_redraw()
     give back true
 }
@@ -2279,6 +2853,12 @@ task pl_accept() -> void {
             pilot opened = sortie_open_file(scout_path(pl_items[ap[36]]))
         }
         pl_close()
+    } else if mode == PL_SYMBOL or mode == PL_WSYMBOL {
+        if ap[36] < pl_items.length() {
+            pilot d = pl_items[ap[36]]
+            pl_close()
+            open_at(radar_path(d), radar_line(d) + 1)
+        } else { pl_close() }
     } else if mode == PL_LINE {
         pilot n = pl_text().trim().to_int()
         if n > 0 and ap[1] >= 0 {
@@ -2308,7 +2888,7 @@ task pl_accept() -> void {
 -- Keys while the bar is open. Gives back true when it took the key.
 task pl_key(key: int) -> bool {
     if ap[35] == 0 { give back false }
-    if ap[35] == PL_FIND and ap[12] != 2 {
+    if ap[35] == PL_FIND and ap[12] != 2 and ap[12] != 5 {
         if key == K_ESCAPE and not sh_has_selection() {
             pl_close()
             give back true
@@ -2319,8 +2899,27 @@ task pl_key(key: int) -> bool {
         pl_close()
         give back true
     }
+    if key == K_ENTER and ap[12] == 5 {
+        -- the replace field: Enter replaces one, Ctrl+Enter (or Ctrl+Alt+Enter) all
+        if ctrl() { replace_all() } else { replace_one() }
+        give back true
+    }
     if key == K_ENTER {
         pl_accept()
+        give back true
+    }
+    if key == K_TAB and ap[35] == PL_FIND and ap[62] == 1 {
+        if ap[12] == 5 { ap[12] = 2 } else { ap[12] = 5 }
+        give back true
+    }
+    if key == K_BACKSPACE and ap[12] == 5 {
+        pilot r = ap_w[10]
+        if r != "" {
+            pilot mut cut2 = r.length() - 1
+            repeat while cut2 > 0 and r.byte_at(cut2) >= 128 and r.byte_at(cut2) < 192 { cut2 -= 1 }
+            if ctrl() { cut2 = 0 }
+            ap_w[10] = r.substring(0, cut2)
+        }
         give back true
     }
     if key == K_BACKSPACE {
@@ -2354,7 +2953,12 @@ task pl_key(key: int) -> bool {
     if ap[35] == PL_FIND {
         -- Ctrl+X cuts the query, not the match it selected in the file;
         -- Ctrl+D would duplicate a file line under the bar
-        if key == 24 {
+        if key == 24 and ctrl() and ap[12] == 5 {
+            clip_set(ap_w[10])
+            ap_w[10] = ""
+            give back true
+        }
+        if key == 24 and ctrl() {
             clip_set(pl_text())
             ap_w[3] = ""
             ap[44] = 0
@@ -2370,6 +2974,10 @@ task pl_type(text: word) -> void {
     if ap[35] == PL_ASK { give back }
     pilot mut t = text
     if t.contains("\n") { t = t.split("\n")[0] }
+    if ap[35] == PL_FIND and ap[12] == 5 {
+        ap_w[10] = ap_w[10] + t.replace("\r", "")
+        give back
+    }
     ap_w[3] = pl_text() + t.replace("\r", "")
     ap[44] = 0
     pl_refresh()
@@ -2389,8 +2997,24 @@ task paint_palette() -> void {
         pilot w = 420
         pilot x = ex + ew - w - 24
         pilot y = ed_y() + 6
-        sumi_rect(x - 1, y - 1, w + 2, 38, 6, C_BORDER, 255)
-        sumi_rect(x, y, w, 36, 6, C_SIDE, 255)
+        pilot mut fh = 36
+        if ap[62] == 1 { fh = 74 }
+        sumi_rect(x - 1, y - 1, w + 2, fh + 2, 6, C_BORDER, 255)
+        sumi_rect(x, y, w, fh, 6, C_SIDE, 255)
+        if ap[62] == 1 {
+            pilot ry = y + 38
+            sumi_rect(x + 8, ry, w - 16, 1, 0, C_BORDER, 255)
+            pilot mut rshown = ap_w[10]
+            pilot mut rcolor = C_TEXT
+            if rshown == "" {
+                rshown = "Replace  (Enter: one, Ctrl+Enter: all)"
+                rcolor = C_FAINT
+            }
+            sumi_clip(x + 10, ry, w - 20, 36)
+            sumi_text_snapped(x + 12, ry + 23, rshown, FS, MONO, rcolor, 255)
+            if ap[12] == 5 { sumi_rect(x + 12 + sumi_text_width(ap_w[10], FS, MONO), ry + 9, 2, 18, 0, C_ACCENT, 255) }
+            sumi_unclip()
+        }
         pilot count = find_count()
         pilot cw2 = sumi_text_width(count, 12, 0)
         pilot mut shown = pl_text()
@@ -2401,7 +3025,7 @@ task paint_palette() -> void {
         }
         sumi_clip(x + 10, y, w - cw2 - 30, 36)
         sumi_text_snapped(x + 12, y + 23, shown, FS, MONO, color, 255)
-        if pl_text() != "" { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
+        if pl_text() != "" and ap[12] != 5 { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
         sumi_unclip()
         pilot mut cc = C_DIM
         if count == "no results" { cc = C_ERR }
@@ -2413,11 +3037,16 @@ task paint_palette() -> void {
     pilot x = ex + (ew - w) / 2
     pilot y = ed_y() + 8
     pilot mut rows = pl_items.length()
+    if rows > PL_ROWS { rows = PL_ROWS }
     if mode == PL_LINE { rows = 0 }
+    pilot first = pl_first()
     pilot mut hint = ""
     if mode == PL_FILES and scout_count() == 0 { hint = "No files in this folder." }
     if mode == PL_FILES and scout_count() > 0 and rows == 0 { hint = "No file matches." }
     if mode == PL_FOLDER and rows == 0 { hint = "Type or paste a folder path, then Enter. Recent folders show up here." }
+    if mode == PL_SYMBOL and rows == 0 { hint = "No definitions in this file match." }
+    if mode == PL_SYMBOL and ap[1] < 0 { hint = "Open a file first; Ctrl+T looks in the whole folder." }
+    if mode == PL_WSYMBOL and rows == 0 { hint = "No definitions in the folder match." }
     if mode == PL_LINE {
         pilot total = sh_line_count()
         hint = "Type a line number (1 to " + word_from_int(total) + "), then Enter."
@@ -2432,6 +3061,8 @@ task paint_palette() -> void {
     pilot mut prompt = "Go to file"
     if mode == PL_LINE { prompt = "Go to line" }
     if mode == PL_FOLDER { prompt = "Open folder" }
+    if mode == PL_SYMBOL { prompt = "Go to symbol in this file" }
+    if mode == PL_WSYMBOL { prompt = "Go to symbol in the folder" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
@@ -2445,7 +3076,8 @@ task paint_palette() -> void {
     if mode != PL_ASK { sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255) }
     sumi_unclip()
     pilot mut ry = y + 44
-    for each i in 0..rows {
+    for each r in 0..rows {
+        pilot i = first + r
         if i == ap[36] { sumi_rect(x + 6, ry, w - 12, PL_ROW_H, 4, C_PICK, 255) }
         pilot mut name = ""
         pilot mut where_at = ""
@@ -2453,6 +3085,10 @@ task paint_palette() -> void {
             pilot rel = scout_rel(pl_items[i])
             name = tree_base(rel)
             where_at = rel
+        } else if mode == PL_SYMBOL or mode == PL_WSYMBOL {
+            pilot d = pl_items[i]
+            name = radar_name(d)
+            where_at = sym_kind(radar_kind(d)) + "   " + tree_base(radar_path(d)) + ":" + word_from_int(radar_line(d) + 1)
         } else {
             pilot r: word = recent[pl_items[i]]
             name = tree_base(r)
@@ -2476,14 +3112,18 @@ task press_palette(x: int, y: int) -> bool {
             ap[12] = 2
             give back true
         }
+        if ap[62] == 1 and x >= fx and x < fx + 420 and y >= ed_y() + 42 and y < ed_y() + 80 {
+            ap[12] = 5
+            give back true
+        }
         give back false
     }
     pilot mut w = 640
     if w > ew - 40 { w = ew - 40 }
     pilot bx = ex + (ew - w) / 2
     pilot by = ed_y() + 8
-    pilot row = (y - by - 44) / PL_ROW_H
-    if x >= bx and x < bx + w and y >= by + 44 and row >= 0 and row < pl_items.length() {
+    pilot row = (y - by - 44) / PL_ROW_H + pl_first()
+    if x >= bx and x < bx + w and y >= by + 44 and row >= 0 and row < pl_items.length() and row < pl_first() + PL_ROWS {
         ap[36] = row
         ap[44] = 1
         pl_accept()
@@ -2505,6 +3145,411 @@ task paint_find_boxes(line: word, tx: int, y: int) -> void {
         pilot b = sh_cells(line, hits[k] + q.length())
         sumi_rect(tx + a * cw, y + 1, (b - a) * cw, LH - 2, 2, C_FOUND, 255)
     }
+}
+
+-- ── the search view: find and replace in files (Ctrl+Shift+F) ──────────
+
+fixed pilot SR_BOX_Y = 80
+fixed pilot SR_BOX_H = 28
+fixed pilot SR_LIST_Y = 172
+fixed pilot SR_TOGGLE_W = 26
+
+-- An option button inside the query box (Match Case, Use Regex).
+task search_toggle(x: int, label: word, on: bool) -> void {
+    pilot y = SR_BOX_Y + 3
+    pilot h = SR_BOX_H - 6
+    if ap[20] >= x and ap[20] < x + SR_TOGGLE_W and ap[21] >= y and ap[21] < y + h {
+        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_HOVER, 255)
+    }
+    pilot mut ink = C_DIM
+    if on {
+        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_ACCENT, 255)
+        ink = C_EDITOR
+    }
+    sumi_text_snapped(x + (SR_TOGGLE_W - sumi_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
+}
+
+task search_has_focus() -> bool { give back ap[63] == 1 and ap[16] == 1 and (ap[12] == 6 or ap[12] == 7) }
+
+-- Ignore case unless Match Case (Alt+C) is on or the query has a capital
+-- (smart case, like find in the file). In a regex, escapes like \W don't
+-- count as capitals.
+task search_fold(q: word) -> bool {
+    if ap[65] == 1 { give back false }
+    pilot mut i = 0
+    repeat while i < q.length() {
+        pilot b = q.byte_at(i)
+        if b == 92 and ap[66] == 1 { i += 1 }
+        else if b >= 65 and b <= 90 { give back false }
+        i += 1
+    }
+    give back true
+}
+
+-- Shows the search view; the editor's one-line selection fills the query.
+task open_search(replace: bool) -> void {
+    ap[16] = 1
+    ap[63] = 1
+    if ap[35] > 0 { pl_close() }
+    if ap[1] >= 0 and sh_has_selection() {
+        pilot sel = sh_selected_text()
+        if not sel.contains("\n") and sel != "" { ap_w[11] = sel }
+    }
+    if replace and ap_w[11] != "" { ap[12] = 7 } else { ap[12] = 6 }
+    sumi_redraw()
+}
+
+-- Scans every project file for the query. Open files with unsaved
+-- changes are searched as they are in the editor, not as saved.
+task run_search() -> void {
+    pilot q = ap_w[11]
+    sr_clear()
+    ap[64] = 0
+    ap_w[13] = q
+    ap_w[16] = tree_root()
+    pilot fold = search_fold(q)
+    ap_w[14] = sr_prepare(q, ap[66] == 1, fold)
+    if q == "" or not folder_open() or ap_w[14] != "" {
+        sr_finish()
+        give back
+    }
+    -- the folder's files (.gitignore rules applied); an open file is
+    -- searched as the editor shows it, unsaved edits and all
+    scout_index(tree_root())
+    pilot mut more = true
+    pilot mut f = 0
+    repeat while more and f < scout_count() {
+        pilot p = scout_path(f)
+        pilot t = open_tab_of(p)
+        if t >= 0 {
+            pilot mut text: word = tb_text[t]
+            if t == ap[1] { text = sh_text() }
+            more = sr_scan(p, text, q, fold)
+        } else { more = sr_scan_file(p, q, fold) }
+        f += 1
+    }
+    sr_finish()
+}
+
+-- tab_of for a path from the file index, without resolving every indexed
+-- path: only one whose name matches an open tab's is looked at closely.
+task open_tab_of(p: word) -> int {
+    pilot base = tree_base(p)
+    for each i in 0..tb_path.length() {
+        pilot c: word = tb_canon[i]
+        pilot have: word = tb_path[i]
+        if have == p or (c != "" and tree_base(c) == base) { give back tab_of(p) }
+    }
+    give back 0 - 1
+}
+
+-- Results from another folder (or none) are dropped when the folder changes.
+task forget_search() -> void {
+    sr_clear()
+    sr_finish()
+    ap_w[13] = ""
+    ap_w[16] = ""
+    ap[64] = 0
+}
+
+task search_type(text: word) -> void {
+    pilot mut t = text
+    if t.contains("\n") { t = t.split("\n")[0] }
+    t = t.replace("\r", "")
+    if ap[12] == 7 { ap_w[12] = ap_w[12] + t } else { ap_w[11] = ap_w[11] + t }
+}
+
+-- Keys while a search view field has focus: Enter searches (or, in the
+-- replace field, asks to replace in every file), Tab switches fields, Esc
+-- goes back to the editor. Keys that would edit the file are kept here.
+task search_key(key: int) -> bool {
+    if not search_has_focus() { give back false }
+    pilot c = ctrl()
+    if alt() and (key == 3 or key == 18) {
+        if key == 3 { ap[65] = 1 - ap[65] } else { ap[66] = 1 - ap[66] }
+        if ap_w[13] != "" { run_search() }
+        give back true
+    }
+    if key == K_ENTER {
+        if ap[12] == 7 { ask_replace_in_files() } else { run_search() }
+        give back true
+    }
+    if key == K_ESCAPE {
+        ap[12] = 0
+        give back true
+    }
+    if key == K_TAB {
+        if ap[12] == 6 { ap[12] = 7 } else { ap[12] = 6 }
+        give back true
+    }
+    if key == K_BACKSPACE {
+        pilot mut t = ap_w[11]
+        if ap[12] == 7 { t = ap_w[12] }
+        if t != "" {
+            pilot mut cut = t.length() - 1
+            repeat while cut > 0 and t.byte_at(cut) >= 128 and t.byte_at(cut) < 192 { cut -= 1 }
+            if c { cut = 0 }
+            if ap[12] == 7 { ap_w[12] = t.substring(0, cut) } else { ap_w[11] = t.substring(0, cut) }
+        }
+        give back true
+    }
+    if c and (key == 24 or key == 3) {
+        pilot mut t2 = ap_w[11]
+        if ap[12] == 7 { t2 = ap_w[12] }
+        clip_set(t2)
+        if key == 24 {
+            if ap[12] == 7 { ap_w[12] = "" } else { ap_w[11] = "" }
+        }
+        give back true
+    }
+    if c and key == 1 { give back true }
+    if c and key == 22 {
+        request_paste()
+        give back true
+    }
+    give back key == K_DELETE or key == K_LEFT or key == K_RIGHT or key == K_HOME or key == K_END or key == K_UP or key == K_DOWN or key == K_PAGE_UP or key == K_PAGE_DOWN or (not c and key > 0 and key < 37)
+}
+
+-- One input box of the search view.
+task search_box(x: int, y: int, w: int, text: word, hint: word, focused: bool, keep_right: int) -> void {
+    pilot mut edge = C_BORDER
+    if focused { edge = C_ACCENT }
+    sumi_rect(x - 1, y - 1, w + 2, SR_BOX_H + 2, 4, edge, 255)
+    sumi_rect(x, y, w, SR_BOX_H, 4, C_EDITOR, 255)
+    sumi_clip(x + 4, y, w - 8 - keep_right, SR_BOX_H)
+    if text == "" { sumi_text_snapped(x + 8, y + 19, hint, 13, 0, C_FAINT, 255) }
+    else { sumi_text_snapped(x + 8, y + 19, text, 13, 0, C_TEXT, 255) }
+    if focused { sumi_rect(x + 8 + sumi_text_width(text, 13, 0), y + 6, 2, SR_BOX_H - 12, 0, C_ACCENT, 255) }
+    sumi_unclip()
+}
+
+task paint_search() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "SEARCH", 11, 2, C_DIM, 255)
+    if not folder_open() {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a folder to search its files.", 13, 0, C_DIM, 255)
+        give back
+    }
+    pilot bw = sw - 32
+    search_box(x0 + 16, SR_BOX_Y, bw, ap_w[11], "Search (Enter)", ap[12] == 6, 2 * SR_TOGGLE_W + 6)
+    pilot case_x = x0 + 16 + bw - 2 * SR_TOGGLE_W - 4
+    pilot rx_x = x0 + 16 + bw - SR_TOGGLE_W - 2
+    search_toggle(case_x, "Aa", ap[65] == 1)
+    search_toggle(rx_x, ".*", ap[66] == 1)
+    search_box(x0 + 16, SR_BOX_Y + SR_BOX_H + 8, bw, ap_w[12], "Replace (Enter: in all files)", ap[12] == 7, 0)
+    pilot mut summary = ""
+    if ap_w[13] != "" {
+        pilot n = sr_hit_count()
+        if n == 0 { summary = "No results." }
+        else {
+            summary = word_from_int(n) + " result"
+            if n != 1 { summary = summary + "s" }
+            summary = summary + " in " + word_from_int(sr_file_count()) + " file"
+            if sr_file_count() != 1 { summary = summary + "s" }
+            if sr_cut_short() { summary = summary + " (stopped at the limit)" }
+        }
+    } else if ap_w[11] != "" {
+        summary = "Press Enter to search."
+    }
+    if ap_w[14] != "" and ap_w[13] != "" { summary = "Regex: " + ap_w[14] }
+    -- the option under the mouse says what it is
+    if ap[21] >= SR_BOX_Y and ap[21] < SR_BOX_Y + SR_BOX_H {
+        if ap[20] >= case_x and ap[20] < case_x + SR_TOGGLE_W { summary = "Match Case   Alt+C" }
+        if ap[20] >= rx_x and ap[20] < rx_x + SR_TOGGLE_W { summary = "Use Regular Expression   Alt+R" }
+    }
+    sumi_text_snapped(x0 + 16, SR_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
+    sumi_clip(x0, SR_LIST_Y, sw - 1, h - SR_LIST_Y)
+    pilot mut row = ap[64] / ROW_H
+    repeat while row < sr_row_count() {
+        pilot y = SR_LIST_Y + row * ROW_H - ap[64]
+        if y > h { break }
+        pilot r = sr_row(row)
+        if ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= SR_LIST_Y {
+            sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
+        }
+        if r < 0 {
+            pilot first = 0 - r - 1
+            pilot p = sr_hit_path(first)
+            pilot name = tree_base(p)
+            sumi_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
+            sumi_text_snapped(x0 + 30, y + 16, name, 13, 0, C_TEXT, 255)
+            -- the folder from the project root, "" for files at the top
+            pilot mut rel = p
+            pilot root = tree_root()
+            if rel.starts_with(root) { rel = rel.substring(root.length(), rel.length() - root.length()) }
+            repeat while rel.starts_with("/") or rel.starts_with("\\") { rel = rel.substring(1, rel.length() - 1) }
+            pilot mut where_at = dir_of(rel)
+            if where_at == "." { where_at = "" }
+            sumi_text_snapped(x0 + 38 + sumi_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
+            pilot count = word_from_int(sr_hits_in(first))
+            pilot cw = sumi_text_width(count, 11, 0) + 10
+            sumi_rect(x0 + sw - 14 - cw, y + 5, cw, 15, 7, C_BORDER, 255)
+            sumi_text_snapped(x0 + sw - 9 - cw, y + 16, count, 11, 0, C_TEXT, 255)
+        } else {
+            pilot line = sr_hit_text(r)
+            pilot ws = sh_leading_ws(line).length()
+            pilot shown = line.substring(ws, line.length() - ws)
+            pilot col = sr_hit_col(r) - ws
+            pilot qlen = sr_hit_len(r)
+            pilot tx = x0 + 36
+            if col >= 0 and col + qlen <= shown.length() {
+                pilot before = shown.substring(0, col)
+                pilot hit = shown.substring(col, qlen)
+                pilot bx = tx + sumi_text_width(before, 12, 0)
+                sumi_rect(bx - 1, y + 4, sumi_text_width(hit, 12, 0) + 2, ROW_H - 8, 2, C_FOUND, 255)
+            }
+            sumi_text_snapped(tx, y + 16, shown, 12, 0, 0xBFC3D9, 255)
+        }
+        row += 1
+    }
+    sumi_unclip()
+}
+
+-- A click in the search view: a field takes focus, a row opens its hit
+-- (a file row opens the file's first hit).
+task press_search(x: int, y: int) -> void {
+    if not folder_open() { give back }
+    if y >= SR_BOX_Y and y < SR_BOX_Y + SR_BOX_H {
+        pilot right = ACT_W + 16 + side_w() - 32
+        if x >= right - 2 * SR_TOGGLE_W - 4 and x < right - SR_TOGGLE_W - 4 {
+            ap[65] = 1 - ap[65]
+            if ap_w[13] != "" { run_search() }
+        } else if x >= right - SR_TOGGLE_W - 2 and x < right - 2 {
+            ap[66] = 1 - ap[66]
+            if ap_w[13] != "" { run_search() }
+        } else { ap[12] = 6 }
+        give back
+    }
+    if y >= SR_BOX_Y + SR_BOX_H + 8 and y < SR_BOX_Y + 2 * SR_BOX_H + 8 {
+        ap[12] = 7
+        give back
+    }
+    if y < SR_LIST_Y { give back }
+    pilot row = (y - SR_LIST_Y + ap[64]) / ROW_H
+    if row < 0 or row >= sr_row_count() { give back }
+    pilot r = sr_row(row)
+    if r < 0 { open_hit(0 - r - 1) } else { open_hit(r) }
+}
+
+-- Opens a hit's file and selects the match (when the line still has it).
+task open_hit(i: int) -> void {
+    if not sortie_open_file(sr_hit_path(i)) { give back }
+    pilot line = sr_hit_line(i)
+    pilot col = sr_hit_col(i)
+    pilot qlen = sr_hit_len(i)
+    ap[12] = 0
+    if line >= sh_line_count() { give back }
+    sh_break_group()
+    if col + qlen <= sh_line(line).length() {
+        sh_set_cursor(line, col, false)
+        sh_set_cursor(line, col + qlen, true)
+    } else {
+        sh_set_cursor(line, 0, false)
+    }
+    center_on(line)
+    touched()
+}
+
+task ask_replace_in_files() -> void {
+    if ap_w[11] != ap_w[13] or ap_w[13] == "" or ap_w[16] != tree_root() { run_search() }
+    pilot n = sr_hit_count()
+    if n == 0 {
+        status("Nothing to replace: no results for " + ap_w[11])
+        give back
+    }
+    -- the list stops at the limit: a confirm from it would undercount
+    if sr_cut_short() {
+        status("More than " + word_from_int(sr_max_hits()) + " matches: too many to replace in one go. Narrow the search first.")
+        give back
+    }
+    pilot mut files = word_from_int(sr_file_count()) + " file"
+    if sr_file_count() != 1 { files = files + "s" }
+    pilot mut what = "\"" + ap_w[13] + "\""
+    if sr_regex() { what = "/" + ap_w[13] + "/" }
+    ask_box(ASK_REPLACE_FILES, "", "Replace " + word_from_int(n) + " match(es) of " + what + " in " + files + " with \"" + ap_w[12] + "\"?")
+}
+
+-- Replaces the searched query in every file with results. Open files
+-- change in the editor (one undo step each, left unsaved); the rest are
+-- written on disk.
+task replace_in_files() -> void {
+    pilot q = ap_w[13]
+    if q == "" { give back }
+    if ap_w[16] != tree_root() or sr_cut_short() {
+        status("The search results are out of date; search again before replacing.")
+        give back
+    }
+    pilot repl = ap_w[12]
+    pilot fold = search_fold(q)
+    -- open files that changed on disk and have no unsaved edits reload
+    -- first, so no edit lands on an old copy
+    ap[67] = 0
+    watch_disk()
+    pilot mut paths: List<word> = []
+    pilot mut firsts: List<int> = []
+    for each i in 0..sr_hit_count() {
+        pilot p = sr_hit_path(i)
+        if paths.length() == 0 or paths[paths.length() - 1] != p {
+            paths.push(p)
+            firsts.push(i)
+        }
+    }
+    pilot back = ap[1]
+    pilot mut total = 0
+    pilot mut files = 0
+    pilot mut open_changed = 0
+    pilot mut failed = 0
+    pilot mut moved = 0
+    for each k in 0..paths.length() {
+        pilot p: word = paths[k]
+        pilot t = tab_of(p)
+        if t >= 0 {
+            activate(t)
+            -- only the matches that were confirmed: text that changed since
+            -- the search is left alone
+            if not sr_still_same(firsts[k], sh_text(), q, fold) { moved += 1 }
+            else {
+                pilot mut n = 0
+                if sr_regex() { n = buffer_replace_regex(repl) } else { n = buffer_replace_all(q, repl, fold) }
+                if n > 0 {
+                    total += n
+                    files += 1
+                    open_changed += 1
+                }
+            }
+        } else {
+            pilot rd = fs::read_ticket(p)
+            pilot mut text = ""
+            pilot was_read = fs::result_ok(rd)
+            if was_read { text = fs::result_word(rd) }
+            fs::result_release(rd)
+            if not was_read { failed += 1 }
+            else if not sr_still_same(firsts[k], text, q, fold) { moved += 1 }
+            else {
+                pilot changed = sr_replace_in(text, q, repl, fold)
+                pilot n2 = sr_replaced()
+                if n2 > 0 {
+                    pilot wr = fs::write_checked(p, changed)
+                    if fs::result_ok(wr) {
+                        total += n2
+                        files += 1
+                    } else { failed += 1 }
+                    fs::result_release(wr)
+                }
+            }
+        }
+    }
+    if back >= 0 and back < tb_path.length() { activate(back) }
+    pilot mut msg = "Replaced " + word_from_int(total) + " match(es) in " + word_from_int(files) + " file(s)"
+    if open_changed > 0 { msg = msg + "; " + word_from_int(open_changed) + " open file(s) changed in the editor, not saved yet" }
+    if moved > 0 { msg = msg + "; " + word_from_int(moved) + " file(s) changed since the search were left alone (search again)" }
+    if failed > 0 { msg = msg + "; " + word_from_int(failed) + " file(s) couldn't be read or written" }
+    status(msg)
+    run_search()
+    after_files_changed("")
+    touched()
 }
 
 -- ── completion, hover, go to definition ─────────────────────────────────
@@ -2941,6 +3986,7 @@ fixed pilot NAME_OPEN_FILE = 5
 fixed pilot ASK_TRASH = 1
 fixed pilot ASK_DELETE = 2
 fixed pilot ASK_OVERWRITE = 3
+fixed pilot ASK_REPLACE_FILES = 4
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -2967,13 +4013,13 @@ task menu_items(m: int) -> List<word> {
         give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "exit|Exit|"]
     }
     if m == 2 {
-        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D"]
+        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
     }
     if m == 4 {
-        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_def|Go to Definition|F12", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
+        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
         give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
@@ -2996,7 +4042,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "select_all" or act == "dup_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -3200,7 +4246,9 @@ task menu_pick(row: int) -> void {
 -- when the menus took the key.
 task menu_key(key: int) -> bool {
     if ap[49] == 0 {
-        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 {
+        -- in a search view field, Alt+C / Alt+R toggle its options instead
+        pilot search_option = search_has_focus() and (key == 3 or key == 18)
+        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 and not search_option {
             pilot letters = "fevgrth"
             pilot letter = char_to_word(96 + key)
             for each m in 0..MENU_COUNT {
@@ -3442,6 +4490,7 @@ task save_to(path: word) -> bool {
     tb_path[a] = path
     tb_name[a] = tree_base(path)
     tb_canon[a] = canon(path)
+    tb_stamp[a] = disk_stamp(tb_canon[a])
     sh_mark_saved()
     tb_dirty[a] = 0
     sh_break_group()
@@ -3470,6 +4519,7 @@ task new_text_file() -> void {
     tb_dirty.push(0)
     if hq_windows() { tb_crlf.push(1) } else { tb_crlf.push(0) }
     tb_canon.push("")
+    tb_stamp.push("")
     sh_load("", id)
     ap[1] = tb_path.length() - 1
     ap[4] = 0
@@ -3732,6 +4782,7 @@ task do_action(act: word) -> void {
     else if act == "copy" { pilot c2 = key_command(3) }
     else if act == "paste" { request_paste() }
     else if act == "find" { pl_open(PL_FIND) }
+    else if act == "replace" { open_replace() }
     else if act == "find_next" {
         ap[35] = PL_FIND
         ap[43] = ap[43] + 1
@@ -3744,6 +4795,23 @@ task do_action(act: word) -> void {
     }
     else if act == "dup_line" {
         sh_duplicate_line()
+        touched()
+    }
+    else if act == "toggle_comment" { comment_lines(0) }
+    else if act == "move_up" {
+        sh_move_lines(true)
+        touched()
+    }
+    else if act == "move_down" {
+        sh_move_lines(false)
+        touched()
+    }
+    else if act == "copy_down" {
+        sh_copy_lines(false)
+        touched()
+    }
+    else if act == "delete_line" {
+        sh_delete_lines()
         touched()
     }
     else if act == "explorer" { act_press(ACT_EXPLORER) }
@@ -3759,8 +4827,12 @@ task do_action(act: word) -> void {
     else if act == "terminal" { term_open() }
     else if act == "stop_terminal" { hq_term_stop() }
     else if act == "goto_file" { pl_open(PL_FILES) }
+    else if act == "goto_symbol" { pl_open(PL_SYMBOL) }
+    else if act == "goto_wsymbol" { pl_open(PL_WSYMBOL) }
     else if act == "goto_line" { pl_open(PL_LINE) }
     else if act == "goto_def" { goto_definition() }
+    else if act == "next_problem" { next_problem(true) }
+    else if act == "prev_problem" { next_problem(false) }
     else if act == "next_tab" {
         pilot n = tb_path.length()
         if n > 1 { activate((ap[1] + 1) % n) }
@@ -3854,6 +4926,7 @@ task close_folder() -> void {
         status(why + ", so the folder stays open.")
         give back
     }
+    save_session()
     -- Save All skips untitled files: keep those with changes open (a close
     -- warning from earlier must not count as yes here)
     ap[22] = 0 - 1
@@ -3867,6 +4940,7 @@ task close_folder() -> void {
     }
     if kept > 0 { status(word_from_int(kept) + " unsaved untitled file(s) stay open.") }
     tree_set_root("")
+    forget_search()
     scout_index("")
     -- the closed project's definitions go; FREAK's std stays
     index_symbols()
@@ -4041,6 +5115,8 @@ task ask_accept() -> void {
         pilot kept = tabs_gone(target, target_canon)
         if why != "" { status(why) } else { deleted_status(tree_base(target), kept) }
         after_files_changed("")
+    } else if kind == ASK_REPLACE_FILES {
+        replace_in_files()
     } else if kind == ASK_OVERWRITE {
         -- nothing written: give the typed path back to fix
         if not save_to(target) {
@@ -4120,7 +5196,9 @@ task file_key(key: int) -> bool {
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
             else if key == 6 { do_action("close_folder") }
-            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S or Ctrl+K F).") }
+            else if key == 3 { comment_lines(1) }
+            else if key == 21 { comment_lines(2) }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C or Ctrl+K Ctrl+U).") }
             give back true
         }
     }
@@ -4170,7 +5248,10 @@ task sortie_open_root(root: word) -> void {
 }
 
 task sortie_frame(p: Cockpit) -> bool {
-    if sumi_landed(p) or ap[60] == 1 { give back false }
+    if sumi_landed(p) or ap[60] == 1 {
+        save_session()
+        give back false
+    }
     pilot t0 = time::monotonic_ns()
     pilot window = sumi_window()
     ap[24] = ui::get_width(window)
@@ -4190,7 +5271,9 @@ task sortie_frame(p: Cockpit) -> bool {
     -- clicks test against the panel height this frame paints (the window
     -- may have just shrunk)
     if ap[30] == 1 { settle_panel() }
+    watch_disk()
     handle_events()
+    watch_session()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
@@ -4271,5 +5354,6 @@ task sortie_begin(target: word) -> void {
     index_symbols()
     load_recent()
     if file != "" { pilot opened = sortie_open_file(file) }
+    else if root != "" { restore_session(tree_root()) }
     ap_cockpit.push(p)
 }

@@ -37,10 +37,16 @@ Run and errors
 Finding your way
   Ctrl+K Ctrl+O        open a folder (system folder picker)
   Ctrl+O               open a file          Ctrl+R  open a recent folder
+                       (a folder reopens the files it had open last time)
   Ctrl+P               go to a file in the project
   Ctrl+F               find in the file; Enter / F3 next, Shift for previous
+  Ctrl+Shift+F         search in files (Ctrl+Shift+H with replace); Alt+C
+                       match case, Alt+R regex; .gitignore'd files are skipped
   Ctrl+G               go to a line
+  Ctrl+Shift+O         go to a task, shape or pilot in the file (Ctrl+T: the folder)
   F12 / Ctrl+click     go to where a name is defined
+  F8 / Shift+F8        next / previous problem
+  Click a file:line    in the output or terminal panel to open it there
   Rest the mouse on a name to see its signature and docs. Completion pops
   up as you type: Up/Down, then Enter or Tab; Esc closes it.
 
@@ -61,6 +67,11 @@ Editing
   Ctrl+A select all    Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
                        (the Windows clipboard)
   Ctrl+D duplicate line
+  Alt+Up / Alt+Down    move lines; Shift+Alt+Up / Down copies them
+  Ctrl+Shift+K         delete lines
+  Ctrl+Enter           new line below (Ctrl+Shift+Enter above)
+  Ctrl+/               toggle comments (Ctrl+K Ctrl+C / Ctrl+K Ctrl+U also work)
+  Ctrl+H               replace in the file; Ctrl+Enter replaces every match
   Tab / Shift+Tab      indent / outdent
   Ctrl+Left/Right      word jumps; Shift adds to the selection
   Home / End / PgUp / PgDn, Ctrl+Home / Ctrl+End
