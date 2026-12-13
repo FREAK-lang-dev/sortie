@@ -26,7 +26,11 @@ task scout_index(root: word) -> void {
     -- no folder open: nothing to index
     if root == "" { give back }
     pilot mark = fg_ig_mark()
-    scout_walk(root, "", 0)
+    -- tree_join drops a "." folder ("." + "build" is "build") but a
+    -- .gitignore scope keeps it ("./"): walk "./" so both spell paths alike
+    pilot mut base = root
+    if base == "." { base = "./" }
+    scout_walk(base, "", 0)
     fg_ig_restore(mark)
 }
 
