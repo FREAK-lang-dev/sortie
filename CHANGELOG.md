@@ -20,6 +20,8 @@ Search
 
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.
+- Locations like `src/a.fk:12:3` in the output and terminal panels are
+  underlined; click one to open the file at that line.
 
 ## 0.1.0 Developer Preview
 

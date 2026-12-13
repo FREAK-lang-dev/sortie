@@ -44,6 +44,7 @@ Finding your way
   Ctrl+G               go to a line
   F12 / Ctrl+click     go to where a name is defined
   F8 / Shift+F8        next / previous problem
+  Click a file:line    in the output or terminal panel to open it there
   Rest the mouse on a name to see its signature and docs. Completion pops
   up as you type: Up/Down, then Enter or Tab; Esc closes it.
 
