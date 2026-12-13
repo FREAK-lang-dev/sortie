@@ -4033,7 +4033,12 @@ task ask_accept() -> void {
         if why != "" { status(why) } else { deleted_status(tree_base(target), kept) }
         after_files_changed("")
     } else if kind == ASK_OVERWRITE {
-        pilot saved = save_to(target)
+        -- nothing written: give the typed path back to fix
+        if not save_to(target) {
+            pilot why = ap_w[1]
+            name_box(NAME_SAVE_AS, "", target)
+            status(why)
+        }
     }
 }
 
