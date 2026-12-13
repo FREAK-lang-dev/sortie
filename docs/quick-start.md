@@ -63,6 +63,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+G go to line | same |
 | F12 go to definition | same, or Ctrl+click |
+| F8 next problem, Shift+F8 previous | same |
 | Ctrl+Space completion | shows up as you type |
 | Ctrl+J panel | same |
 | Ctrl+` terminal | Ctrl+Shift+J |

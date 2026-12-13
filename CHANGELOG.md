@@ -18,6 +18,9 @@ Search
   engine with exact match highlights.
 - Files that .gitignore leaves out are skipped by search and Go to file.
 
+Problems
+- F8 / Shift+F8 jump to the next / previous problem, across files.
+
 ## 0.1.0 Developer Preview
 
 The first release of Sortie, the FREAK IDE written in FREAK. Native on
