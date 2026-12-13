@@ -4431,7 +4431,8 @@ task right_press(x: int, y: int) -> void {
     if ap[35] > 0 and ap[35] != PL_FIND { pl_close() }
     if y < MB_H or y >= ap[25] - STATUS_H or x < ACT_W { give back }
     if ap[16] == 1 and x < ed_x() {
-        if not folder_open() { give back }
+        -- the Search view has no file menu: its rows are hits, not tree rows
+        if not folder_open() or ap[63] == 1 { give back }
         ap[12] = 1
         pilot row = (y - TREE_Y + ap[3]) / ROW_H
         if y >= TREE_Y and row >= 0 and row < tree_count() {
