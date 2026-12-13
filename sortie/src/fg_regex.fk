@@ -1,5 +1,5 @@
--- Vendored from FreakGrep (FREAK-lang-dev/freakgrep) src/regex.fk at d04fcf2
--- (FreakGrep PR #1: match positions + ignore case). Keep it identical to
+-- Vendored from FreakGrep (FREAK-lang-dev/freakgrep) src/regex.fk at 90116d2
+-- (FreakGrep PR #1 match positions + ignore case, PR #2 decode once). Keep it identical to
 -- upstream: change it there, then copy it here.
 
 -- Native case-sensitive Thompson NFA, no external regex engine.
@@ -614,26 +614,49 @@ task fg_rx_fixed_at(line: word, from: int) -> int {
     give back -1
 }
 
--- The end (byte) of the longest match that starts at byte s, -1 if none.
-task fg_rx_end_at(line: word, s: int) -> int {
+-- A line decoded once for fg_rx_find_loaded: its characters (invalid
+-- bytes decode one at a time, as fg_rx_match reads them) and the byte each
+-- starts at, plus the line's length at the end.
+pilot mut fg_rx_line = ""
+pilot mut fg_rx_units: List<int> = []
+pilot mut fg_rx_starts: List<int> = [0]
+
+-- Decodes a line for fg_rx_find_loaded. Finding every match of a line
+-- this way decodes it once instead of once per match.
+task fg_rx_load(line: word) -> void {
+    fg_rx_line = line
+    -- plain text is searched byte by byte: nothing to decode
+    if fg_rx_fixed { give back }
+    fg_rx_units.clear()
+    fg_rx_starts.clear()
     pilot buf = ByteBuffer::new()
     buf.write_word(line)
+    pilot mut pos = buf.position()
+    pilot mut scalar = fg_rx_scalar(buf)
+    repeat while scalar >= 0 {
+        fg_rx_units.push(scalar)
+        fg_rx_starts.push(pos)
+        pos = buf.position()
+        scalar = fg_rx_scalar(buf)
+    }
+    fg_rx_starts.push(pos)
+    buf.release()
+}
+
+-- The end (byte) of the longest match that starts at character k of the
+-- loaded line, -1 if none.
+task fg_rx_run_at(k: int) -> int {
+    pilot count = fg_rx_units.length()
     pilot states = fg_rx_ops.length()
     pilot slots = states * 2
     for each i in 0..slots { fg_rx_marks[i] = 0 }
     pilot mut generation = 1
+    pilot mut at = k
     pilot mut previous = -1
-    pilot mut pos = buf.position()
-    pilot mut scalar = fg_rx_scalar(buf)
-    repeat while pos < s and scalar >= 0 {
-        previous = scalar
-        pos = buf.position()
-        scalar = fg_rx_scalar(buf)
-    }
-    if pos != s {
-        buf.release()
-        give back -1
-    }
+    if at > 0 { previous = fg_rx_units[at - 1] }
+    pilot mut scalar = -1
+    if at < count { scalar = fg_rx_units[at] }
+    pilot mut pos = fg_rx_starts[at]
     pilot mut best = -1
     pilot mut offset = 0
     pilot mut tail = fg_rx_enqueue(0, 0, fg_rx_entry, generation)
@@ -662,40 +685,77 @@ task fg_rx_end_at(line: word, s: int) -> int {
         }
         if scalar < 0 or next_tail == 0 { break }
         previous = scalar
-        pos = buf.position()
-        scalar = fg_rx_scalar(buf)
+        at += 1
+        pos = fg_rx_starts[at]
+        scalar = -1
+        if at < count { scalar = fg_rx_units[at] }
         generation += 1
         offset = next_offset
         tail = next_tail
     }
-    buf.release()
     give back best
+}
+
+-- The end (byte) of the longest match that starts at byte s, -1 if none
+-- (or if no character starts at s).
+task fg_rx_end_at(line: word, s: int) -> int {
+    fg_rx_load(line)
+    pilot k = fg_rx_unit_from(s)
+    if fg_rx_starts[k] != s { give back -1 }
+    give back fg_rx_run_at(k)
+}
+
+-- The first character of the loaded line starting at or after byte from
+-- (the count of characters when none does).
+task fg_rx_unit_from(from: int) -> int {
+    pilot mut lo = 0
+    pilot mut hi = fg_rx_starts.length() - 1
+    repeat while lo < hi {
+        pilot mid = (lo + hi) / 2
+        if fg_rx_starts[mid] < from { lo = mid + 1 } else { hi = mid }
+    }
+    give back lo
 }
 
 -- The leftmost non-empty match in line at or after byte from: its start,
 -- with fg_rx_found_end() its end. -1 when there is none.
 task fg_rx_find(line: word, from: int) -> int {
     if fg_rx_fixed {
-        if fg_rx_literal == "" { give back -1 }
-        pilot at = fg_rx_fixed_at(line, from)
-        if at >= 0 { fg_rx_found = at + fg_rx_literal.byte_length() }
-        give back at
+        -- plain text needs no decoding; fg_rx_find_loaded still searches this line
+        fg_rx_line = line
+        give back fg_rx_find_plain(line, from)
     }
+    fg_rx_load(line)
+    give back fg_rx_find_loaded(from)
+}
+
+task fg_rx_find_plain(line: word, from: int) -> int {
+    if fg_rx_literal == "" { give back -1 }
+    pilot at = fg_rx_fixed_at(line, from)
+    if at >= 0 { fg_rx_found = at + fg_rx_literal.byte_length() }
+    give back at
+}
+
+-- fg_rx_find on the line fg_rx_load decoded last: call fg_rx_load once,
+-- then this with from = 0, then from = fg_rx_found_end() for each next match.
+task fg_rx_find_loaded(from: int) -> int {
+    if fg_rx_fixed { give back fg_rx_find_plain(fg_rx_line, from) }
     if fg_rx_entry < 0 { give back -1 }
-    if from == 0 and not fg_rx_match(line) { give back -1 }
-    pilot n = line.byte_length()
-    pilot mut s = from
-    repeat while s < n {
-        pilot b = line.byte_at(s)
+    if from == 0 and not fg_rx_match(fg_rx_line) { give back -1 }
+    pilot count = fg_rx_units.length()
+    pilot mut k = fg_rx_unit_from(from)
+    repeat while k < count {
+        pilot s = fg_rx_starts[k]
+        pilot b = fg_rx_line.byte_at(s)
         -- starts only where a character starts
         if b < 128 or b >= 192 {
-            pilot e = fg_rx_end_at(line, s)
+            pilot e = fg_rx_run_at(k)
             if e > s {
                 fg_rx_found = e
                 give back s
             }
         }
-        s += 1
+        k += 1
     }
     give back -1
 }
