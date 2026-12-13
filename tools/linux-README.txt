@@ -29,7 +29,9 @@ Run and errors
   Program input        type in the line under the output and press Enter;
                        it goes to the running program's stdin
   Ctrl+Shift+J         terminal tab: a shell on a pipe (no full-screen
-                       programs); Ctrl+C stops the command, Ctrl+L clears
+                       programs); Ctrl+L clears. Ctrl+C stops the whole
+                       shell; the next command starts a fresh one in the
+                       project folder, so a cd is forgotten
 
 Finding your way
   Ctrl+O               open a folder (type or paste a path; recent ones listed)
