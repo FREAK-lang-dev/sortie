@@ -702,7 +702,9 @@ task sh_delete_lines() -> void {
 task sh_open_line(above: bool) -> void {
     pilot l = sh_cur[0]
     pilot line: word = sh_lines[l]
-    pilot indent = sh_leading_ws(line)
+    pilot mut indent = sh_leading_ws(line)
+    -- below a line that opens a block, one indent step more (like Enter)
+    if not above and line.trim().ends_with("{") { indent = indent + " ".repeated(SH_TAB) }
     sh_break_group()
     if above {
         sh_raw_insert(l, 0, indent + "\n")
