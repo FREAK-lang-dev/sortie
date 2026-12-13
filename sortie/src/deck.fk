@@ -196,7 +196,12 @@ task deck_poll() -> bool {
     pilot out = process::command_stdout_bytes(t)
     pilot raw = out.to_word()
     out.release()
-    dk_w[0] = raw.replace("\r", "").replace("\n", "").trim()
+    -- drop only the line end the helper adds (the Windows picker adds
+    -- none); a path may begin or end with a space
+    pilot mut picked = raw
+    if picked.ends_with("\n") { picked = picked.substring(0, picked.length() - 1) }
+    if picked.ends_with("\r") { picked = picked.substring(0, picked.length() - 1) }
+    dk_w[0] = picked
     pilot st = process::command_status(t)
     dk[3] = process::command_exit_code(t)
     if st == 3 or st == 8 { dk_w[2] = "couldn't start the helper: " + process::command_error(t) }
@@ -357,6 +362,9 @@ task deck_move(from: word, to: word) -> word {
                 if fs::result_ok(t2) { out = "" }
                 else {
                     pilot back = fs::rename_new_checked(tmp, from)
+                    if not fs::result_ok(back) {
+                        out = out + "; it is left at " + tmp
+                    }
                     fs::result_release(back)
                 }
                 fs::result_release(t2)
@@ -389,7 +397,11 @@ task deck_copy(from: word, to: word) -> word {
         fs::result_release(w)
         give back out
     }
-    if kind != 2 { give back "" }
+    -- a link is skipped; anything else that isn't a file or folder (or
+    -- vanished, or can't be read) stops the copy instead of passing quietly
+    if kind == 3 { give back "" }
+    if kind == 0 { give back "couldn't copy " + from + ": it is gone or can't be read" }
+    if kind != 2 { give back "couldn't copy " + from + ": not a file or folder" }
     pilot made = deck_make_dirs(to)
     if made != "" { give back made }
     pilot t = fs::list_dir_checked(from)

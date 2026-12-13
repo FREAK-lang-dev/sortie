@@ -62,6 +62,7 @@ task t2() -> void {
     pilot r = fs::read_ticket(copied)
     test_assert_word("with the same text", "say \"hi\"\n", fs::result_word(r))
     fs::result_release(r)
+    test_assert("copying something gone is an error, not a quiet success", deck_copy(deck_path(root, "no-such-thing"), deck_path(root, "nothing copy")) != "")
     test_assert("a folder can't be copied into itself", deck_copy(copy_dir, deck_path(root, "docs copy/x")) != "")
 
     test_assert_word("delete a whole folder", "", deck_delete(deck_path(root, "src")))
