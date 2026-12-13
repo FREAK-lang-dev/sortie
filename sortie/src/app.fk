@@ -10,7 +10,7 @@ use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
-use self::deck::{deck_ask, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -3676,7 +3676,7 @@ task paste_files() -> void {
         }
         tabs_moved(src, src_canon, dest)
         ap_w[9] = ""
-        status("Moved " + name + " to " + rel_path(dir))
+        status(with_warning("Moved " + name + " to " + rel_path(dir)))
         after_files_changed(dest)
         give back
     }
@@ -3993,7 +3993,7 @@ task name_accept() -> void {
         }
         pl_close()
         tabs_moved(target, target_canon, dest)
-        status("Renamed to " + text)
+        status(with_warning("Renamed to " + text))
         after_files_changed(dest)
         give back
     }
@@ -4006,7 +4006,16 @@ task name_accept() -> void {
     }
     pl_close()
     after_files_changed(path)
-    if kind == NAME_FILE { pilot opened = sortie_open_file(path) }
+    if kind == NAME_FILE {
+        pilot opened = sortie_open_file(path)
+        if deck_warning() != "" { status(with_warning("Made " + tree_base(path))) }
+    }
+}
+
+-- A done message plus the deck's warning, if the change wasn't synced.
+task with_warning(msg: word) -> word {
+    if deck_warning() == "" { give back msg }
+    give back msg + ", but " + deck_warning() + "."
 }
 
 -- Enter in the yes/no box.

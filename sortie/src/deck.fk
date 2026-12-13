@@ -309,14 +309,27 @@ task deck_make_dirs(dir: word) -> word {
 
 -- ── making, renaming, copying, deleting ─────────────────────────────────
 
+-- Set when the last new file or move took place but its folder couldn't be
+-- synced after (the change is there, it may not survive a crash yet).
+pilot mut dk_warn: List<word> = [""]
+
+task deck_warning() -> word { give back dk_warn[0] }
+
+task deck_unsynced(t: int) -> bool {
+    if fs::result_ok(t) or not fs::result_completed(t) { give back false }
+    dk_warn[0] = "its folder couldn't be synced (" + fs::result_error(t) + ")"
+    give back true
+}
+
 -- A new empty file (folders on the way are made). Gives back "" or why not.
 task deck_new_file(path: word) -> word {
     if tree_kind_of(path) != 0 { give back tree_base(path) + " already exists." }
     pilot why = deck_make_dirs(deck_parent(path))
     if why != "" { give back why }
+    dk_warn[0] = ""
     pilot t = fs::exclusive_create(path, "")
     pilot mut out = ""
-    if not fs::result_ok(t) { out = "couldn't make " + path + ": " + fs::result_error(t) }
+    if not fs::result_ok(t) and not deck_unsynced(t) { out = "couldn't make " + path + ": " + fs::result_error(t) }
     fs::result_release(t)
     give back out
 }
@@ -347,9 +360,10 @@ task deck_move(from: word, to: word) -> word {
     if tree_kind_of(to) != 0 and not same_but_case { give back tree_base(to) + " already exists there." }
     pilot why = deck_make_dirs(deck_parent(to))
     if why != "" { give back why }
+    dk_warn[0] = ""
     pilot t = fs::rename_new_checked(from, to)
     pilot mut out = ""
-    if not fs::result_ok(t) {
+    if not fs::result_ok(t) and not deck_unsynced(t) {
         out = "couldn't move " + tree_base(from) + ": " + fs::result_error(t)
         -- rename_new can't replace, so a case-only rename on a case-blind
         -- disk goes through a temporary name
