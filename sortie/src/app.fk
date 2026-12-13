@@ -10,7 +10,7 @@ use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
 use self::radar::{radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -93,14 +93,16 @@ task iro_color(kind: int) -> int {
 --  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
 --  last warned about unsaved changes, 62 the find bar shows its replace row,
---  63 sidebar view (0 explorer, 1 search), 64 search results scroll px]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+--  63 sidebar view (0 explorer, 1 search), 64 search results scroll px,
+--  65 search matches case (Alt+C), 66 search uses a regex (Alt+R)]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
 --  explorer clipboard's path, the replace text, the search view's query,
---  its replace text, the query its results are for]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  its replace text, the query its results are for, why that regex isn't
+--  valid ("" when it is)]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -2285,6 +2287,27 @@ task replace_all() -> void {
 
 -- Replaces every match of q in the active buffer as one undo step; gives
 -- back how many it replaced.
+-- Replaces every match of the search view's regex in the file (one undo
+-- step).
+task buffer_replace_regex(repl: word) -> int {
+    pilot mut count = 0
+    sh_break_group()
+    pilot mut i = sh_line_count() - 1
+    repeat while i >= 0 {
+        pilot spans = sr_spans(sh_line(i))
+        pilot mut k = spans.length() - 2
+        repeat while k >= 0 {
+            sh_raw_delete(i, spans[k], i, spans[k + 1])
+            sh_raw_insert(i, spans[k], repl)
+            count += 1
+            k -= 2
+        }
+        i -= 1
+    }
+    sh_break_group()
+    give back count
+}
+
 task buffer_replace_all(q: word, repl: word, fold: bool) -> int {
     pilot mut count = 0
     sh_break_group()
@@ -2701,14 +2724,36 @@ task paint_find_boxes(line: word, tx: int, y: int) -> void {
 fixed pilot SR_BOX_Y = 80
 fixed pilot SR_BOX_H = 28
 fixed pilot SR_LIST_Y = 172
+fixed pilot SR_TOGGLE_W = 26
+
+-- An option button inside the query box (Match Case, Use Regex).
+task search_toggle(x: int, label: word, on: bool) -> void {
+    pilot y = SR_BOX_Y + 3
+    pilot h = SR_BOX_H - 6
+    if ap[20] >= x and ap[20] < x + SR_TOGGLE_W and ap[21] >= y and ap[21] < y + h {
+        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_HOVER, 255)
+    }
+    pilot mut ink = C_DIM
+    if on {
+        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_ACCENT, 255)
+        ink = C_EDITOR
+    }
+    sumi_text_snapped(x + (SR_TOGGLE_W - sumi_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
+}
 
 task search_has_focus() -> bool { give back ap[63] == 1 and ap[16] == 1 and (ap[12] == 6 or ap[12] == 7) }
 
--- Lower-case query = case-insensitive, like find in the file.
+-- Ignore case unless Match Case (Alt+C) is on or the query has a capital
+-- (smart case, like find in the file). In a regex, escapes like \W don't
+-- count as capitals.
 task search_fold(q: word) -> bool {
-    for each i in 0..q.length() {
+    if ap[65] == 1 { give back false }
+    pilot mut i = 0
+    repeat while i < q.length() {
         pilot b = q.byte_at(i)
-        if b >= 65 and b <= 90 { give back false }
+        if b == 92 and ap[66] == 1 { i += 1 }
+        else if b >= 65 and b <= 90 { give back false }
+        i += 1
     }
     give back true
 }
@@ -2733,11 +2778,12 @@ task run_search() -> void {
     sr_clear()
     ap[64] = 0
     ap_w[13] = q
-    if q == "" or not folder_open() {
+    pilot fold = search_fold(q)
+    ap_w[14] = sr_prepare(q, ap[66] == 1, fold)
+    if q == "" or not folder_open() or ap_w[14] != "" {
         sr_finish()
         give back
     }
-    pilot fold = search_fold(q)
     pilot mut live: List<word> = []
     pilot mut more = true
     for each i in 0..tb_path.length() {
@@ -2778,6 +2824,11 @@ task search_type(text: word) -> void {
 task search_key(key: int) -> bool {
     if not search_has_focus() { give back false }
     pilot c = ctrl()
+    if alt() and (key == 3 or key == 18) {
+        if key == 3 { ap[65] = 1 - ap[65] } else { ap[66] = 1 - ap[66] }
+        if ap_w[13] != "" { run_search() }
+        give back true
+    }
     if key == K_ENTER {
         if ap[12] == 7 { ask_replace_in_files() } else { run_search() }
         give back true
@@ -2819,12 +2870,12 @@ task search_key(key: int) -> bool {
 }
 
 -- One input box of the search view.
-task search_box(x: int, y: int, w: int, text: word, hint: word, focused: bool) -> void {
+task search_box(x: int, y: int, w: int, text: word, hint: word, focused: bool, keep_right: int) -> void {
     pilot mut edge = C_BORDER
     if focused { edge = C_ACCENT }
     sumi_rect(x - 1, y - 1, w + 2, SR_BOX_H + 2, 4, edge, 255)
     sumi_rect(x, y, w, SR_BOX_H, 4, C_EDITOR, 255)
-    sumi_clip(x + 4, y, w - 8, SR_BOX_H)
+    sumi_clip(x + 4, y, w - 8 - keep_right, SR_BOX_H)
     if text == "" { sumi_text_snapped(x + 8, y + 19, hint, 13, 0, C_FAINT, 255) }
     else { sumi_text_snapped(x + 8, y + 19, text, 13, 0, C_TEXT, 255) }
     if focused { sumi_rect(x + 8 + sumi_text_width(text, 13, 0), y + 6, 2, SR_BOX_H - 12, 0, C_ACCENT, 255) }
@@ -2841,8 +2892,12 @@ task paint_search() -> void {
         give back
     }
     pilot bw = sw - 32
-    search_box(x0 + 16, SR_BOX_Y, bw, ap_w[11], "Search (Enter)", ap[12] == 6)
-    search_box(x0 + 16, SR_BOX_Y + SR_BOX_H + 8, bw, ap_w[12], "Replace (Enter: in all files)", ap[12] == 7)
+    search_box(x0 + 16, SR_BOX_Y, bw, ap_w[11], "Search (Enter)", ap[12] == 6, 2 * SR_TOGGLE_W + 6)
+    pilot case_x = x0 + 16 + bw - 2 * SR_TOGGLE_W - 4
+    pilot rx_x = x0 + 16 + bw - SR_TOGGLE_W - 2
+    search_toggle(case_x, "Aa", ap[65] == 1)
+    search_toggle(rx_x, ".*", ap[66] == 1)
+    search_box(x0 + 16, SR_BOX_Y + SR_BOX_H + 8, bw, ap_w[12], "Replace (Enter: in all files)", ap[12] == 7, 0)
     pilot mut summary = ""
     if ap_w[13] != "" {
         pilot n = sr_hit_count()
@@ -2857,9 +2912,14 @@ task paint_search() -> void {
     } else if ap_w[11] != "" {
         summary = "Press Enter to search."
     }
+    if ap_w[14] != "" and ap_w[13] != "" { summary = "Regex: " + ap_w[14] }
+    -- the option under the mouse says what it is
+    if ap[21] >= SR_BOX_Y and ap[21] < SR_BOX_Y + SR_BOX_H {
+        if ap[20] >= case_x and ap[20] < case_x + SR_TOGGLE_W { summary = "Match Case   Alt+C" }
+        if ap[20] >= rx_x and ap[20] < rx_x + SR_TOGGLE_W { summary = "Use Regular Expression   Alt+R" }
+    }
     sumi_text_snapped(x0 + 16, SR_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
     sumi_clip(x0, SR_LIST_Y, sw - 1, h - SR_LIST_Y)
-    pilot qlen = ap_w[13].length()
     pilot mut row = ap[64] / ROW_H
     repeat while row < sr_row_count() {
         pilot y = SR_LIST_Y + row * ROW_H - ap[64]
@@ -2891,6 +2951,7 @@ task paint_search() -> void {
             pilot ws = sh_leading_ws(line).length()
             pilot shown = line.substring(ws, line.length() - ws)
             pilot col = sr_hit_col(r) - ws
+            pilot qlen = sr_hit_len(r)
             pilot tx = x0 + 36
             if col >= 0 and col + qlen <= shown.length() {
                 pilot before = shown.substring(0, col)
@@ -2910,7 +2971,14 @@ task paint_search() -> void {
 task press_search(x: int, y: int) -> void {
     if not folder_open() { give back }
     if y >= SR_BOX_Y and y < SR_BOX_Y + SR_BOX_H {
-        ap[12] = 6
+        pilot right = ACT_W + 16 + side_w() - 32
+        if x >= right - 2 * SR_TOGGLE_W - 4 and x < right - SR_TOGGLE_W - 4 {
+            ap[65] = 1 - ap[65]
+            if ap_w[13] != "" { run_search() }
+        } else if x >= right - SR_TOGGLE_W - 2 and x < right - 2 {
+            ap[66] = 1 - ap[66]
+            if ap_w[13] != "" { run_search() }
+        } else { ap[12] = 6 }
         give back
     }
     if y >= SR_BOX_Y + SR_BOX_H + 8 and y < SR_BOX_Y + 2 * SR_BOX_H + 8 {
@@ -2929,7 +2997,7 @@ task open_hit(i: int) -> void {
     if not sortie_open_file(sr_hit_path(i)) { give back }
     pilot line = sr_hit_line(i)
     pilot col = sr_hit_col(i)
-    pilot qlen = ap_w[13].length()
+    pilot qlen = sr_hit_len(i)
     ap[12] = 0
     if line >= sh_line_count() { give back }
     sh_break_group()
@@ -2952,7 +3020,9 @@ task ask_replace_in_files() -> void {
     }
     pilot mut files = word_from_int(sr_file_count()) + " file"
     if sr_file_count() != 1 { files = files + "s" }
-    ask_box(ASK_REPLACE_FILES, "", "Replace " + word_from_int(n) + " match(es) of \"" + ap_w[13] + "\" in " + files + " with \"" + ap_w[12] + "\"?")
+    pilot mut what = "\"" + ap_w[13] + "\""
+    if sr_regex() { what = "/" + ap_w[13] + "/" }
+    ask_box(ASK_REPLACE_FILES, "", "Replace " + word_from_int(n) + " match(es) of " + what + " in " + files + " with \"" + ap_w[12] + "\"?")
 }
 
 -- Replaces the searched query in every file with results. Open files
@@ -2978,7 +3048,8 @@ task replace_in_files() -> void {
         pilot t = tab_of(p)
         if t >= 0 {
             activate(t)
-            pilot n = buffer_replace_all(q, repl, fold)
+            pilot mut n = 0
+            if sr_regex() { n = buffer_replace_regex(repl) } else { n = buffer_replace_all(q, repl, fold) }
             if n > 0 {
                 total += n
                 files += 1
@@ -3708,7 +3779,9 @@ task menu_pick(row: int) -> void {
 -- when the menus took the key.
 task menu_key(key: int) -> bool {
     if ap[49] == 0 {
-        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 {
+        -- in a search view field, Alt+C / Alt+R toggle its options instead
+        pilot search_option = search_has_focus() and (key == 3 or key == 18)
+        if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 and not search_option {
             pilot letters = "fevgrth"
             pilot letter = char_to_word(96 + key)
             for each m in 0..MENU_COUNT {
