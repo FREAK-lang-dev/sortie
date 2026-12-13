@@ -791,6 +791,33 @@ task hq_forget_problems(path: word) -> void {
 }
 
 -- True when p is dir itself or lies somewhere under it.
+-- After a delete that may have stopped half way: forgets problems and
+-- checks only for the files under dir that are really gone. Looks at
+-- every file HQ knows there: the running check, queued checks, problem
+-- paths and the owners of pathless problems.
+task hq_forget_gone(dir: word) -> void {
+    if dir == "" { give back }
+    pilot mut known: List<word> = []
+    if hq_live[1] == 1 { known.push(hq_check_file[0]) }
+    for each q in 0..hq_requeue.length() { known.push(hq_requeue[q]) }
+    for each j in 0..pr_path.length() {
+        if pr_path[j] != "" { known.push(pr_path[j]) } else { known.push(pr_owner[j]) }
+    }
+    pilot mut gone: List<word> = []
+    for each k in 0..known.length() {
+        pilot f: word = known[k]
+        if hq_under(f, dir) and hq_missing(f) { gone.push(f) }
+    }
+    for each g in 0..gone.length() { hq_forget_problems(gone[g]) }
+}
+
+task hq_missing(p: word) -> bool {
+    pilot t = fs::stat_checked(p)
+    pilot there = fs::result_ok(t)
+    fs::result_release(t)
+    give back not there
+}
+
 task hq_under(p: word, dir: word) -> bool {
     if p == "" or dir == "" { give back false }
     pilot mut x = p.replace("\\", "/")

@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_forget_problems, hq_forget_gone}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -218,6 +218,41 @@ task t11() -> void {
     test_assert_int("empty path forgets nothing", 1, hq_problem_count())
 }
 
+-- after a half-done delete only problems of files really gone are dropped,
+-- including a pathless one owned by a gone file with no tab or path
+task t12() -> void {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-hq-test-")
+    if not fs::result_ok(made) {
+        test_assert_word("make the test folder", "", fs::result_error(made))
+        fs::result_release(made)
+        give back
+    }
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+    pilot a = root + "/a.fk"
+    pilot b = root + "/b.fk"
+    fs::write(a, "x")
+    fs::write(b, "y")
+    pilot mut lines: List<word> = []
+    lines.push("type error: bad b (line 1)")
+    lines.push(" --> " + b + ":1:1")
+    hq_set_problems(lines, "")
+    pilot mut pkg: List<word> = []
+    pkg.push("Package binding error: selected source is not declared")
+    hq_merge_problems(a, pkg, root)
+    test_assert_int("b's error and a's pathless one", 2, hq_problem_count())
+    fs::delete(a)
+    hq_forget_gone(root)
+    test_assert_int("only the gone file's problem goes", 1, hq_problem_count())
+    test_assert_word("b.fk keeps its error", b, hq_problem_path(0))
+    hq_forget_gone("")
+    test_assert_int("empty path forgets nothing", 1, hq_problem_count())
+    fs::delete(b)
+    fs::delete(root)
+}
+
 task main() {
     t1()
     t2()
@@ -230,4 +265,5 @@ task main() {
     t9()
     t10()
     t11()
+    t12()
 }
