@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex, sr_hit_still_there}
+use self::search::{sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_cut_short, sr_prepare, sr_hit_len, sr_regex, sr_hit_still_there, sr_replace_count}
 
 -- hits keep their line and column; CR LF lines lose the CR
 task t1() -> void {
@@ -128,6 +128,11 @@ task t7() -> void {
     test_assert("regex hit still there", sr_hit_still_there(0, "say", "s.y", false))
     test_assert("regex hit moved", not sr_hit_still_there(0, "-say", "s.y", false))
     test_assert_word("plain again", "", sr_prepare("", false, false))
+    sr_clear()
+    pilot more3 = sr_scan("o.txt", "aaa\naa aa", "aa", false)
+    pilot more4 = sr_scan("p.txt", "aaaa", "aa", false)
+    test_assert_int("overlapping hits", 7, sr_hit_count())
+    test_assert_int("replaces count once each, like sr_replace_in", 5, sr_replace_count())
 }
 
 task main() {

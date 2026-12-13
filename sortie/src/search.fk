@@ -245,6 +245,28 @@ task sr_finish() -> void {
     }
 }
 
+-- How many matches a replace of every hit would change: overlapping hits
+-- (plain text "aa" in "aaa") count once, left to right, the way
+-- sr_replace_in replaces them.
+task sr_replace_count() -> int {
+    pilot mut n = 0
+    pilot mut path = ""
+    pilot mut line = 0 - 1
+    pilot mut end = 0
+    for each i in 0..sr_path.length() {
+        if i == 0 or sr_path[i] != path or sr_line[i] != line {
+            path = sr_path[i]
+            line = sr_line[i]
+            end = 0
+        }
+        if sr_col[i] >= end {
+            n += 1
+            end = sr_col[i] + sr_len[i]
+        }
+    }
+    give back n
+}
+
 -- How many hits the file whose first hit is i has.
 task sr_hits_in(i: int) -> int {
     pilot p: word = sr_path[i]
