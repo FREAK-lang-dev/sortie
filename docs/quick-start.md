@@ -72,6 +72,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+K Ctrl+O open folder | same |
 | Ctrl+N new file, Ctrl+Shift+S save as | same |
 | F2 rename, Del delete (explorer) | same |
+| Settings (Ctrl+,) and Keyboard Shortcuts | File > Settings and Keys: settings.txt with auto save and `key ctrl+shift+p = goto_file` lines |
 
 ## FREAK for C# developers
 

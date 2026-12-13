@@ -28,6 +28,13 @@ Navigation
 - Go to symbol: Ctrl+Shift+O lists the file's tasks, shapes, doctrines,
   routes and pilots; Ctrl+T searches the whole folder.
 
+Settings
+- File > Settings and Keys opens settings.txt (next to the recent folders
+  list); saving it applies it. auto_save = delay saves a moment after you
+  stop typing, focus saves a tab when you leave it.
+- "key ctrl+shift+p = goto_file" lines bind keys to any menu command;
+  mistakes show in the status bar with their line number.
+
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.
 - Locations like `src/a.fk:12:3` in the output and terminal panels are

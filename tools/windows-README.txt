@@ -53,6 +53,7 @@ Finding your way
 Files (the File menu and a right click in the explorer)
   Ctrl+N               new untitled file    Ctrl+Alt+N  new file in the explorer
   Ctrl+Shift+S         save as              Ctrl+K S    save all
+  File > Settings and Keys  settings.txt: auto save, your own key bindings
   Click a file in the explorer and it opens; the explorer keeps focus:
   F2                   rename (tabs follow)
   Del                  delete to the Recycle Bin (tabs close)
