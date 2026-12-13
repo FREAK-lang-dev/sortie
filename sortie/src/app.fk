@@ -107,8 +107,9 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  explorer clipboard's path, the replace text, the search view's query,
 --  its replace text, the query its results are for, why that regex isn't
 --  valid ("" when it is), the open tabs the session file last saved, the
---  folder the search results are for]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  folder the search results are for, the .gitignore those results
+--  couldn't read ("" none)]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -3729,6 +3730,7 @@ task run_search() -> void {
     ap[64] = 0
     ap_w[13] = q
     ap_w[16] = tree_root()
+    ap_w[17] = ""
     pilot fold = search_fold(q)
     ap_w[14] = sr_prepare(q, ap[66] == 1, fold)
     if q == "" or not folder_open() or ap_w[14] != "" {
@@ -3739,6 +3741,8 @@ task run_search() -> void {
     -- searched as the editor shows it, unsaved edits and all
     scout_index(tree_root())
     note_ignore_problem()
+    -- kept with these results: Go to File indexes again and clears it
+    ap_w[17] = scout_ignore_problem()
     pilot mut more = true
     pilot mut f = 0
     repeat while more and f < scout_count() {
@@ -3772,6 +3776,7 @@ task forget_search() -> void {
     sr_finish()
     ap_w[13] = ""
     ap_w[16] = ""
+    ap_w[17] = ""
     ap[64] = 0
 }
 
@@ -3877,7 +3882,7 @@ task paint_search() -> void {
             if sr_file_count() != 1 { summary = summary + "s" }
             if sr_cut_short() { summary = summary + " (stopped at the limit)" }
         }
-        if scout_ignore_problem() != "" { summary = summary + " A .gitignore couldn't be read." }
+        if ap_w[17] != "" { summary = summary + " A .gitignore couldn't be read." }
     } else if ap_w[11] != "" {
         summary = "Press Enter to search."
     }
