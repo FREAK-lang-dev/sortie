@@ -5,7 +5,7 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
+use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all}
@@ -67,7 +67,8 @@ task iro_color(kind: int) -> int {
 --  4 editor scroll y px, 5 editor scroll x px, 6 drag (0 none, 1 text,
 --  2 sidebar edge), 7 last click ms, 8 last click line, 9 click count,
 --  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree,
---  2 find bar, 3 the run's input line, 4 the terminal's input line),
+--  2 find bar, 3 the run's input line, 4 the terminal's input line,
+--  5 the find bar's replace field),
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
@@ -89,13 +90,13 @@ task iro_color(kind: int) -> int {
 --  for, 55 when Ctrl+K started a chord (0 none), 56 what the right-click
 --  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
---  last warned about unsaved changes]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0]
+--  last warned about unsaved changes, 62 the find bar shows its replace row]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
---  explorer clipboard's path]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", ""]
+--  explorer clipboard's path, the replace text]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -600,6 +601,8 @@ task key_command(key: int) -> bool {
         pilot r2 = sh_redo()
     } else if key == 4 {
         sh_duplicate_line()
+    } else if key == 8 {
+        open_replace()
     } else if key == K_SLASH {
         comment_lines(0)
     } else if key == 11 and s {
@@ -2084,13 +2087,14 @@ pilot mut recent: List<word> = []
 task pl_text() -> word { give back ap_w[3] }
 
 -- Typing goes to the bar: always for the pickers, for find until you click
--- into the editor (ap[12] == 2 is "find has focus").
+-- into the editor (ap[12] == 2 is "find has focus", 5 its replace field).
 task bar_has_focus() -> bool {
-    if ap[35] == PL_FIND { give back ap[12] == 2 }
+    if ap[35] == PL_FIND { give back ap[12] == 2 or ap[12] == 5 }
     give back ap[35] > 0
 }
 
 task pl_open(mode: int) -> void {
+    if mode != PL_FIND { ap[62] = 0 }
     ap[35] = mode
     ap[43] = ap[43] + 1
     ap[44] = 0
@@ -2114,7 +2118,8 @@ task pl_open(mode: int) -> void {
 
 task pl_close() -> void {
     ap[35] = 0
-    if ap[12] == 2 { ap[12] = 0 }
+    ap[62] = 0
+    if ap[12] == 2 or ap[12] == 5 { ap[12] = 0 }
     sumi_redraw()
 }
 
@@ -2194,6 +2199,77 @@ task find_step(back: bool) -> void {
         tries += 1
     }
     status("No match for " + q)
+}
+
+-- Ctrl+H: the find bar with its replace row.
+task open_replace() -> void {
+    if ap[1] < 0 { give back }
+    pl_open(PL_FIND)
+    ap[62] = 1
+    if pl_text() != "" { ap[12] = 5 }
+}
+
+-- True when the selection is exactly a match of the find text.
+task selection_is_match() -> bool {
+    pilot q = pl_text()
+    if q == "" or not sh_has_selection() { give back false }
+    pilot sel = sh_selected_text()
+    if sel.length() != q.length() or sel.contains("\n") { give back false }
+    give back scout_find_from(sel, q, 0, find_fold()) == 0
+}
+
+-- Enter in the replace field: replaces the selected match, then selects
+-- the next one.
+task replace_one() -> void {
+    if ap[1] < 0 or pl_text() == "" { give back }
+    if selection_is_match() {
+        pilot s = sh_selection()
+        sh_break_group()
+        sh_raw_delete(s[0], s[1], s[2], s[3])
+        sh_raw_insert(s[0], s[1], ap_w[10])
+        sh_break_group()
+    }
+    find_step(false)
+    touched()
+}
+
+-- Ctrl+Enter in the replace field: every match in the file, one undo step.
+task replace_all() -> void {
+    pilot q = pl_text()
+    if ap[1] < 0 or q == "" { give back }
+    pilot fold = find_fold()
+    pilot repl = ap_w[10]
+    pilot mut count = 0
+    sh_break_group()
+    pilot mut i = sh_line_count() - 1
+    repeat while i >= 0 {
+        pilot line = sh_line(i)
+        if line.length() >= q.length() {
+            -- matches that don't overlap, replaced right to left
+            pilot all = scout_find_all(line, q, fold)
+            pilot mut keep: List<int> = []
+            pilot mut next_free = 0
+            for each k in 0..all.length() {
+                if all[k] >= next_free {
+                    keep.push(all[k])
+                    next_free = all[k] + q.length()
+                }
+            }
+            pilot mut k2 = keep.length() - 1
+            repeat while k2 >= 0 {
+                sh_raw_delete(i, keep[k2], i, keep[k2] + q.length())
+                sh_raw_insert(i, keep[k2], repl)
+                count += 1
+                k2 -= 1
+            }
+        }
+        i -= 1
+    }
+    sh_break_group()
+    if count == 0 { status("No match for " + q) }
+    else if count == 1 { status("Replaced 1 match") }
+    else { status("Replaced " + word_from_int(count) + " matches") }
+    touched()
 }
 
 -- How many lines hold a match, and the total matches ("" when no text).
@@ -2329,7 +2405,7 @@ task pl_accept() -> void {
 -- Keys while the bar is open. Gives back true when it took the key.
 task pl_key(key: int) -> bool {
     if ap[35] == 0 { give back false }
-    if ap[35] == PL_FIND and ap[12] != 2 {
+    if ap[35] == PL_FIND and ap[12] != 2 and ap[12] != 5 {
         if key == K_ESCAPE and not sh_has_selection() {
             pl_close()
             give back true
@@ -2340,8 +2416,27 @@ task pl_key(key: int) -> bool {
         pl_close()
         give back true
     }
+    if key == K_ENTER and ap[12] == 5 {
+        -- the replace field: Enter replaces one, Ctrl+Enter (or Ctrl+Alt+Enter) all
+        if ctrl() { replace_all() } else { replace_one() }
+        give back true
+    }
     if key == K_ENTER {
         pl_accept()
+        give back true
+    }
+    if key == K_TAB and ap[35] == PL_FIND and ap[62] == 1 {
+        if ap[12] == 5 { ap[12] = 2 } else { ap[12] = 5 }
+        give back true
+    }
+    if key == K_BACKSPACE and ap[12] == 5 {
+        pilot r = ap_w[10]
+        if r != "" {
+            pilot mut cut2 = r.length() - 1
+            repeat while cut2 > 0 and r.byte_at(cut2) >= 128 and r.byte_at(cut2) < 192 { cut2 -= 1 }
+            if ctrl() { cut2 = 0 }
+            ap_w[10] = r.substring(0, cut2)
+        }
         give back true
     }
     if key == K_BACKSPACE {
@@ -2375,6 +2470,11 @@ task pl_key(key: int) -> bool {
     if ap[35] == PL_FIND {
         -- Ctrl+X cuts the query, not the match it selected in the file;
         -- Ctrl+D would duplicate a file line under the bar
+        if key == 24 and ap[12] == 5 {
+            clip_set(ap_w[10])
+            ap_w[10] = ""
+            give back true
+        }
         if key == 24 {
             clip_set(pl_text())
             ap_w[3] = ""
@@ -2391,6 +2491,10 @@ task pl_type(text: word) -> void {
     if ap[35] == PL_ASK { give back }
     pilot mut t = text
     if t.contains("\n") { t = t.split("\n")[0] }
+    if ap[35] == PL_FIND and ap[12] == 5 {
+        ap_w[10] = ap_w[10] + t.replace("\r", "")
+        give back
+    }
     ap_w[3] = pl_text() + t.replace("\r", "")
     ap[44] = 0
     pl_refresh()
@@ -2410,8 +2514,24 @@ task paint_palette() -> void {
         pilot w = 420
         pilot x = ex + ew - w - 24
         pilot y = ed_y() + 6
-        sumi_rect(x - 1, y - 1, w + 2, 38, 6, C_BORDER, 255)
-        sumi_rect(x, y, w, 36, 6, C_SIDE, 255)
+        pilot mut fh = 36
+        if ap[62] == 1 { fh = 74 }
+        sumi_rect(x - 1, y - 1, w + 2, fh + 2, 6, C_BORDER, 255)
+        sumi_rect(x, y, w, fh, 6, C_SIDE, 255)
+        if ap[62] == 1 {
+            pilot ry = y + 38
+            sumi_rect(x + 8, ry, w - 16, 1, 0, C_BORDER, 255)
+            pilot mut rshown = ap_w[10]
+            pilot mut rcolor = C_TEXT
+            if rshown == "" {
+                rshown = "Replace  (Enter: one, Ctrl+Enter: all)"
+                rcolor = C_FAINT
+            }
+            sumi_clip(x + 10, ry, w - 20, 36)
+            sumi_text_snapped(x + 12, ry + 23, rshown, FS, MONO, rcolor, 255)
+            if ap[12] == 5 { sumi_rect(x + 12 + sumi_text_width(ap_w[10], FS, MONO), ry + 9, 2, 18, 0, C_ACCENT, 255) }
+            sumi_unclip()
+        }
         pilot count = find_count()
         pilot cw2 = sumi_text_width(count, 12, 0)
         pilot mut shown = pl_text()
@@ -2422,7 +2542,7 @@ task paint_palette() -> void {
         }
         sumi_clip(x + 10, y, w - cw2 - 30, 36)
         sumi_text_snapped(x + 12, y + 23, shown, FS, MONO, color, 255)
-        if pl_text() != "" { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
+        if pl_text() != "" and ap[12] != 5 { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
         sumi_unclip()
         pilot mut cc = C_DIM
         if count == "no results" { cc = C_ERR }
@@ -2495,6 +2615,10 @@ task press_palette(x: int, y: int) -> bool {
         pilot fx = ex + ew - 420 - 24
         if x >= fx and x < fx + 420 and y >= ed_y() + 6 and y < ed_y() + 42 {
             ap[12] = 2
+            give back true
+        }
+        if ap[62] == 1 and x >= fx and x < fx + 420 and y >= ed_y() + 42 and y < ed_y() + 80 {
+            ap[12] = 5
             give back true
         }
         give back false
@@ -2988,7 +3112,7 @@ task menu_items(m: int) -> List<word> {
         give back ["new_text|New Text File|Ctrl+N", "new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "open_file|Open File...|Ctrl+O", "open_folder|Open Folder...|Ctrl+K Ctrl+O", "open_recent|Open Recent...|Ctrl+R", "-", "save|Save|Ctrl+S", "save_as|Save As...|Ctrl+Shift+S", "save_all|Save All|Ctrl+K S", "-", "close_editor|Close Editor|Ctrl+W", "close_folder|Close Folder|Ctrl+K F", "-", "exit|Exit|"]
     }
     if m == 2 {
-        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
+        give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
         give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J"]
@@ -3017,7 +3141,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "select_all" or act == "dup_line" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -3753,6 +3877,7 @@ task do_action(act: word) -> void {
     else if act == "copy" { pilot c2 = key_command(3) }
     else if act == "paste" { request_paste() }
     else if act == "find" { pl_open(PL_FIND) }
+    else if act == "replace" { open_replace() }
     else if act == "find_next" {
         ap[35] = PL_FIND
         ap[43] = ap[43] + 1
