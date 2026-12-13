@@ -226,10 +226,16 @@ task stash() -> void {
     if sh_dirty() { tb_dirty[a] = 1 } else { tb_dirty[a] = 0 }
 }
 
+-- The user leaves the active tab (another tab, a newly opened file, a new
+-- text file): auto_save = focus saves a named file first. Not part of
+-- stash(), which also runs when nothing is left (saving the session).
+task leave_tab() -> void {
+    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and prefs_get("auto_save") == "focus" { save_active() }
+}
+
 task activate(i: int) -> void {
     if i == ap[1] { give back }
-    -- auto_save = focus: leaving a tab saves it
-    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and prefs_get("auto_save") == "focus" { save_active() }
+    leave_tab()
     stash()
     ap[1] = i
     ap[22] = 0 - 1
@@ -272,6 +278,7 @@ task sortie_open_file(path: word) -> bool {
     }
     pilot text = fs::result_word(t)
     fs::result_release(t)
+    leave_tab()
     stash()
     pilot id = ap[17]
     ap[17] = id + 1
@@ -5054,6 +5061,7 @@ task save_to(path: word) -> bool {
 
 -- A new, empty tab with no file yet ("Untitled-1"); Ctrl+S asks where.
 task new_text_file() -> void {
+    leave_tab()
     stash()
     ap[57] = ap[57] + 1
     pilot id = ap[17]
