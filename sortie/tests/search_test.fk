@@ -88,7 +88,28 @@ task t5() -> void {
     test_assert_int("plain length", 1, sr_hit_len(1))
 }
 
+-- a regex on a long line stops at the hit limit and says so
+task t6() -> void {
+    pilot mut parts: List<word> = []
+    for each i in 0..6000 { parts.push("ab") }
+    pilot line = parts.join("")
+    sr_clear()
+    test_assert_word("regex compiles", "", sr_prepare("a", true, false))
+    test_assert("plain a is a plain pattern but still regex mode", sr_regex())
+    test_assert("cut at the limit", not sr_scan("long.txt", line, "a", false))
+    test_assert_int("5000 hits kept", 5000, sr_hit_count())
+    test_assert("says it was cut", sr_cut_short())
+    sr_clear()
+    test_assert_word("class compiles", "", sr_prepare("[ab]", true, false))
+    test_assert("cut again", not sr_scan("long.txt", line, "[ab]", false))
+    test_assert_int("5000 again", 5000, sr_hit_count())
+    test_assert_int("hit 4999 starts at byte 4999", 4999, sr_hit_col(4999))
+    -- back to plain text for the other tests
+    test_assert_word("plain again", "", sr_prepare("", false, false))
+}
+
 task main() {
+    t6()
     t1()
     t2()
     t3()

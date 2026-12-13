@@ -4,7 +4,7 @@
 -- file's hits. Also replaces a query in a whole text, for replace in files.
 
 use self::scout::{scout_find_from}
-use self::fg_regex::{fg_rx_init, fg_rx_find, fg_rx_found_end, fg_rx_set_fold}
+use self::fg_regex::{fg_rx_init, fg_rx_load, fg_rx_find_loaded, fg_rx_found_end, fg_rx_set_fold}
 
 -- hits: file path, 0-based line, byte column, the line's text
 pilot mut sr_path: List<word> = []
@@ -60,14 +60,19 @@ task sr_prepare(q: word, regex: bool, fold: bool) -> word {
 
 -- The regex matches in one line as [start, end, start, end, ...] bytes
 -- (they never overlap). Needs a regex from sr_prepare.
-task sr_spans(line: word) -> List<int> {
+task sr_spans(line: word) -> List<int> { give back sr_spans_upto(line, 0 - 1) }
+
+-- sr_spans that stops after `most` matches (no limit when below 0). The
+-- line is decoded once for all its matches.
+task sr_spans_upto(line: word, most: int) -> List<int> {
     pilot mut out: List<int> = []
-    pilot mut at = fg_rx_find(line, 0)
-    repeat while at >= 0 {
+    fg_rx_load(line)
+    pilot mut at = fg_rx_find_loaded(0)
+    repeat while at >= 0 and (most < 0 or out.length() < most * 2) {
         pilot finish = fg_rx_found_end()
         out.push(at)
         out.push(finish)
-        at = fg_rx_find(line, finish)
+        at = fg_rx_find_loaded(finish)
     }
     give back out
 }
@@ -113,7 +118,8 @@ task sr_scan_regex(path: word, text: word) -> bool {
     for each i in 0..lines.length() {
         pilot mut line: word = lines[i]
         if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
-        pilot spans = sr_spans(line)
+        -- one more than fits, so a full list still says it was cut
+        pilot spans = sr_spans_upto(line, SR_MAX_HITS - sr_path.length() + 1)
         pilot mut k = 0
         repeat while k < spans.length() {
             if sr_path.length() >= SR_MAX_HITS {
