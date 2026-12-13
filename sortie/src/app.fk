@@ -3304,7 +3304,7 @@ task search_toggle(x: int, label: word, on: bool) -> void {
     sumi_text_snapped(x + (SR_TOGGLE_W - sumi_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
 }
 
-task search_has_focus() -> bool { give back ap[63] == 1 and ap[16] == 1 and (ap[12] == 6 or ap[12] == 7) }
+task search_has_focus() -> bool { give back ap[63] == 1 and ap[16] == 1 and (ap[12] == 6 or ap[12] == 7) and folder_open() }
 
 -- Ignore case unless Match Case (Alt+C) is on or the query has a capital
 -- (smart case, like find in the file). In a regex, escapes like \W don't
@@ -3330,7 +3330,9 @@ task open_search(replace: bool) -> void {
         pilot sel = sh_selected_text()
         if not sel.contains("\n") and sel != "" { ap_w[11] = sel }
     }
-    if replace and ap_w[11] != "" { ap[12] = 7 } else { ap[12] = 6 }
+    -- with no folder the view only offers to open one: no field to type in
+    if not folder_open() { ap[12] = 0 }
+    else if replace and ap_w[11] != "" { ap[12] = 7 } else { ap[12] = 6 }
     sumi_redraw()
 }
 
