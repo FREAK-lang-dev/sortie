@@ -62,6 +62,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Alt+click, Ctrl+Alt+Up/Down add a cursor; Ctrl+D (VS Code) / Shift+Alt+. (VS) next occurrence; Ctrl+Shift+L all occurrences | same, but next occurrence is Alt+J (JetBrains), since Ctrl+D duplicates the line like Visual Studio; Esc goes back to one cursor |
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
+| Ctrl+Shift+[ / Ctrl+Shift+] fold / unfold, Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J fold / unfold all | Ctrl+K Ctrl+L toggles the fold at the caret (or click the gutter arrow); Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J the same |
 | Ctrl+G go to line | same |
 | Ctrl+Shift+O go to symbol, Ctrl+T in workspace | same |
 | F12 go to definition | same, or Ctrl+click |

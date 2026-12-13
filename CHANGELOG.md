@@ -15,6 +15,11 @@ Editing
   selections, and a paste with one line per cursor gives each its line.
   Esc goes back to one cursor.
 - Menus taller than the window scroll (wheel or arrow keys).
+- Folding: click the arrow in the gutter, or Ctrl+K Ctrl+L at the caret;
+  Ctrl+K Ctrl+0 folds every top-level block and Ctrl+K Ctrl+J unfolds them
+  all (also in the View menu). The arrow keys step over a folded block, and
+  a jump, find or undo into one opens it. Folds stay with their line as
+  you edit above them.
 
 Search
 - Search view (Ctrl+Shift+F, or the search icon): find and replace in every
