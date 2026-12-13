@@ -81,17 +81,20 @@ task sr_row_count() -> int { give back sr_rows.length() }
 task sr_row(i: int) -> int { give back sr_rows[i] }
 task sr_replaced() -> int { give back sr_meta[2] }
 
+-- The lines of text the way the editor splits them (LF, CRLF and a lone
+-- CR all end a line), so hit coordinates match the editor's.
+task sr_lines(text: word) -> List<word> { give back text.replace("\r\n", "\n").replace("\r", "\n").split("\n") }
+
 -- Adds the hits of q in text (one per match, overlapping ones too) for
 -- path. Gives back false once the hit limit is reached.
 task sr_scan(path: word, text: word, q: word, fold: bool) -> bool {
     if q == "" or sr_meta[1] == 1 { give back sr_meta[1] == 0 }
     if sr_meta[3] == 1 { give back sr_scan_regex(path, text) }
     if scout_find_from(text, q, 0, fold) < 0 { give back true }
-    pilot lines = text.split("\n")
+    pilot lines = sr_lines(text)
     pilot mut found = false
     for each i in 0..lines.length() {
-        pilot mut line: word = lines[i]
-        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        pilot line: word = lines[i]
         pilot mut at = scout_find_from(line, q, 0, fold)
         repeat while at >= 0 {
             if sr_path.length() >= SR_MAX_HITS {
@@ -114,11 +117,10 @@ task sr_scan(path: word, text: word, q: word, fold: bool) -> bool {
 
 -- sr_scan for a regex: one hit per match.
 task sr_scan_regex(path: word, text: word) -> bool {
-    pilot lines = text.split("\n")
+    pilot lines = sr_lines(text)
     pilot mut found = false
     for each i in 0..lines.length() {
-        pilot mut line: word = lines[i]
-        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        pilot line: word = lines[i]
         -- one more than fits, so a full list still says it was cut
         pilot spans = sr_spans_upto(line, SR_MAX_HITS - sr_path.length() + 1)
         pilot mut k = 0
@@ -146,10 +148,9 @@ task sr_scan_regex(path: word, text: word) -> bool {
 task sr_hits_of(text: word, q: word, fold: bool) -> List<int> {
     pilot mut out: List<int> = []
     if q == "" { give back out }
-    pilot lines = text.split("\n")
+    pilot lines = sr_lines(text)
     for each i in 0..lines.length() {
-        pilot mut line: word = lines[i]
-        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        pilot line: word = lines[i]
         if sr_meta[3] == 1 {
             pilot spans = sr_spans(line)
             pilot mut k = 0
@@ -170,6 +171,24 @@ task sr_hits_of(text: word, q: word, fold: bool) -> List<int> {
         }
     }
     give back out
+}
+
+-- True when hit i is still in line (the line's text now): the same match
+-- at the same column, found the way the last scan found it.
+task sr_hit_still_there(i: int, line: word, q: word, fold: bool) -> bool {
+    pilot col = sr_col[i]
+    pilot len = sr_len[i]
+    if col + len > line.length() { give back false }
+    if sr_meta[3] == 1 {
+        pilot spans = sr_spans(line)
+        pilot mut k = 0
+        repeat while k < spans.length() {
+            if spans[k] == col { give back spans[k + 1] == col + len }
+            k += 2
+        }
+        give back false
+    }
+    give back len == q.length() and scout_find_from(line, q, col, fold) == col
 }
 
 -- True when text still has exactly the hits the last scan found for the
@@ -226,6 +245,28 @@ task sr_finish() -> void {
     }
 }
 
+-- How many matches a replace of every hit would change: overlapping hits
+-- (plain text "aa" in "aaa") count once, left to right, the way
+-- sr_replace_in replaces them.
+task sr_replace_count() -> int {
+    pilot mut n = 0
+    pilot mut path = ""
+    pilot mut line = 0 - 1
+    pilot mut end = 0
+    for each i in 0..sr_path.length() {
+        if i == 0 or sr_path[i] != path or sr_line[i] != line {
+            path = sr_path[i]
+            line = sr_line[i]
+            end = 0
+        }
+        if sr_col[i] >= end {
+            n += 1
+            end = sr_col[i] + sr_len[i]
+        }
+    }
+    give back n
+}
+
 -- How many hits the file whose first hit is i has.
 task sr_hits_in(i: int) -> int {
     pilot p: word = sr_path[i]
@@ -259,34 +300,47 @@ task sr_replace_in(text: word, q: word, repl: word, fold: bool) -> word {
     give back parts.join("")
 }
 
--- sr_replace_in for a regex, line by line (line ends are kept as they are).
+-- sr_replace_in for a regex, line by line. Lines split the way the editor
+-- splits them (LF, CRLF, lone CR) and every line end is kept as it is.
 task sr_replace_regex(text: word, repl: word) -> word {
-    pilot lines = text.split("\n")
+    pilot pieces = text.split("\n")
     pilot mut out: List<word> = []
-    for each i in 0..lines.length() {
-        pilot mut line: word = lines[i]
-        pilot mut cr = ""
-        if line.ends_with("\r") {
-            line = line.substring(0, line.length() - 1)
-            cr = "\r"
-        }
-        pilot spans = sr_spans(line)
-        if spans.length() == 0 { out.push(lines[i]) }
-        else {
-            pilot mut parts: List<word> = []
-            pilot mut from = 0
-            pilot mut k = 0
-            repeat while k < spans.length() {
-                parts.push(line.substring(from, spans[k] - from))
-                parts.push(repl)
-                from = spans[k + 1]
-                sr_meta[2] = sr_meta[2] + 1
-                k += 2
+    for each i in 0..pieces.length() {
+        pilot mut piece: word = pieces[i]
+        pilot mut ends = ""
+        if i + 1 < pieces.length() {
+            ends = "\n"
+            if piece.ends_with("\r") {
+                piece = piece.substring(0, piece.length() - 1)
+                ends = "\r\n"
             }
-            parts.push(line.substring(from, line.length() - from))
-            out.push(parts.join("") + cr)
+        }
+        -- a lone CR inside the piece ends a line too
+        pilot lines = piece.split("\r")
+        for each j in 0..lines.length() {
+            pilot mut cut = "\r"
+            if j + 1 == lines.length() { cut = ends }
+            out.push(sr_replace_line(lines[j], repl) + cut)
         }
     }
     if sr_meta[2] == 0 { give back text }
-    give back out.join("\n")
+    give back out.join("")
+}
+
+-- One line with every regex match replaced (sr_meta[2] counts them).
+task sr_replace_line(line: word, repl: word) -> word {
+    pilot spans = sr_spans(line)
+    if spans.length() == 0 { give back line }
+    pilot mut parts: List<word> = []
+    pilot mut from = 0
+    pilot mut k = 0
+    repeat while k < spans.length() {
+        parts.push(line.substring(from, spans[k] - from))
+        parts.push(repl)
+        from = spans[k + 1]
+        sr_meta[2] = sr_meta[2] + 1
+        k += 2
+    }
+    parts.push(line.substring(from, line.length() - from))
+    give back parts.join("")
 }

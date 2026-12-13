@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines}
+use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_add_caret, sh_caret_count, sh_all_selected_text}
 
 -- typing joins one undo step
 task t1() -> void {
@@ -201,4 +201,115 @@ task main() {
     t10()
     t11()
     t12()
+    t13()
+    t14()
+    t15()
+}
+
+-- a line selection ending at column 0 below its last line, moved down
+-- onto the end of the file, keeps both of its lines selected
+task t13() -> void {
+    sh_load("a\nb\nc\nd", 1)
+    sh_set_cursor(1, 0, false)
+    sh_set_cursor(3, 0, true)
+    sh_move_lines(false)
+    test_assert_word("b and c moved down", "a\nd\nb\nc", sh_text())
+    test_assert_word("both lines still selected", "b\nc", sh_selected_text())
+    test_assert_int("cursor on the last line", 3, sh_cursor_line())
+    test_assert_int("at its end", 1, sh_cursor_col())
+}
+
+-- more carets: typing, Backspace, Enter and moves run at each caret as one
+-- undo step; a paste with one line per caret splits; copy joins
+task t14() -> void {
+    sh_load("ab\nab\nab", 1)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(1, 1, 1, 1)
+    sh_add_caret(2, 1, 2, 1)
+    test_assert_int("three carets", 3, sh_caret_count())
+    sh_insert_text("X")
+    test_assert_word("typed at each", "aXb\naXb\naXb", sh_text())
+    sh_insert_text("Y")
+    test_assert_word("typed again", "aXYb\naXYb\naXYb", sh_text())
+    pilot u = sh_undo()
+    test_assert_word("one undo for the typing", "ab\nab\nab", sh_text())
+    test_assert_int("undo leaves one caret", 1, sh_caret_count())
+    sh_load("one two\none two", 2)
+    sh_set_cursor(0, 3, false)
+    sh_add_caret(1, 3, 1, 3)
+    sh_backspace(false)
+    test_assert_word("backspace at each", "on two\non two", sh_text())
+    sh_move(6, 1, false)
+    sh_insert_text("!")
+    test_assert_word("end moved each", "on two!\non two!", sh_text())
+    sh_newline()
+    test_assert_word("enter at each", "on two!\n\non two!\n", sh_text())
+    test_assert_int("carets kept", 2, sh_caret_count())
+    sh_load("a\nb", 3)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(0, 1, true)
+    sh_add_caret(1, 1, 1, 0)
+    test_assert_word("copy joins in order", "a\nb", sh_all_selected_text())
+    sh_insert_text("x\ny")
+    test_assert_word("paste splits per caret", "x\ny", sh_text())
+    -- two carets on one line: the earlier edit moves the later caret
+    sh_load("abc", 4)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(0, 2, 0, 2)
+    sh_insert_text("--")
+    test_assert_word("same line", "a--b--c", sh_text())
+    sh_set_cursor(0, 0, false)
+    test_assert_int("a cursor set drops the others", 1, sh_caret_count())
+    -- carets that meet merge
+    sh_load("ab", 5)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(0, 2, 0, 2)
+    sh_backspace(false)
+    test_assert_word("both deleted", "", sh_text())
+    test_assert_int("merged into one", 1, sh_caret_count())
+}
+
+-- more carets: what merges and what stays, deletes that overlap, copy with
+-- nothing selected
+task t15() -> void {
+    -- selections that only touch at one end stay two carets
+    sh_load("ab", 1)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(0, 1, true)
+    sh_add_caret(0, 1, 0, 2)
+    test_assert_int("touching selections kept", 2, sh_caret_count())
+    -- a point inside a selection goes, the selection stays
+    sh_load("abcd", 2)
+    sh_set_cursor(0, 0, false)
+    sh_set_cursor(0, 3, true)
+    sh_add_caret(0, 1, 0, 1)
+    test_assert_int("point in a selection dropped", 1, sh_caret_count())
+    sh_insert_text("X")
+    test_assert_word("selection replaced", "Xd", sh_text())
+    -- even when the point is the main caret
+    sh_load("abcd", 3)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(0, 3, 0, 0)
+    test_assert_int("main point in a selection dropped", 1, sh_caret_count())
+    sh_insert_text("X")
+    test_assert_word("the selection took the typing", "Xd", sh_text())
+    -- Ctrl+Backspace whose word reaches over another caret deletes once
+    sh_load("x\nabcd", 4)
+    sh_set_cursor(1, 2, false)
+    sh_add_caret(1, 4, 1, 4)
+    sh_backspace(true)
+    test_assert_word("word deleted once, lines kept", "x\n", sh_text())
+    test_assert_int("carets met", 1, sh_caret_count())
+    -- a selection a later delete already took doesn't delete again
+    sh_load("x\nabcd", 5)
+    sh_set_cursor(1, 1, false)
+    sh_set_cursor(1, 2, true)
+    sh_add_caret(1, 4, 1, 4)
+    sh_backspace(true)
+    test_assert_word("selection inside the word", "x\n", sh_text())
+    -- copy with no selection anywhere gives nothing (line copy instead)
+    sh_load("a\nb", 6)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(1, 1, 1, 1)
+    test_assert_word("no selections, no text", "", sh_all_selected_text())
 }

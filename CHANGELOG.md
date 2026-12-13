@@ -9,6 +9,17 @@ Editing
   (Ctrl+/, or the Visual Studio chords Ctrl+K Ctrl+C / Ctrl+K Ctrl+U).
 - Replace in the find bar (Ctrl+H); Ctrl+Enter replaces every match as one
   undo step.
+- More cursors: Alt+click, Ctrl+Alt+Up/Down, Alt+J (next occurrence) and
+  Ctrl+Shift+L (all occurrences). Typing, Enter, Backspace, Delete and the
+  arrow keys work at every cursor as one undo step; copy joins the
+  selections, and a paste with one line per cursor gives each its line.
+  Esc goes back to one cursor.
+- Menus taller than the window scroll (wheel or arrow keys).
+- Folding: click the arrow in the gutter, or Ctrl+K Ctrl+L at the caret;
+  Ctrl+K Ctrl+0 folds every top-level block and Ctrl+K Ctrl+J unfolds them
+  all (also in the View menu). The arrow keys step over a folded block, and
+  a jump, find or undo into one opens it. Folds stay with their line as
+  you edit above them.
 
 Search
 - Search view (Ctrl+Shift+F, or the search icon): find and replace in every
@@ -27,6 +38,13 @@ Files
 Navigation
 - Go to symbol: Ctrl+Shift+O lists the file's tasks, shapes, doctrines,
   routes and pilots; Ctrl+T searches the whole folder.
+
+Settings
+- File > Settings and Keys opens settings.txt (next to the recent folders
+  list); saving it applies it. auto_save = delay saves a moment after you
+  stop typing, focus saves a tab when you leave it.
+- "key ctrl+shift+p = goto_file" lines bind keys to any menu command;
+  mistakes show in the status bar with their line number.
 
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.

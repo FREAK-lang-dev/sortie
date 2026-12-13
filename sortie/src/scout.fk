@@ -2,7 +2,7 @@
 -- (Ctrl+P), fuzzy scores, and plain text search for find (Ctrl+F).
 
 use self::tree::{tree_children, tree_join}
-use self::fg_ignore::{fg_ig_mark, fg_ig_restore, fg_ig_push, fg_ig_match}
+use self::fg_ignore::{fg_ig_mark, fg_ig_restore, fg_ig_push, fg_ig_match, fg_ig_last_error, fg_ig_clear_error}
 
 -- every file under the root: full path, path from the root
 pilot mut sc_path: List<word> = []
@@ -23,6 +23,8 @@ task scout_index(root: word) -> void {
     sc_path.clear()
     sc_rel.clear()
     sc_root[0] = root
+    -- a .gitignore problem is reported per indexing: a fixed file clears it
+    fg_ig_clear_error()
     -- no folder open: nothing to index
     if root == "" { give back }
     pilot mark = fg_ig_mark()
@@ -65,6 +67,10 @@ task scout_count() -> int { give back sc_path.length() }
 task scout_path(i: int) -> word { give back sc_path[i] }
 task scout_rel(i: int) -> word { give back sc_rel[i] }
 task scout_root() -> word { give back sc_root[0] }
+
+-- The last .gitignore the latest index couldn't read ("path: why"), or "".
+-- Its rules were skipped; the files under it are still listed.
+task scout_ignore_problem() -> word { give back fg_ig_last_error() }
 
 task scout_lower(b: int) -> int {
     if b >= 65 and b <= 90 { give back b + 32 }

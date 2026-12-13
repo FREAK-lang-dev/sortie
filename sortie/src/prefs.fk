@@ -1,0 +1,179 @@
+-- sortie::prefs: settings.txt. Lines are "name = value"; "key <chord> =
+-- <action>" binds a key to a menu command; # starts a comment. Unknown
+-- names are kept and reported, so a typo shows up instead of doing nothing.
+
+-- settings: names and values, in file order (a later line wins)
+pilot mut pf_name: List<word> = []
+pilot mut pf_value: List<word> = []
+-- key bindings: normalised chord ("ctrl+shift+p") and action
+pilot mut pf_chord: List<word> = []
+pilot mut pf_action: List<word> = []
+-- what was wrong, one line each ("line 3: ...")
+pilot mut pf_errors: List<word> = []
+
+-- The names settings.txt understands, with their defaults.
+task prefs_known() -> List<word> {
+    give back ["auto_save", "auto_save_delay_ms"]
+}
+
+task prefs_default(name: word) -> word {
+    if name == "auto_save" { give back "off" }
+    if name == "auto_save_delay_ms" { give back "1000" }
+    give back ""
+}
+
+-- What a new settings.txt says.
+task prefs_template() -> word {
+    pilot mut out: List<word> = []
+    out.push("# Sortie settings. Lines are \"name = value\"; # starts a comment.")
+    out.push("# Saving this file applies it.")
+    out.push("")
+    out.push("# off, delay (a moment after you stop typing) or focus (when you switch tabs)")
+    out.push("auto_save = off")
+    out.push("auto_save_delay_ms = 1000")
+    out.push("")
+    out.push("# Keys: \"key <keys> = <command>\". Keys are like ctrl+shift+p, alt+f5 or f6;")
+    out.push("# commands are the menu commands' names, for example:")
+    out.push("#   save save_all run build test stop goto_file goto_line goto_symbol")
+    out.push("#   goto_wsymbol goto_def next_problem find replace toggle_comment")
+    out.push("#   dup_line delete_line move_up move_down terminal explorer problems")
+    out.push("# key ctrl+shift+p = goto_file")
+    give back out.join("\n") + "\n"
+}
+
+-- A chord written by hand ("Ctrl + Shift + P") in the one spelling the
+-- key handler makes: lower case, modifiers in ctrl, shift, alt order.
+task prefs_chord(text: word) -> word {
+    pilot parts = text.to_lower().replace(" ", "").split("+")
+    pilot mut ctrl = false
+    pilot mut shift = false
+    pilot mut alt = false
+    pilot mut key = ""
+    for each i in 0..parts.length() {
+        pilot p: word = parts[i]
+        if p == "ctrl" or p == "control" { ctrl = true }
+        else if p == "shift" { shift = true }
+        else if p == "alt" { alt = true }
+        else if p != "" {
+            if key != "" { give back "" }
+            key = p
+        }
+    }
+    key = prefs_key(key)
+    if key == "" { give back "" }
+    pilot mut out = ""
+    if ctrl { out = out + "ctrl+" }
+    if shift { out = out + "shift+" }
+    if alt { out = out + "alt+" }
+    give back out + key
+}
+
+-- A key name the key handler can report (see key_name in app.fk), with a
+-- few common other spellings mapped onto it; "" for any other name.
+task prefs_key(name: word) -> word {
+    if name.length() == 1 {
+        pilot b = name.byte_at(0)
+        if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 47 { give back name }
+        give back ""
+    }
+    if name.length() <= 3 and name.starts_with("f") {
+        pilot digits = name.substring(1, name.length() - 1)
+        pilot mut all = true
+        for each i in 0..digits.length() {
+            if digits.byte_at(i) < 48 or digits.byte_at(i) > 57 { all = false }
+        }
+        if all and digits.byte_at(0) != 48 {
+            pilot n = digits.to_int()
+            if n >= 1 and n <= 12 { give back name }
+        }
+        give back ""
+    }
+    pilot names = ["enter", "escape", "space", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"]
+    if prefs_has(names, name) { give back name }
+    if name == "esc" { give back "escape" }
+    if name == "return" { give back "enter" }
+    if name == "del" { give back "delete" }
+    if name == "pgup" { give back "pageup" }
+    if name == "pgdn" or name == "pgdown" { give back "pagedown" }
+    if name == "slash" { give back "/" }
+    give back ""
+}
+
+-- Reads settings.txt text. prefs_errors() lists what it didn't understand.
+-- `actions` are the command names a key may run.
+task prefs_parse(text: word, actions: List<word>) -> void {
+    pf_name.clear()
+    pf_value.clear()
+    pf_chord.clear()
+    pf_action.clear()
+    pf_errors.clear()
+    pilot lines = text.replace("\r", "").split("\n")
+    pilot known = prefs_known()
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        pilot hash = prefs_find(line, "#")
+        if hash >= 0 { line = line.substring(0, hash) }
+        line = line.trim()
+        if line != "" {
+            pilot where_at = "line " + word_from_int(i + 1) + ": "
+            pilot eq = prefs_find(line, "=")
+            if eq < 0 { pf_errors.push(where_at + "no \"=\" in \"" + line + "\"") }
+            else {
+                pilot left = line.substring(0, eq).trim()
+                pilot right = line.substring(eq + 1, line.length() - eq - 1).trim()
+                if left.starts_with("key ") {
+                    pilot chord = prefs_chord(left.substring(4, left.length() - 4))
+                    if chord == "" { pf_errors.push(where_at + "can't read the keys \"" + left.substring(4, left.length() - 4).trim() + "\"") }
+                    else if not prefs_has(actions, right) { pf_errors.push(where_at + "no command called \"" + right + "\"") }
+                    else {
+                        pf_chord.push(chord)
+                        pf_action.push(right)
+                    }
+                } else if not prefs_has(known, left) { pf_errors.push(where_at + "unknown setting \"" + left + "\"") }
+                else {
+                    pf_name.push(left)
+                    pf_value.push(right)
+                }
+            }
+        }
+    }
+}
+
+task prefs_has(list: List<word>, w: word) -> bool {
+    for each i in 0..list.length() {
+        if list[i] == w { give back true }
+    }
+    give back false
+}
+
+task prefs_find(s: word, needle: word) -> int {
+    pilot b = needle.byte_at(0)
+    for each i in 0..s.length() {
+        if s.byte_at(i) == b { give back i }
+    }
+    give back 0 - 1
+}
+
+-- A setting's value (the last line that sets it), else its default.
+task prefs_get(name: word) -> word {
+    pilot mut i = pf_name.length() - 1
+    repeat while i >= 0 {
+        if pf_name[i] == name { give back pf_value[i] }
+        i -= 1
+    }
+    give back prefs_default(name)
+}
+
+-- The command bound to a chord ("" when none); a later line wins.
+task prefs_action_for(chord: word) -> word {
+    pilot mut i = pf_chord.length() - 1
+    repeat while i >= 0 {
+        if pf_chord[i] == chord { give back pf_action[i] }
+        i -= 1
+    }
+    give back ""
+}
+
+task prefs_binding_count() -> int { give back pf_chord.length() }
+task prefs_error_count() -> int { give back pf_errors.length() }
+task prefs_error(i: int) -> word { give back pf_errors[i] }

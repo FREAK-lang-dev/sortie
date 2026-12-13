@@ -59,8 +59,10 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+Shift+F find in files, Ctrl+Shift+H replace in files | same; Alt+C match case, Alt+R regex |
 | Alt+Up/Down move line, Shift+Alt+Up/Down copy line | same |
 | Ctrl+Shift+K delete line | same |
+| Alt+click, Ctrl+Alt+Up/Down add a cursor; Ctrl+D (VS Code) / Shift+Alt+. (VS) next occurrence; Ctrl+Shift+L all occurrences | same, but next occurrence is Alt+J (JetBrains), since Ctrl+D duplicates the line like Visual Studio; Esc goes back to one cursor |
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
+| Ctrl+Shift+[ / Ctrl+Shift+] fold / unfold, Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J fold / unfold all | Ctrl+K Ctrl+L toggles the fold at the caret (or click the gutter arrow); Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J the same |
 | Ctrl+G go to line | same |
 | Ctrl+Shift+O go to symbol, Ctrl+T in workspace | same |
 | F12 go to definition | same, or Ctrl+click |
@@ -72,6 +74,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+K Ctrl+O open folder | same |
 | Ctrl+N new file, Ctrl+Shift+S save as | same |
 | F2 rename, Del delete (explorer) | same |
+| Settings (Ctrl+,) and Keyboard Shortcuts | File > Settings and Keys: settings.txt with auto save and `key ctrl+shift+p = goto_file` lines |
 
 ## FREAK for C# developers
 

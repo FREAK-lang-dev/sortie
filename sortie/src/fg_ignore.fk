@@ -362,3 +362,4 @@ task fg_report(path: word, why: word) -> void {
 }
 
 task fg_ig_last_error() -> word { give back fg_ig_errors[0] }
+task fg_ig_clear_error() -> void { fg_ig_errors[0] = "" }

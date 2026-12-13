@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::scout::{scout_index, scout_count, scout_rel, scout_score, scout_best, scout_find_from, scout_find_all}
+use self::scout::{scout_index, scout_count, scout_rel, scout_score, scout_best, scout_find_from, scout_find_all, scout_ignore_problem}
 
 -- fuzzy scores
 task t1() -> void {
@@ -83,8 +83,43 @@ task t3() -> void {
     }
 }
 
+-- a .gitignore that can't be read is reported (its folder still listed),
+-- and the report goes away once it is fixed
+task t4() -> void {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-scout-test-")
+    if not fs::result_ok(made) {
+        test_assert_word("make the test folder", "", fs::result_error(made))
+        fs::result_release(made)
+        give back
+    }
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+    pilot w = fs::write_checked(root + "/a.txt", "x")
+    fs::result_release(w)
+    -- a folder where the .gitignore file should be
+    pilot bad = fs::mkdir_checked(root + "/.gitignore")
+    fs::result_release(bad)
+    scout_index(root)
+    test_assert_int("a.txt still listed", 1, scout_count())
+    test_assert("the problem is reported", scout_ignore_problem().contains(".gitignore: not a regular file"))
+    pilot fixed_dir = fs::rmdir_checked(root + "/.gitignore")
+    fs::result_release(fixed_dir)
+    pilot g = fs::write_checked(root + "/.gitignore", "*.log\n")
+    fs::result_release(g)
+    scout_index(root)
+    test_assert_word("fixed: no report", "", scout_ignore_problem())
+    test_assert_int("a.txt and .gitignore", 2, scout_count())
+    pilot g1 = fs::delete(root + "/.gitignore")
+    pilot a1 = fs::delete(root + "/a.txt")
+    pilot r = fs::rmdir_checked(root)
+    fs::result_release(r)
+}
+
 task main() {
     t1()
     t2()
     t3()
+    t4()
 }

@@ -1,0 +1,60 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::prefs::{prefs_parse, prefs_get, prefs_chord, prefs_action_for, prefs_binding_count, prefs_error_count, prefs_error, prefs_template}
+
+task actions() -> List<word> { give back ["save", "goto_file", "run"] }
+
+-- defaults, values, comments and the last line winning
+task t1() -> void {
+    prefs_parse("", actions())
+    test_assert_word("default auto save", "off", prefs_get("auto_save"))
+    prefs_parse("# hi\nauto_save = delay   # after typing\r\nauto_save_delay_ms=500\nauto_save = focus\n", actions())
+    test_assert_int("no errors", 0, prefs_error_count())
+    test_assert_word("last line wins", "focus", prefs_get("auto_save"))
+    test_assert_word("no spaces needed", "500", prefs_get("auto_save_delay_ms"))
+}
+
+-- chords are spelled one way
+task t2() -> void {
+    test_assert_word("order and case", "ctrl+shift+p", prefs_chord("Shift + Ctrl + P"))
+    test_assert_word("alt", "alt+f5", prefs_chord("alt+F5"))
+    test_assert_word("lone key", "f6", prefs_chord("f6"))
+    test_assert_word("two keys", "", prefs_chord("ctrl+a+b"))
+    test_assert_word("modifiers only", "", prefs_chord("ctrl+shift"))
+    -- only keys the key handler can report
+    test_assert_word("no such key", "", prefs_chord("ctrl+enterr"))
+    test_assert_word("no f13", "", prefs_chord("f13"))
+    test_assert_word("no f0", "", prefs_chord("f0"))
+    test_assert_word("f12", "f12", prefs_chord("F12"))
+    test_assert_word("esc spelling", "escape", prefs_chord("Esc"))
+    test_assert_word("page down spelling", "ctrl+pagedown", prefs_chord("ctrl+PgDn"))
+    test_assert_word("slash", "ctrl+/", prefs_chord("ctrl+/"))
+    test_assert_word("digit", "alt+1", prefs_chord("alt+1"))
+    test_assert_word("no symbols but slash", "", prefs_chord("ctrl+;"))
+}
+
+-- key lines bind commands; mistakes are reported with their line
+task t3() -> void {
+    prefs_parse("key ctrl+shift+p = goto_file\nkey f6 = nope\nkey ctrl+ = save\ncolour = red\njust words\n", actions())
+    test_assert_int("one binding", 1, prefs_binding_count())
+    test_assert_word("bound", "goto_file", prefs_action_for("ctrl+shift+p"))
+    test_assert_word("not bound", "", prefs_action_for("f6"))
+    test_assert_int("four errors", 4, prefs_error_count())
+    test_assert_word("unknown command", "line 2: no command called \"nope\"", prefs_error(0))
+    test_assert_word("bad keys", "line 3: can't read the keys \"ctrl+\"", prefs_error(1))
+    test_assert_word("unknown setting", "line 4: unknown setting \"colour\"", prefs_error(2))
+    test_assert_word("no equals", "line 5: no \"=\" in \"just words\"", prefs_error(3))
+}
+
+-- the template parses clean
+task t4() -> void {
+    prefs_parse(prefs_template(), actions())
+    test_assert_int("template has no errors", 0, prefs_error_count())
+    test_assert_word("template default", "off", prefs_get("auto_save"))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+}

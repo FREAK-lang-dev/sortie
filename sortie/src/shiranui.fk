@@ -11,8 +11,15 @@ pilot mut sh_lines: List<word> = [""]
 -- [cursor line, cursor col, anchor line, anchor col, wanted cell column for
 --  up/down (-1 = take it from the cursor)]
 pilot mut sh_cur: List<int> = [0, 0, 0, 0, 0 - 1]
--- [dirty, undo group, tab id, last edit was typing (1), change count]
-pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0]
+-- more carets, 5 ints each: line, col, anchor line, anchor col, wanted cells
+pilot mut sh_more: List<int> = []
+-- [1 while one edit runs at every caret (cursor sets then keep the other
+--  carets, undo breaks wait), byte count change of the edit, first line
+--  and column it touched]
+pilot mut sh_multi: List<int> = [0, 0, 0, 0]
+-- [dirty, undo group, tab id, last edit was typing (1), change count,
+--  how many times the buffer was refilled (load, tab switch)]
+pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0, 0]
 -- end position of the last raw insert
 pilot mut sh_ret: List<int> = [0, 0]
 -- undo and redo records, 7 ints each: tab, group, kind (1 inserted, 2
@@ -23,6 +30,8 @@ pilot mut sh_r: List<int> = []
 pilot mut sh_rt: List<word> = []
 
 fixed pilot SH_TAB = 4
+-- no line touched yet (a line number no buffer reaches)
+fixed pilot SH_UNTOUCHED = 2000000000
 
 -- ── loading and reading ─────────────────────────────────────────────────
 
@@ -42,6 +51,7 @@ task sh_fill(text: word, tab: int) -> void {
     sh_meta[2] = tab
     sh_meta[0] = 0
     sh_meta[3] = 0
+    sh_meta[5] = sh_meta[5] + 1
     sh_set_cursor(0, 0, false)
 }
 
@@ -66,6 +76,9 @@ task sh_anchor_col() -> int { give back sh_cur[3] }
 task sh_dirty() -> bool { give back sh_meta[0] == 1 }
 task sh_mark_saved() -> void { sh_meta[0] = 0 }
 task sh_changes() -> int { give back sh_meta[4] }
+-- Goes up each time the buffer gets new text without an edit (load, tab
+-- switch): with sh_changes it tells when the text may differ.
+task sh_fills() -> int { give back sh_meta[5] }
 task sh_tab() -> int { give back sh_meta[2] }
 task sh_has_selection() -> bool { give back sh_cur[0] != sh_cur[2] or sh_cur[1] != sh_cur[3] }
 
@@ -153,6 +166,7 @@ task sh_clamp() -> void {
 
 -- Puts the cursor at (line, col); `extend` keeps the anchor (a selection).
 task sh_set_cursor(line: int, col: int, extend: bool) -> void {
+    if sh_multi[0] == 0 { sh_more.clear() }
     sh_cur[0] = line
     sh_cur[1] = col
     sh_clamp()
@@ -169,6 +183,7 @@ task sh_set_anchor(line: int, col: int) -> void {
 }
 
 task sh_select_all() -> void {
+    sh_more.clear()
     sh_cur[2] = 0
     sh_cur[3] = 0
     sh_cur[0] = sh_lines.length() - 1
@@ -198,7 +213,7 @@ task sh_select_word(line: int, col: int) -> void {
 -- Moves the cursor. how: 1 left, 2 right, 3 up, 4 down, 5 home (first
 -- non-blank, then column 0), 6 end, 7 document start, 8 document end,
 -- 9 word left, 10 word right. `lines` is the step for up/down.
-task sh_move(how: int, lines: int, extend: bool) -> void {
+task sh_move_one(how: int, lines: int, extend: bool) -> void {
     pilot had = sh_has_selection()
     pilot l = sh_cur[0]
     pilot line: word = sh_lines[l]
@@ -402,6 +417,7 @@ task sh_cut(l1: int, c1: int, l2: int, c2: int) -> void {
 task sh_raw_insert(l: int, c: int, text: word) -> void {
     if text == "" { give back }
     sh_put(l, c, text)
+    sh_touched(l, c, text.length())
     sh_record(true, 1, l, c, sh_ret[0], sh_ret[1], text)
     sh_r.clear()
     sh_rt.clear()
@@ -412,6 +428,7 @@ task sh_raw_delete(l1: int, c1: int, l2: int, c2: int) -> void {
     if l1 == l2 and c1 == c2 { give back }
     pilot gone = sh_range_text(l1, c1, l2, c2)
     sh_cut(l1, c1, l2, c2)
+    sh_touched(l1, c1, 0 - gone.length())
     sh_record(true, 2, l1, c1, l2, c2, gone)
     sh_r.clear()
     sh_rt.clear()
@@ -420,6 +437,8 @@ task sh_raw_delete(l1: int, c1: int, l2: int, c2: int) -> void {
 
 -- Starts a new undo step (call on cursor moves, clicks, saves).
 task sh_break_group() -> void {
+    -- an edit at every caret is one undo step
+    if sh_multi[0] == 1 { give back }
     sh_meta[1] = sh_meta[1] + 1
     sh_meta[3] = 0
 }
@@ -441,7 +460,7 @@ task sh_selected_text() -> word {
 
 -- Types or pastes text at the cursor (replacing the selection). Single
 -- typed characters join one undo step until a space or a break.
-task sh_insert_text(text: word) -> void {
+task sh_insert_one(text: word) -> void {
     pilot typing = text.length() <= 4 and text != " " and text.split("\n").length() == 1
     if not typing or sh_meta[3] == 0 or sh_has_selection() { sh_break_group() }
     pilot removed = sh_delete_selection()
@@ -460,7 +479,7 @@ task sh_insert_text(text: word) -> void {
 }
 
 -- Enter: keeps the line's indent, one more after an opening brace.
-task sh_newline() -> void {
+task sh_newline_one() -> void {
     sh_break_group()
     pilot removed = sh_delete_selection()
     pilot l = sh_cur[0]
@@ -479,7 +498,7 @@ task sh_newline() -> void {
     sh_break_group()
 }
 
-task sh_backspace(whole_word: bool) -> void {
+task sh_backspace_one(whole_word: bool) -> void {
     if sh_has_selection() {
         sh_break_group()
         pilot removed = sh_delete_selection()
@@ -500,7 +519,7 @@ task sh_backspace(whole_word: bool) -> void {
     pilot before = line.substring(0, c)
     pilot mut from = sh_prev(line, c)
     if whole_word {
-        sh_move(9, 1, true)
+        sh_move_one(9, 1, true)
         from = sh_cur[1]
         sh_cur[0] = l
         sh_cur[1] = c
@@ -512,7 +531,7 @@ task sh_backspace(whole_word: bool) -> void {
     sh_meta[3] = 1
 }
 
-task sh_delete_forward(whole_word: bool) -> void {
+task sh_delete_forward_one(whole_word: bool) -> void {
     if sh_has_selection() {
         sh_break_group()
         pilot removed = sh_delete_selection()
@@ -531,7 +550,7 @@ task sh_delete_forward(whole_word: bool) -> void {
     }
     pilot mut upto = sh_next(line, c)
     if whole_word {
-        sh_move(10, 1, true)
+        sh_move_one(10, 1, true)
         upto = sh_cur[1]
         sh_cur[0] = l
         sh_cur[1] = c
@@ -600,6 +619,463 @@ task sh_duplicate_line() -> void {
     sh_break_group()
 }
 
+-- ── more carets ─────────────────────────────────────────────────────────
+--
+-- The main caret lives in sh_cur; the others in sh_more. Typing, Enter,
+-- Backspace, Delete and cursor moves run at every caret as one undo step.
+-- Any other edit, or putting the cursor somewhere, drops the other carets.
+
+task sh_caret_count() -> int { give back 1 + sh_more.length() / 5 }
+
+-- Caret i (0 is the main one): [line, col, anchor line, anchor col].
+task sh_caret(i: int) -> List<int> {
+    if i == 0 { give back [sh_cur[0], sh_cur[1], sh_cur[2], sh_cur[3]] }
+    pilot k = (i - 1) * 5
+    give back [sh_more[k], sh_more[k + 1], sh_more[k + 2], sh_more[k + 3]]
+}
+
+-- Moves caret i (0 = the main one) to (line, col); extend keeps where its
+-- selection started.
+task sh_put_caret(i: int, line: int, col: int, extend: bool) -> void {
+    if i == 0 {
+        sh_cur[0] = line
+        sh_cur[1] = col
+        if not extend {
+            sh_cur[2] = line
+            sh_cur[3] = col
+        }
+        give back
+    }
+    pilot k = (i - 1) * 5
+    sh_more[k] = line
+    sh_more[k + 1] = col
+    if not extend {
+        sh_more[k + 2] = line
+        sh_more[k + 3] = col
+    }
+}
+
+-- Back to the main caret only.
+task sh_single() -> void { sh_more.clear() }
+
+-- Adds a caret at (line, col) selecting from (aline, acol); it becomes the
+-- main caret and the old main one stays as another.
+task sh_add_caret(line: int, col: int, aline: int, acol: int) -> void {
+    -- typing after adding a caret is a new undo step
+    sh_break_group()
+    sh_more.push(sh_cur[0])
+    sh_more.push(sh_cur[1])
+    sh_more.push(sh_cur[2])
+    sh_more.push(sh_cur[3])
+    sh_more.push(sh_cur[4])
+    sh_cur[0] = aline
+    sh_cur[1] = acol
+    sh_clamp()
+    sh_cur[2] = sh_cur[0]
+    sh_cur[3] = sh_cur[1]
+    sh_cur[0] = line
+    sh_cur[1] = col
+    sh_clamp()
+    sh_cur[4] = 0 - 1
+    sh_merge_carets()
+}
+
+-- Adds another caret without making it the main one and without merging:
+-- call sh_merge_carets after adding many.
+task sh_push_caret(line: int, col: int, aline: int, acol: int) -> void {
+    sh_break_group()
+    sh_more.push(line)
+    sh_more.push(col)
+    sh_more.push(aline)
+    sh_more.push(acol)
+    sh_more.push(0 - 1)
+}
+
+-- Position order: true when (l1, c1) comes before (l2, c2).
+task sh_before(l1: int, c1: int, l2: int, c2: int) -> bool { give back l1 < l2 or (l1 == l2 and c1 < c2) }
+
+-- Caret i as a range in text order: [start line, start col, end line,
+-- end col].
+task sh_caret_range(i: int) -> List<int> {
+    pilot c = sh_caret(i)
+    if sh_before(c[2], c[3], c[0], c[1]) { give back [c[2], c[3], c[0], c[1]] }
+    give back [c[0], c[1], c[2], c[3]]
+}
+
+-- True when caret a should give way to caret b: the same range, two
+-- selections that overlap (touching ends are fine), or a point caret at
+-- or inside b's selection (a point at its end edits on its own).
+task sh_caret_covered(a: List<int>, b: List<int>) -> bool {
+    if a[0] == b[0] and a[1] == b[1] and a[2] == b[2] and a[3] == b[3] { give back true }
+    pilot a_sel = a[0] != a[2] or a[1] != a[3]
+    pilot b_sel = b[0] != b[2] or b[1] != b[3]
+    if a_sel and b_sel { give back sh_before(a[0], a[1], b[2], b[3]) and sh_before(b[0], b[1], a[2], a[3]) }
+    if not a_sel and b_sel { give back not sh_before(a[0], a[1], b[0], b[1]) and sh_before(a[0], a[1], b[2], b[3]) }
+    give back false
+}
+
+-- Makes extra caret k the main one; the old main one is dropped.
+task sh_promote(k: int) -> void {
+    pilot f = k * 5
+    sh_cur[0] = sh_more[f]
+    sh_cur[1] = sh_more[f + 1]
+    sh_cur[2] = sh_more[f + 2]
+    sh_cur[3] = sh_more[f + 3]
+    sh_cur[4] = sh_more[f + 4]
+    sh_more_drop(k)
+}
+
+-- Drops carets another caret covers (see sh_caret_covered). Between two
+-- selections the earlier caret in the list stays; a point inside a
+-- selection always goes, even the main caret (the selection takes over).
+task sh_merge_carets() -> void {
+    pilot mut i = 1
+    repeat while i < sh_caret_count() {
+        pilot a = sh_caret_range(i)
+        pilot mut gone = false
+        pilot mut j = 0
+        repeat while j < sh_caret_count() and not gone {
+            if j != i {
+                pilot b = sh_caret_range(j)
+                pilot a_sel = a[0] != a[2] or a[1] != a[3]
+                -- between two selections (or equal ranges) the earlier one stays
+                if sh_caret_covered(a, b) and (j < i or not a_sel) { gone = true }
+                else if j == 0 and a_sel and sh_caret_covered(b, a) {
+                    -- the main caret is a point inside this selection
+                    sh_promote(i - 1)
+                    i = 0
+                    gone = false
+                    j = sh_caret_count()
+                }
+            }
+            j += 1
+        }
+        if gone { sh_more_drop(i - 1) } else { i += 1 }
+    }
+}
+
+-- Removes extra caret k (0 is the first in sh_more).
+task sh_more_drop(k: int) -> void {
+    pilot n = sh_more.length()
+    for each f in k * 5..n - 5 { sh_more[f] = sh_more[f + 5] }
+    repeat 5 times { pilot gone = sh_more.pop() }
+}
+
+-- Where each line starts, as a byte offset into the whole text.
+task sh_starts() -> List<int> {
+    pilot mut out: List<int> = []
+    pilot mut at = 0
+    for each i in 0..sh_lines.length() {
+        out.push(at)
+        pilot line: word = sh_lines[i]
+        at = at + line.length() + 1
+    }
+    give back out
+}
+
+-- The (line, col) of byte offset `off` given line starts from sh_starts.
+task sh_pos_of(starts: List<int>, off: int) -> List<int> {
+    pilot mut lo = 0
+    pilot mut hi = starts.length() - 1
+    repeat while lo < hi {
+        pilot mid = (lo + hi + 1) / 2
+        if starts[mid] <= off { lo = mid } else { hi = mid - 1 }
+    }
+    give back [lo, off - starts[lo]]
+}
+
+-- The offset of (l, c) now, when the text changed only from line `base`
+-- on: starts (from before the change) still hold up to that line.
+task sh_off_from(starts: List<int>, base: int, l: int, c: int) -> int {
+    pilot mut at = starts[base]
+    for each k in base..l {
+        pilot line: word = sh_lines[k]
+        at = at + line.length() + 1
+    }
+    give back at + c
+}
+
+-- Called by raw edits: adds to the byte change and keeps the first place
+-- touched.
+task sh_touched(l: int, c: int, bytes: int) -> void {
+    sh_multi[1] = sh_multi[1] + bytes
+    if sh_before(l, c, sh_multi[2], sh_multi[3]) {
+        sh_multi[2] = l
+        sh_multi[3] = c
+    }
+}
+
+-- One edit at one caret: 1 type text, 2 Enter, 3 Backspace, 4 Delete
+-- (flag: a whole word for 3 and 4), 5 delete the selection if any.
+task sh_edit_one(op: int, text: word, flag: bool) -> void {
+    if op == 1 { sh_insert_one(text) }
+    else if op == 2 { sh_newline_one() }
+    else if op == 3 { sh_backspace_one(flag) }
+    else if op == 4 { sh_delete_forward_one(flag) }
+    else { pilot removed = sh_delete_selection() }
+}
+
+-- Where a backspace at (l, c) starts deleting, as [line, col], without
+-- changing anything: what sh_backspace_one would remove with no selection.
+task sh_back_from(l: int, c: int, whole_word: bool) -> List<int> {
+    if c == 0 {
+        if l == 0 { give back [0, 0] }
+        pilot above: word = sh_lines[l - 1]
+        give back [l - 1, above.length()]
+    }
+    pilot line: word = sh_lines[l]
+    pilot before = line.substring(0, c)
+    if whole_word {
+        pilot mut w = c
+        repeat while w > 0 and not sh_is_word_byte(line.byte_at(sh_prev(line, w))) { w = sh_prev(line, w) }
+        repeat while w > 0 and sh_is_word_byte(line.byte_at(sh_prev(line, w))) { w = sh_prev(line, w) }
+        give back [l, w]
+    }
+    if before.trim() == "" and c >= SH_TAB and c % SH_TAB == 0 { give back [l, c - SH_TAB] }
+    give back [l, sh_prev(line, c)]
+}
+
+-- Runs an edit at every caret, from the last one in the text to the first,
+-- so an edit never moves the text of a caret still to come. Carets done
+-- earlier move by the bytes each later edit adds or removes.
+task sh_edit_all(op: int, text: word, flag: bool) -> void {
+    pilot n = sh_caret_count()
+    pilot starts = sh_starts()
+    -- every caret as offsets: cursor, anchor, wanted cells
+    pilot mut cur: List<int> = []
+    pilot mut anc: List<int> = []
+    pilot mut want: List<int> = []
+    for each i in 0..n {
+        pilot c = sh_caret(i)
+        cur.push(starts[c[0]] + c[1])
+        anc.push(starts[c[2]] + c[3])
+        if i == 0 { want.push(sh_cur[4]) } else { want.push(sh_more[(i - 1) * 5 + 4]) }
+    }
+    -- where a backspace at each caret would start, in the text as it is now
+    pilot mut back: List<int> = []
+    for each i in 0..n {
+        pilot c = sh_caret(i)
+        if op == 3 {
+            pilot b = sh_back_from(c[0], c[1], flag)
+            back.push(starts[b[0]] + b[1])
+        } else {
+            back.push(cur[i])
+        }
+    }
+    -- carets from the last selection start to the first
+    pilot mut order: List<int> = []
+    for each i in 0..n {
+        pilot mut lo_i = cur[i]
+        if anc[i] < lo_i { lo_i = anc[i] }
+        pilot mut k = order.length()
+        order.push(i)
+        repeat while k > 0 {
+            pilot o = order[k - 1]
+            pilot mut lo_o = cur[o]
+            if anc[o] < lo_o { lo_o = anc[o] }
+            if lo_o >= lo_i { break }
+            order[k] = o
+            k -= 1
+        }
+        order[k] = i
+    }
+    -- a paste with one line per caret gives each caret its line, in order
+    pilot mut pieces: List<word> = []
+    if op == 1 {
+        pilot lines = text.split("\n")
+        if lines.length() == n and n > 1 { pieces = lines }
+    }
+    -- typing joins one undo step like with one caret; other edits are a
+    -- step of their own
+    pilot mut any_sel = false
+    for each i in 0..n { if cur[i] != anc[i] { any_sel = true } }
+    pilot typing = op == 1 and pieces.length() == 0 and text.length() <= 4 and text != " " and not text.contains("\n")
+    if not typing or sh_meta[3] == 0 or any_sel { sh_break_group() }
+    sh_multi[0] = 1
+    -- text below this offset hasn't changed yet
+    pilot mut low = starts[starts.length() - 1] + sh_line(starts.length() - 1).length() + 1
+    pilot mut finished: List<int> = []
+    for each r in 0..n {
+        pilot i = order[r]
+        -- a caret that a later edit reached into stops where that edit began
+        pilot mut eop = op
+        if op >= 3 and (cur[i] > low or anc[i] > low) {
+            -- a delete there only removes what the later edit left of its
+            -- own range: [its start, low), or nothing
+            pilot mut from = cur[i]
+            if anc[i] < from { from = anc[i] }
+            if cur[i] == anc[i] and op == 3 { from = back[i] }
+            if from > low { from = low }
+            cur[i] = low
+            anc[i] = from
+            eop = 5
+        }
+        if cur[i] > low { cur[i] = low }
+        if anc[i] > low { anc[i] = low }
+        pilot p = sh_pos_of(starts, cur[i])
+        pilot q = sh_pos_of(starts, anc[i])
+        sh_cur[0] = p[0]
+        sh_cur[1] = p[1]
+        sh_cur[2] = q[0]
+        sh_cur[3] = q[1]
+        sh_cur[4] = want[i]
+        sh_clamp()
+        sh_multi[1] = 0
+        sh_multi[2] = SH_UNTOUCHED
+        sh_multi[3] = 0
+        pilot mut piece = text
+        if pieces.length() > 0 { piece = pieces[n - 1 - r] }
+        sh_meta[3] = 1
+        sh_edit_one(eop, piece, flag)
+        if sh_multi[2] != SH_UNTOUCHED {
+            -- the edit changed text from (sh_multi[2], sh_multi[3]) on
+            pilot base = sh_multi[2]
+            pilot edit_at = starts[base] + sh_multi[3]
+            pilot d = sh_multi[1]
+            for each k in 0..finished.length() {
+                pilot j = finished[k]
+                cur[j] = cur[j] + d
+                anc[j] = anc[j] + d
+                if cur[j] < edit_at { cur[j] = edit_at }
+                if anc[j] < edit_at { anc[j] = edit_at }
+            }
+            pilot mut b2 = base
+            if sh_cur[0] < b2 { b2 = sh_cur[0] }
+            if sh_cur[2] < b2 { b2 = sh_cur[2] }
+            cur[i] = sh_off_from(starts, b2, sh_cur[0], sh_cur[1])
+            anc[i] = sh_off_from(starts, b2, sh_cur[2], sh_cur[3])
+            if edit_at < low { low = edit_at }
+        }
+        want[i] = sh_cur[4]
+        finished.push(i)
+    }
+    sh_multi[0] = 0
+    -- back to lines and columns in the changed text
+    pilot now = sh_starts()
+    sh_more.clear()
+    for each i in 0..n {
+        pilot p = sh_pos_of(now, cur[i])
+        pilot q = sh_pos_of(now, anc[i])
+        if i == 0 {
+            sh_cur[0] = p[0]
+            sh_cur[1] = p[1]
+            sh_cur[2] = q[0]
+            sh_cur[3] = q[1]
+            sh_cur[4] = want[0]
+        } else {
+            sh_more.push(p[0])
+            sh_more.push(p[1])
+            sh_more.push(q[0])
+            sh_more.push(q[1])
+            sh_more.push(want[i])
+        }
+    }
+    sh_clamp()
+    sh_merge_carets()
+    if typing { sh_meta[3] = 1 } else { sh_break_group() }
+}
+
+-- A cursor move at every caret (no text changes).
+task sh_move_all(how: int, lines: int, extend: bool) -> void {
+    pilot n = sh_caret_count()
+    pilot mut out: List<int> = []
+    sh_multi[0] = 1
+    for each i in 0..n {
+        pilot c = sh_caret(i)
+        if i == 0 {
+            sh_move_one(how, lines, extend)
+        } else {
+            pilot keep0 = sh_cur[0]
+            pilot keep1 = sh_cur[1]
+            pilot keep2 = sh_cur[2]
+            pilot keep3 = sh_cur[3]
+            pilot keep4 = sh_cur[4]
+            pilot k = (i - 1) * 5
+            sh_cur[0] = c[0]
+            sh_cur[1] = c[1]
+            sh_cur[2] = c[2]
+            sh_cur[3] = c[3]
+            sh_cur[4] = sh_more[k + 4]
+            sh_move_one(how, lines, extend)
+            for each f in 0..5 { out.push(sh_cur[f]) }
+            sh_cur[0] = keep0
+            sh_cur[1] = keep1
+            sh_cur[2] = keep2
+            sh_cur[3] = keep3
+            sh_cur[4] = keep4
+        }
+    }
+    sh_multi[0] = 0
+    sh_more.clear()
+    for each f in 0..out.length() { sh_more.push(out[f]) }
+    sh_merge_carets()
+}
+
+-- The public edits: one caret, or every caret when there are more.
+task sh_insert_text(text: word) -> void {
+    if sh_caret_count() > 1 { sh_edit_all(1, text, false) } else { sh_insert_one(text) }
+}
+task sh_newline() -> void {
+    if sh_caret_count() > 1 { sh_edit_all(2, "", false) } else { sh_newline_one() }
+}
+task sh_backspace(whole_word: bool) -> void {
+    if sh_caret_count() > 1 { sh_edit_all(3, "", whole_word) } else { sh_backspace_one(whole_word) }
+}
+task sh_delete_forward(whole_word: bool) -> void {
+    if sh_caret_count() > 1 { sh_edit_all(4, "", whole_word) } else { sh_delete_forward_one(whole_word) }
+}
+-- Cut: removes every caret's selection (carets without one stay put).
+task sh_cut_selections() -> void {
+    if sh_caret_count() > 1 { sh_edit_all(5, "", false) } else {
+        sh_break_group()
+        pilot removed = sh_delete_selection()
+        sh_break_group()
+    }
+}
+task sh_move(how: int, lines: int, extend: bool) -> void {
+    if sh_caret_count() > 1 { sh_move_all(how, lines, extend) } else { sh_move_one(how, lines, extend) }
+}
+
+-- Every caret's selected text in document order, one per line (copy with
+-- more carets); just the main selection with one caret.
+task sh_all_selected_text() -> word {
+    pilot n = sh_caret_count()
+    if n == 1 { give back sh_selected_text() }
+    pilot starts = sh_starts()
+    pilot mut offs: List<int> = []
+    pilot mut texts: List<word> = []
+    pilot mut any = false
+    for each i in 0..n {
+        pilot c = sh_caret(i)
+        pilot mut l1 = c[0]
+        pilot mut c1 = c[1]
+        pilot mut l2 = c[2]
+        pilot mut c2 = c[3]
+        if sh_before(l2, c2, l1, c1) {
+            l1 = c[2]
+            c1 = c[3]
+            l2 = c[0]
+            c2 = c[1]
+        }
+        pilot at = starts[l1] + c1
+        pilot t = sh_range_text(l1, c1, l2, c2)
+        pilot mut k = offs.length()
+        offs.push(at)
+        texts.push(t)
+        repeat while k > 0 and offs[k - 1] > at {
+            offs[k] = offs[k - 1]
+            texts[k] = texts[k - 1]
+            k -= 1
+        }
+        offs[k] = at
+        texts[k] = t
+        if t.length() > 0 { any = true }
+    }
+    -- No caret selects anything: callers fall back to the caret's line.
+    if not any { give back "" }
+    give back texts.join("\n")
+}
+
 -- ── line commands ───────────────────────────────────────────────────────
 
 -- The lines the selection touches (or the cursor's line): [first, last].
@@ -612,11 +1088,23 @@ task sh_line_span() -> List<int> {
 }
 
 -- Puts cursor and anchor back after raw edits, moved by dl lines.
+-- An end past the last line (a line selection ending at column 0 of the
+-- line below, moved down onto the end) goes to the end of the last line,
+-- so the selection keeps every line it had; anchor and cursor keep roles.
 task sh_restore(cl: int, cc: int, al: int, ac: int, dl: int) -> void {
+    pilot last = sh_lines.length() - 1
     sh_cur[0] = cl + dl
     sh_cur[1] = cc
     sh_cur[2] = al + dl
     sh_cur[3] = ac
+    if sh_cur[0] > last {
+        sh_cur[0] = last
+        sh_cur[1] = sh_line(last).length()
+    }
+    if sh_cur[2] > last {
+        sh_cur[2] = last
+        sh_cur[3] = sh_line(last).length()
+    }
     sh_clamp()
 }
 
