@@ -612,11 +612,23 @@ task sh_line_span() -> List<int> {
 }
 
 -- Puts cursor and anchor back after raw edits, moved by dl lines.
+-- An end past the last line (a line selection ending at column 0 of the
+-- line below, moved down onto the end) goes to the end of the last line,
+-- so the selection keeps every line it had; anchor and cursor keep roles.
 task sh_restore(cl: int, cc: int, al: int, ac: int, dl: int) -> void {
+    pilot last = sh_lines.length() - 1
     sh_cur[0] = cl + dl
     sh_cur[1] = cc
     sh_cur[2] = al + dl
     sh_cur[3] = ac
+    if sh_cur[0] > last {
+        sh_cur[0] = last
+        sh_cur[1] = sh_line(last).length()
+    }
+    if sh_cur[2] > last {
+        sh_cur[2] = last
+        sh_cur[3] = sh_line(last).length()
+    }
     sh_clamp()
 }
 

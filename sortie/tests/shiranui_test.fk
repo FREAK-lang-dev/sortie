@@ -201,4 +201,18 @@ task main() {
     t10()
     t11()
     t12()
+    t13()
+}
+
+-- a line selection ending at column 0 below its last line, moved down
+-- onto the end of the file, keeps both of its lines selected
+task t13() -> void {
+    sh_load("a\nb\nc\nd", 1)
+    sh_set_cursor(1, 0, false)
+    sh_set_cursor(3, 0, true)
+    sh_move_lines(false)
+    test_assert_word("b and c moved down", "a\nd\nb\nc", sh_text())
+    test_assert_word("both lines still selected", "b\nc", sh_selected_text())
+    test_assert_int("cursor on the last line", 3, sh_cursor_line())
+    test_assert_int("at its end", 1, sh_cursor_col())
 }
