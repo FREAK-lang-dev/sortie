@@ -293,4 +293,9 @@ task t15() -> void {
     test_assert_int("main point in a selection dropped", 1, sh_caret_count())
     sh_insert_text("X")
     test_assert_word("the selection took the typing", "Xd", sh_text())
+    -- copy with no selection anywhere gives nothing (line copy instead)
+    sh_load("a\nb", 6)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(1, 1, 1, 1)
+    test_assert_word("no selections, no text", "", sh_all_selected_text())
 }

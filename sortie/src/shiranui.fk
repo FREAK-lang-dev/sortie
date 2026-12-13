@@ -980,6 +980,7 @@ task sh_all_selected_text() -> word {
     pilot starts = sh_starts()
     pilot mut offs: List<int> = []
     pilot mut texts: List<word> = []
+    pilot mut any = false
     for each i in 0..n {
         pilot c = sh_caret(i)
         pilot mut l1 = c[0]
@@ -1004,7 +1005,10 @@ task sh_all_selected_text() -> word {
         }
         offs[k] = at
         texts[k] = t
+        if t.length() > 0 { any = true }
     }
+    -- No caret selects anything: callers fall back to the caret's line.
+    if not any { give back "" }
     give back texts.join("\n")
 }
 
