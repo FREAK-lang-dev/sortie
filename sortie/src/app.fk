@@ -3524,7 +3524,10 @@ task paint_search() -> void {
             sumi_text_snapped(x0 + sw - 9 - cw, y + 16, count, 11, 0, C_TEXT, 255)
         } else {
             pilot line = sr_hit_text(r)
-            pilot ws = sh_leading_ws(line).length()
+            -- the indent is trimmed, but never into the match itself (a
+            -- search for spaces keeps its highlight)
+            pilot mut ws = sh_leading_ws(line).length()
+            if ws > sr_hit_col(r) { ws = sr_hit_col(r) }
             pilot shown = line.substring(ws, line.length() - ws)
             pilot col = sr_hit_col(r) - ws
             pilot qlen = sr_hit_len(r)
