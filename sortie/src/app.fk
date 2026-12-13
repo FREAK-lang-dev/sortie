@@ -234,8 +234,19 @@ task stash() -> void {
 -- text file): auto_save = focus saves a named file first. Not part of
 -- stash(), which also runs when nothing is left (saving the session).
 task leave_tab() -> void {
-    if ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and tb_clash[ap[1]] == 0 and prefs_get("auto_save") == "focus" { save_active() }
+    if tab_quiet[0] == 0 and ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty() and tb_clash[ap[1]] == 0 and prefs_get("auto_save") == "focus" { save_active() }
 }
+
+-- A switch Sortie makes on its own (Replace in Files visiting open tabs):
+-- focus auto save stays out of it, the edits stay unsaved.
+task activate_quiet(i: int) -> void {
+    tab_quiet[0] = 1
+    activate(i)
+    tab_quiet[0] = 0
+}
+
+-- [1 during activate_quiet]
+pilot mut tab_quiet: List<int> = [0]
 
 task activate(i: int) -> void {
     if i == ap[1] { give back }
@@ -4117,7 +4128,7 @@ task replace_in_files() -> void {
         pilot p: word = paths[k]
         pilot t = tab_of(p)
         if t >= 0 {
-            activate(t)
+            activate_quiet(t)
             -- only the matches that were confirmed: text that changed since
             -- the search is left alone
             if not sr_still_same(firsts[k], sh_text(), q, fold) { moved += 1 }
@@ -4155,7 +4166,7 @@ task replace_in_files() -> void {
             }
         }
     }
-    if back >= 0 and back < tb_path.length() { activate(back) }
+    if back >= 0 and back < tb_path.length() { activate_quiet(back) }
     pilot mut msg = "Replaced " + word_from_int(total) + " match(es) in " + word_from_int(files) + " file(s)"
     if open_changed > 0 { msg = msg + "; " + word_from_int(open_changed) + " open file(s) changed in the editor, not saved yet" }
     if moved > 0 { msg = msg + "; " + word_from_int(moved) + " file(s) changed since the search were left alone (search again)" }
