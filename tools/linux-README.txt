@@ -37,6 +37,7 @@ Run and errors
 Finding your way
   Ctrl+K Ctrl+O        open a folder (system folder picker)
   Ctrl+O               open a file          Ctrl+R  open a recent folder
+                       (a folder reopens the files it had open last time)
   Ctrl+P               go to a file in the project
   Ctrl+F               find in the file; Enter / F3 next, Shift for previous
   Ctrl+Shift+F         search in files (Ctrl+Shift+H with replace); Alt+C

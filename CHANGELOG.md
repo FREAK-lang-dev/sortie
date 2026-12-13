@@ -22,6 +22,7 @@ Files
 - Open files that change on disk reload by themselves (Ctrl+Z brings back
   the old text); a file with unsaved changes keeps them and the status bar
   says the disk changed.
+- Opening a folder again reopens the files it had open, at the same lines.
 
 Problems
 - F8 / Shift+F8 jump to the next / previous problem, across files.
