@@ -3848,11 +3848,18 @@ task close_folder() -> void {
         status(why + ", so the folder stays open.")
         give back
     }
+    -- Save All skips untitled files: keep those with changes open (a close
+    -- warning from earlier must not count as yes here)
+    ap[22] = 0 - 1
+    pilot mut kept = 0
     pilot mut i = tb_path.length() - 1
     repeat while i >= 0 {
-        close_tab(i)
+        pilot mut dirty = tb_dirty[i] == 1
+        if i == ap[1] { dirty = sh_dirty() }
+        if dirty { kept += 1 } else { close_tab(i) }
         i -= 1
     }
+    if kept > 0 { status(word_from_int(kept) + " unsaved untitled file(s) stay open.") }
     tree_set_root("")
     scout_index("")
     -- the closed project's definitions go; FREAK's std stays
