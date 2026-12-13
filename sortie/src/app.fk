@@ -87,7 +87,8 @@ task iro_color(kind: int) -> int {
 --  44 a row was picked by click or arrow key since the last typing,
 --  45 more Ctrl+V presses for the same place while a paste waits,
 --  46 the waiting answer was asked for a place that lost focus: drop it,
---  47 terminal history pick (its length: the line being typed), 48 spare,
+--  47 terminal history pick (its length: the line being typed), 48 open menu
+--  scroll px (a menu taller than the window scrolls),
 --  49 open menu (0 none, 1..7 menu bar, 100 right-click), 50 menu row picked
 --  by keyboard, 51 the tab id Save As is for (0 none), 52/53 right-click menu x/y, 54 explorer row it is
 --  for, 55 when Ctrl+K started a chord (0 none), 56 what the right-click
@@ -871,6 +872,10 @@ task drag(x: int, y: int) -> void {
 }
 
 task wheel(dy: int) -> void {
+    if ap[49] != 0 {
+        menu_scroll(0 - dy * MI_H)
+        give back
+    }
     if ap[30] == 1 and ap[20] >= ed_x() and ap[21] >= panel_y() {
         ap[33] = ap[33] - dy * 3
         ap[34] = 0
@@ -4275,10 +4280,47 @@ task menu_box() -> List<int> {
         x = mb_x[(ap[49] - 1) * 2]
     }
     if x + w > ap[24] - 4 { x = ap[24] - 4 - w }
+    -- a menu bar menu stays under the bar; one taller than the room left
+    -- is cut to fit and scrolls (wheel, arrow keys)
+    pilot mut top = 0
+    if ap[49] != MENU_CONTEXT { top = MB_H }
+    pilot room = ap[25] - STATUS_H - top
+    if h > room and room > MI_H { h = room }
     if y + h > ap[25] - STATUS_H { y = ap[25] - STATUS_H - h }
     if x < 0 { x = 0 }
-    if y < 0 { y = 0 }
+    if y < top { y = top }
     give back [x, y, w, h]
+}
+
+-- How far the open menu can scroll: its full height minus the box's.
+task menu_scroll_max() -> int {
+    pilot full = menu_height(menu_items(ap[49]))
+    pilot b = menu_box()
+    if full > b[3] { give back full - b[3] }
+    give back 0
+}
+
+-- Scrolls the open menu by px, kept in range.
+task menu_scroll(px: int) -> void {
+    ap[48] = ap[48] + px
+    pilot most = menu_scroll_max()
+    if ap[48] > most { ap[48] = most }
+    if ap[48] < 0 { ap[48] = 0 }
+    sumi_redraw()
+}
+
+-- Scrolls so row i of the open menu is in view.
+task menu_show_row(i: int) -> void {
+    pilot items = menu_items(ap[49])
+    pilot b = menu_box()
+    pilot mut top = 4
+    for each k in 0..i {
+        pilot it: word = items[k]
+        if it == "-" { top += MI_SEP } else { top += MI_H }
+    }
+    if top - ap[48] < 0 { ap[48] = top - 4 }
+    if top + MI_H - ap[48] > b[3] { ap[48] = top + MI_H + 4 - b[3] }
+    menu_scroll(0)
 }
 
 -- The item row under (x, y) in the open menu, or -1.
@@ -4286,7 +4328,7 @@ task menu_row_at(x: int, y: int) -> int {
     pilot b = menu_box()
     if x < b[0] or x >= b[0] + b[2] or y < b[1] or y >= b[1] + b[3] { give back 0 - 1 }
     pilot items = menu_items(ap[49])
-    pilot mut ry = b[1] + 4
+    pilot mut ry = b[1] + 4 - ap[48]
     for each i in 0..items.length() {
         pilot it: word = items[i]
         pilot mut rh = MI_H
@@ -4303,6 +4345,7 @@ task menu_row_at(x: int, y: int) -> int {
 task menu_open(m: int) -> void {
     ap[49] = m
     ap[50] = 0 - 1
+    ap[48] = 0
     close_completion()
     sumi_redraw()
 }
@@ -4357,7 +4400,8 @@ task paint_menu() -> void {
     sumi_rect(x - 1, y - 1, w + 2, b[3] + 2, 6, C_BORDER, 255)
     sumi_rect(x, y, w, b[3], 6, C_SIDE, 255)
     pilot hover = menu_row_at(ap[20], ap[21])
-    pilot mut ry = y + 4
+    pilot mut ry = y + 4 - ap[48]
+    sumi_clip(x, y + 2, w, b[3] - 4)
     for each i in 0..items.length() {
         pilot it: word = items[i]
         if it == "-" {
@@ -4377,6 +4421,16 @@ task paint_menu() -> void {
             sumi_text_snapped(x + w - 14 - sumi_text_width(keys, 12, 0), ry + 18, keys, 12, 0, kc, 255)
         }
         ry += MI_H
+    }
+    sumi_unclip()
+    -- a scrolling menu shows where it is
+    pilot most = menu_scroll_max()
+    if most > 0 {
+        pilot full = b[3] + most
+        pilot mut th = b[3] * b[3] / full
+        if th < 16 { th = 16 }
+        pilot ty = y + (b[3] - th) * ap[48] / most
+        sumi_rect(x + w - 5, ty + 2, 3, th - 4, 1, C_BORDER, 255)
     }
 }
 
@@ -4451,6 +4505,8 @@ task menu_key(key: int) -> bool {
     }
     if key == K_UP or key == K_DOWN {
         pilot mut i = ap[50]
+        -- Up with nothing picked starts from the last item
+        if i < 0 and key == K_UP { i = 0 }
         repeat n times {
             if key == K_DOWN { i = (i + 1) % n } else { i = (i + n - 1) % n }
             if i < 0 { i = n - 1 }
@@ -4458,6 +4514,7 @@ task menu_key(key: int) -> bool {
             if it != "-" and menu_enabled(menu_part(it, 0)) { break }
         }
         ap[50] = i
+        menu_show_row(i)
         sumi_redraw()
         give back true
     }
