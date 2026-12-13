@@ -1,0 +1,62 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::fg_regex::{fg_rx_init, fg_rx_match, fg_rx_find, fg_rx_found_end, fg_rx_set_fold, fg_rx_is_plain}
+
+-- FreakGrep's line matcher still works as vendored
+task t1() -> void {
+    fg_rx_set_fold(false)
+    test_assert_word("compiles", "", fg_rx_init("pilot [a-z_]+"))
+    test_assert("matches", fg_rx_match("    pilot my_x = 1"))
+    test_assert("no match", not fg_rx_match("say 1"))
+    test_assert("bad pattern", fg_rx_init("(a") != "")
+}
+
+-- positions: leftmost, longest at that start, non-empty
+task t2() -> void {
+    fg_rx_set_fold(false)
+    pilot e = fg_rx_init("pilot [a-z_]+")
+    test_assert_int("start", 4, fg_rx_find("    pilot my_x = 1", 0))
+    test_assert_int("end is longest", 14, fg_rx_found_end())
+    pilot e2 = fg_rx_init("a+")
+    test_assert_int("first run", 1, fg_rx_find("baab aaa", 0))
+    test_assert_int("its end", 3, fg_rx_found_end())
+    test_assert_int("next run", 5, fg_rx_find("baab aaa", 3))
+    test_assert_int("next end", 8, fg_rx_found_end())
+    test_assert_int("none after", 0 - 1, fg_rx_find("baab aaa", 8))
+    pilot e3 = fg_rx_init("x*")
+    test_assert_int("empty matches are skipped", 2, fg_rx_find("abxx", 0))
+    test_assert_int("x run end", 4, fg_rx_found_end())
+    pilot e4 = fg_rx_init("^say")
+    test_assert_int("anchor at the start", 0, fg_rx_find("say say", 0))
+    test_assert_int("anchor not later", 0 - 1, fg_rx_find("say say", 1))
+    pilot e5 = fg_rx_init("\\bid\\b")
+    test_assert_int("word boundary", 7, fg_rx_find("idle = id", 0))
+    pilot e6 = fg_rx_init("é+")
+    test_assert_int("UTF-8 start", 1, fg_rx_find("aéé", 0))
+    test_assert_int("UTF-8 end", 5, fg_rx_found_end())
+}
+
+-- plain patterns and ignore case
+task t3() -> void {
+    fg_rx_set_fold(false)
+    pilot e = fg_rx_init("helper")
+    test_assert("plain", fg_rx_is_plain())
+    test_assert_int("plain find", 5, fg_rx_find("task helper()", 0))
+    test_assert_int("plain end", 11, fg_rx_found_end())
+    test_assert_int("case kept", 0 - 1, fg_rx_find("HELPER", 0))
+    fg_rx_set_fold(true)
+    pilot e1 = fg_rx_init("helper")
+    test_assert_int("case folded plain", 0, fg_rx_find("HELPER", 0))
+    test_assert("folded match", fg_rx_match("x Helper"))
+    pilot e2 = fg_rx_init("[a-c]+z")
+    test_assert_int("folded class", 0, fg_rx_find("ABcZ", 0))
+    test_assert_int("folded class end", 4, fg_rx_found_end())
+    pilot e3 = fg_rx_init("[^a]")
+    test_assert_int("negated class refuses both cases", 2, fg_rx_find("aAb", 0))
+    fg_rx_set_fold(false)
+    pilot e4 = fg_rx_init("[^a]")
+    test_assert_int("negated class without fold", 1, fg_rx_find("aAb", 0))
+}
+
+t1()
+t2()
+t3()

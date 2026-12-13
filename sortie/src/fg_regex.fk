@@ -1,0 +1,701 @@
+-- Vendored from FreakGrep (FREAK-lang-dev/freakgrep) src/regex.fk at d04fcf2
+-- (FreakGrep PR #1: match positions + ignore case). Keep it identical to
+-- upstream: change it there, then copy it here.
+
+-- Native case-sensitive Thompson NFA, no external regex engine.
+-- Opcodes: 0 accept, 1 jump, 2 split, 3 literal, 4 dot, 5 class,
+--          6 ^, 7 $, 8 ASCII shorthand, 9 ASCII boundary, 10 non-boundary.
+-- Matching is existential and restarts the start state at every input boundary.
+-- The two work queues hold at most one instance of each state per boundary.
+-- Pattern ceilings: 1024 UTF-8 bytes, 48 nested groups, and 4096 NFA states.
+-- Empty groups/branches are accepted; groups do not capture. UTF-8 uses scalar
+-- values, not grapheme clusters, normalization, or Unicode character properties.
+-- Malformed pattern UTF-8 is rejected; malformed input bytes are separate units.
+
+shape FgRxFragment {
+    entry: int
+    finish: int
+}
+
+pilot mut fg_rx_text: List<int> = []
+pilot mut fg_rx_ops: List<int> = []
+pilot mut fg_rx_args: List<int> = []
+pilot mut fg_rx_aux: List<int> = []
+pilot mut fg_rx_links: List<int> = []
+pilot mut fg_rx_other: List<int> = []
+pilot mut fg_rx_lows: List<int> = []
+pilot mut fg_rx_highs: List<int> = []
+pilot mut fg_rx_work: List<int> = []
+pilot mut fg_rx_marks: List<int> = []
+pilot mut fg_rx_at = 0
+pilot mut fg_rx_note = ""
+pilot mut fg_rx_entry = -1
+pilot mut fg_rx_fixed = false
+pilot mut fg_rx_literal = ""
+-- ignore ASCII case (fg_rx_set_fold); end of the last fg_rx_find match
+pilot mut fg_rx_fold = false
+pilot mut fg_rx_found = 0
+
+task fg_rx_scalar(buf: ByteBuffer) -> int {
+    if buf.remaining() == 0 { give back -1 }
+    pilot first = buf.read_byte()
+    if first < 128 { give back first }
+    pilot reset = buf.position()
+    pilot mut count = 0
+    pilot mut least = 0
+    pilot mut value = 0
+    if first >= 194 and first <= 223 {
+        count = 1
+        least = 128
+        value = first - 192
+    } else if first >= 224 and first <= 239 {
+        count = 2
+        least = 2048
+        value = first - 224
+    } else if first >= 240 and first <= 244 {
+        count = 3
+        least = 65536
+        value = first - 240
+    } else {
+        give back 1114112 + first
+    }
+    if buf.remaining() < count { give back 1114112 + first }
+    repeat while count > 0 {
+        pilot following = buf.read_byte()
+        if following < 128 or following > 191 {
+            buf.seek(reset)
+            give back 1114112 + first
+        }
+        value = value * 64 + following - 128
+        count -= 1
+    }
+    if value < least or value > 1114111 or (value >= 55296 and value <= 57343) {
+        buf.seek(reset)
+        give back 1114112 + first
+    }
+    give back value
+}
+
+task fg_rx_error(reason: word) -> void {
+    if fg_rx_note == "" {
+        fg_rx_note = reason
+    }
+}
+
+task fg_rx_state(op: int, arg: int, aux: int, link: int, other: int) -> int {
+    pilot number = fg_rx_ops.length()
+    if number >= 4096 {
+        fg_rx_error("regex exceeds 4096 NFA states")
+        -- State zero is a permanent scratch sentinel. Error paths can index it,
+        -- but a failed compile is never published for matching.
+        give back 0
+    }
+    fg_rx_ops.push(op)
+    fg_rx_args.push(arg)
+    fg_rx_aux.push(aux)
+    fg_rx_links.push(link)
+    fg_rx_other.push(other)
+    give back number
+}
+
+task fg_rx_unit(op: int, arg: int, aux: int) -> FgRxFragment {
+    pilot finish = fg_rx_state(1, 0, 0, 0, 0)
+    pilot entry = fg_rx_state(op, arg, aux, finish, 0)
+    give back FgRxFragment { entry: entry, finish: finish }
+}
+
+task fg_rx_epsilon() -> FgRxFragment {
+    pilot edge = fg_rx_state(1, 0, 0, 0, 0)
+    give back FgRxFragment { entry: edge, finish: edge }
+}
+
+task fg_rx_empty_fragment() -> FgRxFragment {
+    give back FgRxFragment { entry: 0, finish: 0 }
+}
+
+task fg_rx_peek() -> int {
+    if fg_rx_at == fg_rx_text.length() { give back -1 }
+    give back fg_rx_text[fg_rx_at]
+}
+
+task fg_rx_take() -> int {
+    pilot scalar = fg_rx_peek()
+    if scalar >= 0 { fg_rx_at += 1 }
+    give back scalar
+}
+
+task fg_rx_digit(scalar: int) -> bool {
+    give back scalar >= 48 and scalar <= 57
+}
+
+task fg_rx_word(scalar: int) -> bool {
+    give back fg_rx_digit(scalar) or (scalar >= 65 and scalar <= 90) or (scalar >= 97 and scalar <= 122) or scalar == 95
+}
+
+task fg_rx_shorthand(kind: int, scalar: int) -> bool {
+    if kind == -2 { give back fg_rx_digit(scalar) }
+    if kind == -3 { give back not fg_rx_digit(scalar) }
+    if kind == -4 { give back fg_rx_word(scalar) }
+    if kind == -5 { give back not fg_rx_word(scalar) }
+    pilot space = scalar == 32 or (scalar >= 9 and scalar <= 13)
+    if kind == -6 { give back space }
+    give back not space
+}
+
+task fg_rx_hex(scalar: int) -> int {
+    if fg_rx_digit(scalar) { give back scalar - 48 }
+    if scalar >= 65 and scalar <= 70 { give back scalar - 55 }
+    if scalar >= 97 and scalar <= 102 { give back scalar - 87 }
+    give back -1
+}
+
+task fg_rx_escape(inside_class: bool) -> int {
+    pilot scalar = fg_rx_take()
+    if scalar == 100 { give back -2 } -- d
+    if scalar == 68 { give back -3 }  -- D
+    if scalar == 119 { give back -4 } -- w
+    if scalar == 87 { give back -5 }  -- W
+    if scalar == 115 { give back -6 } -- s
+    if scalar == 83 { give back -7 }  -- S
+    if scalar == 98 {
+        if inside_class { give back 8 }
+        give back -8
+    }
+    if scalar == 66 and not inside_class { give back -9 }
+    if scalar == 110 { give back 10 } -- n
+    if scalar == 114 { give back 13 } -- r
+    if scalar == 116 { give back 9 }  -- t
+    if scalar == 102 { give back 12 } -- f
+    if scalar == 118 { give back 11 } -- v
+    if scalar == 120 {
+        pilot hi = fg_rx_hex(fg_rx_take())
+        pilot lo = fg_rx_hex(fg_rx_take())
+        if hi < 0 or lo < 0 {
+            fg_rx_error("regex hex escape needs two hex digits")
+            give back 0
+        }
+        give back hi * 16 + lo
+    }
+    if scalar < 0 {
+        fg_rx_error("regex ends in a backslash")
+    } else if fg_rx_word(scalar) and scalar != 95 {
+        fg_rx_error("unsupported regex escape")
+    } else {
+        give back scalar
+    }
+    give back 0
+}
+
+task fg_rx_class_item() -> int {
+    pilot scalar = fg_rx_take()
+    if scalar == 92 { give back fg_rx_escape(true) }
+    if scalar == 91 and (fg_rx_peek() == 58 or fg_rx_peek() == 46 or fg_rx_peek() == 61) {
+        fg_rx_error("POSIX named and collating classes are not supported")
+    }
+    give back scalar
+}
+
+-- Ignore case is compiled in, so matching costs the same either way: a
+-- letter becomes the class of both its cases, and a class gets the other
+-- case of every letter range it holds ([^a] then refuses "A" too).
+task fg_rx_letter(scalar: int) -> FgRxFragment {
+    pilot other = fg_rx_swap(scalar)
+    if not fg_rx_fold or other == scalar { give back fg_rx_unit(3, scalar, 0) }
+    pilot first = fg_rx_lows.length()
+    fg_rx_lows.push(scalar)
+    fg_rx_highs.push(scalar)
+    fg_rx_lows.push(other)
+    fg_rx_highs.push(other)
+    give back fg_rx_unit(5, first, 2)
+}
+
+task fg_rx_fold_ranges(first: int) -> void {
+    pilot stop = fg_rx_lows.length()
+    pilot mut i = first
+    repeat while i < stop {
+        pilot lo = fg_rx_lows[i]
+        pilot hi = fg_rx_highs[i]
+        if lo >= 0 {
+            fg_rx_fold_span(lo, hi, 65, 90, 32)
+            fg_rx_fold_span(lo, hi, 97, 122, -32)
+        }
+        i += 1
+    }
+}
+
+-- Adds the part of lo..hi inside start..stop, moved by shift.
+task fg_rx_fold_span(lo: int, hi: int, start: int, stop: int, shift: int) -> void {
+    pilot mut a = lo
+    pilot mut b = hi
+    if a < start { a = start }
+    if b > stop { b = stop }
+    if a <= b {
+        fg_rx_lows.push(a + shift)
+        fg_rx_highs.push(b + shift)
+    }
+}
+
+task fg_rx_class_parse() -> FgRxFragment {
+    pilot first = fg_rx_lows.length()
+    pilot mut negated = false
+    if fg_rx_peek() == 94 {
+        fg_rx_take()
+        negated = true
+    }
+    -- A closing bracket in the first member position is a literal.
+    repeat while fg_rx_note == "" and fg_rx_peek() >= 0 {
+        if fg_rx_peek() == 93 and fg_rx_lows.length() > first { break }
+        pilot lo = fg_rx_class_item()
+        pilot mut hi = lo
+        if fg_rx_peek() == 45 {
+            fg_rx_take()
+            pilot following = fg_rx_peek()
+            if following < 0 or following == 93 {
+                fg_rx_lows.push(lo)
+                fg_rx_highs.push(hi)
+                fg_rx_lows.push(45)
+                fg_rx_highs.push(45)
+                break
+            }
+            hi = fg_rx_class_item()
+            if lo < 0 or hi < lo {
+                fg_rx_error("invalid regex character range")
+            }
+        }
+        fg_rx_lows.push(lo)
+        fg_rx_highs.push(hi)
+    }
+    if fg_rx_take() != 93 { fg_rx_error("unclosed regex character class") }
+    if fg_rx_fold { fg_rx_fold_ranges(first) }
+    pilot count = fg_rx_lows.length() - first
+    if negated { count = 0 - count }
+    give back fg_rx_unit(5, first, count)
+}
+
+task fg_rx_atom(depth: int) -> FgRxFragment {
+    pilot scalar = fg_rx_take()
+    if scalar == 40 { -- (
+        if depth >= 48 {
+            fg_rx_error("regex exceeds 48 nested groups")
+            give back fg_rx_empty_fragment()
+        }
+        if fg_rx_peek() == 63 {
+            fg_rx_take()
+            if fg_rx_take() != 58 {
+                fg_rx_error("unsupported regex group extension; only (?:...) is supported")
+                give back fg_rx_empty_fragment()
+            }
+        }
+        pilot group = fg_rx_expression(depth + 1)
+        if fg_rx_take() != 41 { fg_rx_error("unclosed regex group") }
+        give back group
+    }
+    if scalar == 46 { give back fg_rx_unit(4, 0, 0) }
+    if scalar == 94 { give back fg_rx_unit(6, 0, 0) }
+    if scalar == 36 { give back fg_rx_unit(7, 0, 0) }
+    if scalar == 91 { give back fg_rx_class_parse() }
+    if scalar == 92 {
+        pilot escaped = fg_rx_escape(false)
+        if escaped == -8 { give back fg_rx_unit(9, 0, 0) }
+        if escaped == -9 { give back fg_rx_unit(10, 0, 0) }
+        if escaped < 0 { give back fg_rx_unit(8, escaped, 0) }
+        give back fg_rx_letter(escaped)
+    }
+    if scalar == 42 or scalar == 43 or scalar == 63 or scalar == 123 {
+        fg_rx_error("regex quantifier has no preceding expression")
+    } else if scalar == 125 or scalar == 93 {
+        fg_rx_error("unexpected closing regex delimiter; escape it to match literally")
+    }
+    give back fg_rx_letter(scalar)
+}
+
+task fg_rx_link(left: FgRxFragment, right: FgRxFragment) -> FgRxFragment {
+    fg_rx_links[left.finish] = right.entry
+    give back FgRxFragment { entry: left.entry, finish: right.finish }
+}
+
+task fg_rx_repeat(atom: FgRxFragment, quantifier: int) -> FgRxFragment {
+    pilot exit_state = fg_rx_state(1, 0, 0, 0, 0)
+    pilot split = fg_rx_state(2, 0, 0, atom.entry, exit_state)
+    if quantifier == 63 { -- ?
+        fg_rx_links[atom.finish] = exit_state
+    } else {
+        fg_rx_links[atom.finish] = split
+    }
+    if quantifier == 43 { give back FgRxFragment { entry: atom.entry, finish: exit_state } }
+    give back FgRxFragment { entry: split, finish: exit_state }
+}
+
+task fg_rx_count() -> int {
+    if not fg_rx_digit(fg_rx_peek()) {
+        fg_rx_error("regex repeat count needs decimal digits")
+        give back 0
+    }
+    pilot mut value = 0
+    repeat while fg_rx_digit(fg_rx_peek()) {
+        value = value * 10 + fg_rx_take() - 48
+        if value > 1000 {
+            fg_rx_error("regex repeat count exceeds 1000")
+            give back 0
+        }
+    }
+    give back value
+}
+
+task fg_rx_copy_fragment(atom: FgRxFragment, low: int, high: int) -> FgRxFragment {
+    pilot shift = fg_rx_ops.length() - low
+    pilot mut index = low
+    repeat while index < high and fg_rx_note == "" {
+        pilot mut link = fg_rx_links[index]
+        pilot mut other = fg_rx_other[index]
+        if index == atom.finish {
+            -- The original region can already be wired into the repetition.
+            link = 0
+        } else if link >= low and link < high {
+            link += shift
+        }
+        if other >= low and other < high { other += shift }
+        fg_rx_state(fg_rx_ops[index], fg_rx_args[index], fg_rx_aux[index], link, other)
+        index += 1
+    }
+    if fg_rx_note != "" { give back fg_rx_empty_fragment() }
+    give back FgRxFragment { entry: atom.entry + shift, finish: atom.finish + shift }
+}
+
+task fg_rx_counted(atom: FgRxFragment, low: int, high: int) -> FgRxFragment {
+    pilot least = fg_rx_count()
+    pilot mut most = least
+    if fg_rx_peek() == 44 {
+        fg_rx_take()
+        if fg_rx_peek() == 125 {
+            most = -1
+        } else {
+            most = fg_rx_count()
+            if most < least { fg_rx_error("regex repeat upper bound is below lower bound") }
+        }
+    }
+    if fg_rx_take() != 125 { fg_rx_error("unclosed regex counted repeat") }
+    if fg_rx_note != "" { give back fg_rx_empty_fragment() }
+    pilot mut built = fg_rx_epsilon()
+    pilot mut i = 0
+    pilot mut limit = most
+    if most < 0 { limit = least + 1 }
+    repeat while i < limit and fg_rx_note == "" {
+        pilot mut piece = atom
+        if i > 0 { piece = fg_rx_copy_fragment(atom, low, high) }
+        if fg_rx_note != "" { break }
+        if i >= least {
+            if most < 0 {
+                piece = fg_rx_repeat(piece, 42)
+            } else {
+                piece = fg_rx_repeat(piece, 63)
+            }
+        }
+        built = fg_rx_link(built, piece)
+        i += 1
+    }
+    give back built
+}
+
+task fg_rx_concat(depth: int) -> FgRxFragment {
+    pilot mut current = fg_rx_epsilon()
+    repeat while fg_rx_note == "" {
+        pilot scalar = fg_rx_peek()
+        if scalar < 0 or scalar == 41 or scalar == 124 { break }
+        pilot low = fg_rx_ops.length()
+        pilot mut frag = fg_rx_atom(depth)
+        if fg_rx_note != "" { break }
+        pilot quantifier = fg_rx_peek()
+        if quantifier == 42 or quantifier == 43 or quantifier == 63 or quantifier == 123 {
+            pilot op = fg_rx_ops[frag.entry]
+            if op == 6 or op == 7 or op == 9 or op == 10 {
+                fg_rx_error("regex assertions cannot be directly quantified")
+                break
+            }
+            fg_rx_take()
+            if quantifier == 123 {
+                pilot high = fg_rx_ops.length()
+                frag = fg_rx_counted(frag, low, high)
+            } else {
+                frag = fg_rx_repeat(frag, quantifier)
+            }
+        }
+        if fg_rx_note != "" { break }
+        current = fg_rx_link(current, frag)
+    }
+    give back current
+}
+
+task fg_rx_expression(depth: int) -> FgRxFragment {
+    pilot mut left = fg_rx_concat(depth)
+    repeat while fg_rx_peek() == 124 and fg_rx_note == "" {
+        fg_rx_take()
+        pilot right = fg_rx_concat(depth)
+        pilot exit_state = fg_rx_state(1, 0, 0, 0, 0)
+        pilot split = fg_rx_state(2, 0, 0, left.entry, right.entry)
+        fg_rx_links[left.finish] = exit_state
+        fg_rx_links[right.finish] = exit_state
+        left = FgRxFragment { entry: split, finish: exit_state }
+    }
+    give back left
+}
+
+task fg_rx_is_meta(scalar: int) -> bool {
+    give back scalar == 36 or scalar == 40 or scalar == 41 or scalar == 42 or scalar == 43 or scalar == 46 or scalar == 63 or scalar == 91 or scalar == 92 or scalar == 93 or scalar == 94 or scalar == 123 or scalar == 124 or scalar == 125
+}
+
+task fg_rx_init(pattern: word) -> word {
+    fg_rx_note = ""
+    fg_rx_entry = -1
+    fg_rx_fixed = false
+    fg_rx_literal = ""
+    fg_rx_text.clear()
+    fg_rx_ops.clear()
+    fg_rx_args.clear()
+    fg_rx_aux.clear()
+    fg_rx_links.clear()
+    fg_rx_other.clear()
+    fg_rx_lows.clear()
+    fg_rx_highs.clear()
+    fg_rx_work.clear()
+    fg_rx_marks.clear()
+    fg_rx_at = 0
+    -- char_at() is a byte lookup in this runtime. Probe before copying so even
+    -- an over-limit pattern cannot cause a large temporary allocation.
+    if pattern.char_at(1024) != "" { give back "regex exceeds 1024 UTF-8 bytes" }
+    pilot buf = ByteBuffer::new()
+    buf.write_word(pattern)
+    pilot mut literal = true
+    repeat while buf.remaining() > 0 {
+        pilot cp = fg_rx_scalar(buf)
+        if cp > 1114111 {
+            buf.release()
+            give back "regex pattern is not valid UTF-8"
+        }
+        if fg_rx_is_meta(cp) { literal = false }
+        fg_rx_text.push(cp)
+    }
+    buf.release()
+    if literal {
+        fg_rx_literal = pattern
+        fg_rx_fixed = true
+        give back ""
+    }
+    fg_rx_state(0, 0, 0, 0, 0)
+    pilot graph = fg_rx_expression(0)
+    if fg_rx_peek() != -1 { fg_rx_error("unmatched closing regex parenthesis") }
+    if fg_rx_note != "" { give back fg_rx_note }
+    fg_rx_ops[graph.finish] = 0
+    fg_rx_entry = graph.entry
+    pilot slots = fg_rx_ops.length() * 2
+    for each i in 0..slots {
+        fg_rx_work.push(0)
+        fg_rx_marks.push(0)
+    }
+    give back ""
+}
+
+task fg_rx_class_has(start: int, signed_count: int, scalar: int) -> bool {
+    pilot mut count = signed_count
+    if count < 0 { count = 0 - count }
+    pilot stop = start + count
+    pilot mut i = start
+    repeat while i < stop {
+        pilot lo = fg_rx_lows[i]
+        if lo < 0 {
+            if fg_rx_shorthand(lo, scalar) { give back signed_count > 0 }
+        } else if scalar >= lo and scalar <= fg_rx_highs[i] {
+            give back signed_count > 0
+        }
+        i += 1
+    }
+    give back signed_count < 0
+}
+
+task fg_rx_enqueue(offset: int, tail: int, state: int, generation: int) -> int {
+    pilot mark_slot = offset + state
+    if fg_rx_marks[mark_slot] == generation { give back tail }
+    fg_rx_marks[mark_slot] = generation
+    fg_rx_work[offset + tail] = state
+    give back tail + 1
+}
+
+task fg_rx_match(line: word) -> bool {
+    if fg_rx_fixed {
+        if fg_rx_literal == "" { give back true }
+        if fg_rx_fold { give back fg_rx_fixed_at(line, 0) >= 0 }
+        give back line.contains(fg_rx_literal)
+    }
+    if fg_rx_entry < 0 { give back false }
+    pilot buf = ByteBuffer::new()
+    buf.write_word(line)
+    pilot states = fg_rx_ops.length()
+    pilot slots = states * 2
+    for each i in 0..slots { fg_rx_marks[i] = 0 }
+    pilot mut generation = 1
+    pilot mut previous = -1
+    pilot mut scalar = fg_rx_scalar(buf)
+    pilot mut offset = 0
+    pilot mut tail = 0
+    repeat while true {
+        tail = fg_rx_enqueue(offset, tail, fg_rx_entry, generation)
+        pilot next_offset = states - offset
+        pilot mut next_tail = 0
+        pilot mut head = 0
+        pilot boundary = fg_rx_word(previous) != fg_rx_word(scalar)
+        repeat while head < tail {
+            pilot st = fg_rx_work[offset + head]
+            pilot op = fg_rx_ops[st]
+            head += 1
+            if op == 0 {
+                buf.release()
+                give back true
+            }
+            pilot link = fg_rx_links[st]
+            if op == 2 {
+                tail = fg_rx_enqueue(offset, tail, link, generation)
+                tail = fg_rx_enqueue(offset, tail, fg_rx_other[st], generation)
+            } else if op == 1 or (op == 6 and previous < 0) or (op == 7 and scalar < 0) or (op == 9 and boundary) or (op == 10 and not boundary) {
+                tail = fg_rx_enqueue(offset, tail, link, generation)
+            } else if scalar >= 0 {
+                if (op == 3 and scalar == fg_rx_args[st]) or (op == 4 and scalar != 10) or (op == 5 and fg_rx_class_has(fg_rx_args[st], fg_rx_aux[st], scalar)) or (op == 8 and fg_rx_shorthand(fg_rx_args[st], scalar)) {
+                    next_tail = fg_rx_enqueue(next_offset, next_tail, link, generation + 1)
+                }
+            }
+        }
+        if scalar < 0 { break }
+        previous = scalar
+        scalar = fg_rx_scalar(buf)
+        generation += 1
+        offset = next_offset
+        tail = next_tail
+    }
+    buf.release()
+    give back false
+}
+
+-- ── Match positions and ignore case ──────────────────────────────────────
+-- fg_rx_match only says whether a line matches. fg_rx_find also says where:
+-- the leftmost non-empty match, longest at that start (POSIX style), by
+-- running the NFA anchored at each start. Editors use it to highlight and
+-- replace; fg_rx_match stays the fast whole-line test. Ignore case folds
+-- ASCII letters only (like Python's re.ASCII | re.IGNORECASE) and is part
+-- of the compiled pattern: call fg_rx_set_fold before fg_rx_init.
+
+-- Takes effect at the next fg_rx_init.
+task fg_rx_set_fold(on: bool) -> void { fg_rx_fold = on }
+
+-- The byte after the last match fg_rx_find found.
+task fg_rx_found_end() -> int { give back fg_rx_found }
+
+-- True when the pattern has no regex syntax (matched as plain text).
+task fg_rx_is_plain() -> bool { give back fg_rx_fixed }
+
+task fg_rx_swap(scalar: int) -> int {
+    if scalar >= 65 and scalar <= 90 { give back scalar + 32 }
+    if scalar >= 97 and scalar <= 122 { give back scalar - 32 }
+    give back scalar
+}
+
+-- The plain pattern's first byte offset in line at or after from, or -1.
+task fg_rx_fixed_at(line: word, from: int) -> int {
+    pilot q = fg_rx_literal
+    pilot n = q.byte_length()
+    pilot last = line.byte_length() - n
+    pilot mut at = from
+    repeat while at <= last {
+        pilot mut k = 0
+        repeat while k < n and (line.byte_at(at + k) == q.byte_at(k) or (fg_rx_fold and fg_rx_swap(line.byte_at(at + k)) == q.byte_at(k))) {
+            k += 1
+        }
+        if k == n { give back at }
+        at += 1
+    }
+    give back -1
+}
+
+-- The end (byte) of the longest match that starts at byte s, -1 if none.
+task fg_rx_end_at(line: word, s: int) -> int {
+    pilot buf = ByteBuffer::new()
+    buf.write_word(line)
+    pilot states = fg_rx_ops.length()
+    pilot slots = states * 2
+    for each i in 0..slots { fg_rx_marks[i] = 0 }
+    pilot mut generation = 1
+    pilot mut previous = -1
+    pilot mut pos = buf.position()
+    pilot mut scalar = fg_rx_scalar(buf)
+    repeat while pos < s and scalar >= 0 {
+        previous = scalar
+        pos = buf.position()
+        scalar = fg_rx_scalar(buf)
+    }
+    if pos != s {
+        buf.release()
+        give back -1
+    }
+    pilot mut best = -1
+    pilot mut offset = 0
+    pilot mut tail = fg_rx_enqueue(0, 0, fg_rx_entry, generation)
+    repeat while true {
+        pilot next_offset = states - offset
+        pilot mut next_tail = 0
+        pilot mut head = 0
+        pilot boundary = fg_rx_word(previous) != fg_rx_word(scalar)
+        repeat while head < tail {
+            pilot st = fg_rx_work[offset + head]
+            pilot op = fg_rx_ops[st]
+            head += 1
+            pilot link = fg_rx_links[st]
+            if op == 0 {
+                best = pos
+            } else if op == 2 {
+                tail = fg_rx_enqueue(offset, tail, link, generation)
+                tail = fg_rx_enqueue(offset, tail, fg_rx_other[st], generation)
+            } else if op == 1 or (op == 6 and previous < 0) or (op == 7 and scalar < 0) or (op == 9 and boundary) or (op == 10 and not boundary) {
+                tail = fg_rx_enqueue(offset, tail, link, generation)
+            } else if scalar >= 0 {
+                if (op == 3 and scalar == fg_rx_args[st]) or (op == 4 and scalar != 10) or (op == 5 and fg_rx_class_has(fg_rx_args[st], fg_rx_aux[st], scalar)) or (op == 8 and fg_rx_shorthand(fg_rx_args[st], scalar)) {
+                    next_tail = fg_rx_enqueue(next_offset, next_tail, link, generation + 1)
+                }
+            }
+        }
+        if scalar < 0 or next_tail == 0 { break }
+        previous = scalar
+        pos = buf.position()
+        scalar = fg_rx_scalar(buf)
+        generation += 1
+        offset = next_offset
+        tail = next_tail
+    }
+    buf.release()
+    give back best
+}
+
+-- The leftmost non-empty match in line at or after byte from: its start,
+-- with fg_rx_found_end() its end. -1 when there is none.
+task fg_rx_find(line: word, from: int) -> int {
+    if fg_rx_fixed {
+        if fg_rx_literal == "" { give back -1 }
+        pilot at = fg_rx_fixed_at(line, from)
+        if at >= 0 { fg_rx_found = at + fg_rx_literal.byte_length() }
+        give back at
+    }
+    if fg_rx_entry < 0 { give back -1 }
+    if from == 0 and not fg_rx_match(line) { give back -1 }
+    pilot n = line.byte_length()
+    pilot mut s = from
+    repeat while s < n {
+        pilot b = line.byte_at(s)
+        -- starts only where a character starts
+        if b < 128 or b >= 192 {
+            pilot e = fg_rx_end_at(line, s)
+            if e > s {
+                fg_rx_found = e
+                give back s
+            }
+        }
+        s += 1
+    }
+    give back -1
+}
