@@ -102,8 +102,8 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  the path the name or yes/no box is about, the yes/no question, the
 --  explorer clipboard's path, the replace text, the search view's query,
 --  its replace text, the query its results are for, why that regex isn't
---  valid ("" when it is)]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  valid ("" when it is), the open tabs the session file last saved]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -2607,6 +2607,117 @@ task remember_folder(path: word) -> void {
     fs::result_release(t)
 }
 
+-- ── sessions ──
+-- Each folder remembers its open files, caret lines and active tab in
+-- session.txt next to recent.txt; opening the folder again brings them
+-- back. Blocks: "folder<TAB>path", then "tab<TAB>line<TAB>col<TAB>path"
+-- lines and "active<TAB>n". The newest folder comes first; 20 are kept.
+
+fixed pilot SESSION_FOLDERS = 20
+
+task session_lines() -> List<word> {
+    pilot mut out: List<word> = []
+    pilot dir = config_dir()
+    if dir == "" { give back out }
+    pilot t = fs::read_ticket(tree_join(dir, "session.txt"))
+    if fs::result_ok(t) {
+        pilot lines = fs::result_word(t).replace("\r", "").split("\n")
+        for each i in 0..lines.length() {
+            pilot l: word = lines[i]
+            if l != "" { out.push(l) }
+        }
+    }
+    fs::result_release(t)
+    give back out
+}
+
+-- What the session file would say about the open tabs (no carets: those
+-- change all the time and are only written when the session is saved
+-- for another reason).
+task session_shape() -> word {
+    pilot root = tree_root()
+    if root == "" { give back "" }
+    pilot mut out = root
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        if p != "" { out = out + "\n" + p }
+    }
+    give back out + "\n" + word_from_int(ap[1])
+}
+
+task save_session() -> void {
+    pilot root = tree_root()
+    pilot dir = config_dir()
+    if root == "" or dir == "" { give back }
+    ap_w[15] = session_shape()
+    stash()
+    pilot mut block: List<word> = ["folder\t" + root]
+    pilot mut active = 0 - 1
+    pilot mut n = 0
+    for each i in 0..tb_path.length() {
+        pilot p: word = tb_path[i]
+        if p != "" {
+            if i == ap[1] { active = n }
+            block.push("tab\t" + word_from_int(tb_line[i]) + "\t" + word_from_int(tb_col[i]) + "\t" + p)
+            n += 1
+        }
+    }
+    block.push("active\t" + word_from_int(active))
+    -- keep the other folders' blocks, newest first
+    pilot old = session_lines()
+    pilot mut folders = 1
+    pilot mut skip = false
+    for each i in 0..old.length() {
+        pilot l: word = old[i]
+        if l.starts_with("folder\t") {
+            skip = same_path(l.substring(7, l.length() - 7), root) or folders >= SESSION_FOLDERS
+            if not skip { folders += 1 }
+        }
+        if not skip { block.push(l) }
+    }
+    if tree_kind_of(dir) != 2 {
+        pilot up = dir_of(dir)
+        if tree_kind_of(up) != 2 { fs::make_dir(up) }
+        fs::make_dir(dir)
+    }
+    pilot t = fs::write_checked(tree_join(dir, "session.txt"), block.join("\n") + "\n")
+    fs::result_release(t)
+}
+
+-- Saves the session when the set of open files or the active tab changed.
+task watch_session() -> void {
+    if tree_root() == "" { give back }
+    if session_shape() != ap_w[15] { save_session() }
+}
+
+-- Reopens the files a folder had open last time.
+task restore_session(root: word) -> void {
+    pilot lines = session_lines()
+    pilot mut mine = false
+    pilot mut opened: List<int> = []
+    pilot mut active = 0 - 1
+    for each i in 0..lines.length() {
+        pilot l: word = lines[i]
+        if l.starts_with("folder\t") { mine = same_path(l.substring(7, l.length() - 7), root) }
+        else if mine and l.starts_with("tab\t") {
+            pilot f = l.split("\t")
+            if f.length() >= 4 {
+                pilot mut path: word = f[3]
+                for each k in 4..f.length() { path = path + "\t" + f[k] }
+                if tree_kind_of(path) == 1 and sortie_open_file(path) {
+                    pilot line: word = f[1]
+                    pilot col: word = f[2]
+                    sh_set_cursor(line.to_int(), col.to_int(), false)
+                    center_on(sh_cursor_line())
+                    opened.push(ap[1])
+                } else { opened.push(0 - 1) }
+            }
+        } else if mine and l.starts_with("active\t") { active = l.substring(7, l.length() - 7).to_int() }
+    }
+    if active >= 0 and active < opened.length() and opened[active] >= 0 { activate(opened[active]) }
+    ap_w[15] = session_shape()
+}
+
 -- Opens a folder (or a file and its folder) as the project.
 -- Opens a folder (or a file's folder). The path is used as given: typed
 -- input is trimmed where it is read; picker and recent paths may really
@@ -2620,6 +2731,8 @@ task open_target(target: word) -> bool {
     }
     pilot mut root = canon(path)
     if kind == 1 { root = dir_of(root) }
+    -- the folder being left keeps its session
+    save_session()
     tree_set_root(root)
     scout_index(root)
     index_symbols()
@@ -2627,6 +2740,7 @@ task open_target(target: word) -> bool {
     ap[16] = 1
     remember_folder(root)
     if kind == 1 { pilot opened = sortie_open_file(path) }
+    else { restore_session(root) }
     sumi_redraw()
     give back true
 }
@@ -4661,6 +4775,7 @@ task close_folder() -> void {
         status(why + ", so the folder stays open.")
         give back
     }
+    save_session()
     -- Save All skips untitled files: keep those with changes open (a close
     -- warning from earlier must not count as yes here)
     ap[22] = 0 - 1
@@ -4981,7 +5096,10 @@ task sortie_open_root(root: word) -> void {
 }
 
 task sortie_frame(p: Cockpit) -> bool {
-    if sumi_landed(p) or ap[60] == 1 { give back false }
+    if sumi_landed(p) or ap[60] == 1 {
+        save_session()
+        give back false
+    }
     pilot t0 = time::monotonic_ns()
     pilot window = sumi_window()
     ap[24] = ui::get_width(window)
@@ -5003,6 +5121,7 @@ task sortie_frame(p: Cockpit) -> bool {
     if ap[30] == 1 { settle_panel() }
     watch_disk()
     handle_events()
+    watch_session()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
@@ -5083,5 +5202,6 @@ task sortie_begin(target: word) -> void {
     index_symbols()
     load_recent()
     if file != "" { pilot opened = sortie_open_file(file) }
+    else if root != "" { restore_session(tree_root()) }
     ap_cockpit.push(p)
 }
