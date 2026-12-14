@@ -20,6 +20,7 @@ search = "src/search.fk"
 prefs = "src/prefs.fk"
 fold = "src/fold.fk"
 diff = "src/diff.fk"
+git = "src/git.fk"
 app = "src/app.fk"
 
 [exports]
@@ -71,3 +72,4 @@ rx = "tests/rx_test.fk"
 prefs = "tests/prefs_test.fk"
 fold = "tests/fold_test.fk"
 diff = "tests/diff_test.fk"
+git = "tests/git_test.fk"
