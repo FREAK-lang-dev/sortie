@@ -1617,7 +1617,8 @@ task git_events() -> void {
 task git_ran(label: word, code: int) -> void {
     if code == 0 {
         -- a commit that went in: the message box empties
-        if label == "commit" { ap_w[19] = "" }
+        -- (unless it now holds a newer message typed while git ran)
+        if label == "commit" and ap_w[19] == commit_sent[0] { ap_w[19] = "" }
         status("git " + label + ": done")
         give back
     }
@@ -2759,6 +2760,9 @@ task discard_now() -> void {
     git_discard(tracked, untracked)
 }
 
+-- the message of the last commit started: only that one empties the box
+pilot mut commit_sent: List<word> = [""]
+
 -- Commits the staged changes with the message box's text. With nothing
 -- staged it offers to stage every change first.
 task scm_commit() -> void {
@@ -2784,6 +2788,7 @@ task scm_commit() -> void {
         ask_box(ASK_COMMIT_ALL, "", "Nothing is staged. Stage " + what + " and commit them?")
         give back
     }
+    commit_sent[0] = ap_w[19]
     git_commit(ap_w[19], false, false)
 }
 
@@ -8210,7 +8215,10 @@ task ask_accept() -> void {
         pilot mut all = scm_rels(2)
         pilot merge = scm_rels(3)
         for each i in 0..merge.length() { all.push(merge[i]) }
-        if all.length() > 0 { git_stage_then_commit(all, ap_w[19]) }
+        if all.length() > 0 {
+            commit_sent[0] = ap_w[19]
+            git_stage_then_commit(all, ap_w[19])
+        }
     } else if kind == ASK_OVERWRITE {
         -- nothing written: give the typed path back to fix
         if not save_to(target) {
