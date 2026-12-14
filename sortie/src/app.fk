@@ -2640,11 +2640,24 @@ task ask_discard(rels: List<word>) -> void {
     pilot mut verb = "Discard changes to "
     if untracked and rels.length() == 1 { verb = "Delete untracked " }
     else if untracked { verb = "Discard (untracked: delete) " }
-    ask_box(ASK_DISCARD, rels.join("\n"), verb + what + "? Can't be undone.")
+    dc_rels.clear()
+    for each k in 0..rels.length() { dc_rels.push(rels[k]) }
+    dc_top[0] = git_top()
+    ask_box(ASK_DISCARD, "", verb + what + "? Can't be undone.")
 }
 
-task discard_now(target: word) -> void {
-    pilot rels = target.split("\n")
+-- the files a discard question is about, and the repository it was asked
+-- in (a yes after the folder changed discards nothing)
+pilot mut dc_rels: List<word> = []
+pilot mut dc_top: List<word> = [""]
+
+task discard_now() -> void {
+    if dc_top[0] == "" or dc_top[0] != git_top() {
+        status("The folder changed since the question; nothing was discarded.")
+        dc_rels.clear()
+        give back
+    }
+    pilot rels = dc_rels
     pilot mut tracked: List<word> = []
     pilot mut untracked: List<word> = []
     for each i in 0..rels.length() {
@@ -8011,7 +8024,7 @@ task ask_accept() -> void {
     } else if kind == ASK_REPLACE_FILES {
         replace_in_files()
     } else if kind == ASK_DISCARD {
-        discard_now(target)
+        discard_now()
     } else if kind == ASK_COMMIT_ALL {
         scm_stage_all()
         git_commit(ap_w[19], false, false)
