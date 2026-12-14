@@ -2872,8 +2872,12 @@ task paint_scm() -> void {
     }
     sumi_text_snapped(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, summary_color, 255)
     sumi_clip(x0, SC_LIST_Y, sw - 1, h - SC_LIST_Y)
+    -- scrolled no further than the list (it may have shrunk since)
+    pilot mut most = rows.length() * ROW_H - (h - SC_LIST_Y)
+    if most < 0 { most = 0 }
+    if ap[70] > most { ap[70] = most }
+    if ap[70] < 0 { ap[70] = 0 }
     pilot mut row = ap[70] / ROW_H
-    if row < 0 { row = 0 }
     repeat while row < rows.length() {
         pilot y = SC_LIST_Y + row * ROW_H - ap[70]
         if y > h { break }
