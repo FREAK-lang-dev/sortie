@@ -472,8 +472,9 @@ task git_finish() -> void {
     pilot mut why = process::command_error(t)
     pilot ended_by_us = gj[4]
     process::command_release(t)
-    -- stopped (by hand, for taking too long) or never given its input
-    if gj[4] == 1 {
+    -- stopped (by hand, for taking too long) or never given its input; a
+    -- command that finished well before the stop took hold keeps its 0
+    if gj[4] == 1 and code != 0 {
         code = 0 - 1
         why = "stopped"
         if kind == GK_RUN { git_log_line("Stopped.") }
