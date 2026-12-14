@@ -1,0 +1,294 @@
+-- sortie::live: checks a file while it is being typed. `freak check` reads
+-- files from disk, and a project only admits the sources its hangar.toml
+-- declares, so the unsaved text goes into a mirror of the project in a
+-- temp folder: the same files at the same places, the edited ones holding
+-- their unsaved text. The check runs there; its paths map back.
+
+use self::tree::{tree_join, tree_children}
+use self::scout::{scout_skip_dir}
+use self::hq::{hq_find, hq_windows}
+
+-- one mirror per project folder this session checked
+pilot mut lv_proj: List<word> = []
+pilot mut lv_root: List<word> = []
+-- files copied into a mirror: mirror index, relative path, disk stamp
+-- ("" = holds unsaved text, so the next sync copies the disk file again)
+pilot mut lv_of: List<int> = []
+pilot mut lv_rel: List<word> = []
+pilot mut lv_stamp: List<word> = []
+-- why the last mirror couldn't be made or filled ("" when it could)
+pilot mut lv_err: List<word> = [""]
+
+-- Bigger files at a project's top level aren't copied (only .fk files and
+-- what hangar.toml names, like a README, matter to a check).
+fixed pilot LV_TOP_MAX = 1048576
+-- Deeper folders than this aren't mirrored (a link loop).
+fixed pilot LV_MAX_DEPTH = 32
+
+task lv_error() -> word { give back lv_err[0] }
+
+task lv_stamp_of(path: word) -> word {
+    pilot t = fs::stat_checked(path)
+    pilot mut out = ""
+    if fs::result_ok(t) and fs::result_kind(t) == 1 { out = word_from_int(fs::result_size(t)) + ":" + word_from_int(fs::result_modified_ms(t)) }
+    fs::result_release(t)
+    give back out
+}
+
+task lv_size_of(path: word) -> int {
+    pilot t = fs::stat_checked(path)
+    pilot mut out = 0 - 1
+    if fs::result_ok(t) and fs::result_kind(t) == 1 { out = fs::result_size(t) }
+    fs::result_release(t)
+    give back out
+}
+
+task lv_temp_base() -> word {
+    pilot mut base = process::env("TMPDIR")
+    if hq_windows() {
+        base = process::env("TEMP")
+        if base == "" { base = process::env("TMP") }
+    }
+    if base == "" { base = "/tmp" }
+    give back base
+}
+
+-- The mirror folder of a project folder (or of a lone file's folder),
+-- made on first use. "" when it can't be made (lv_error says why).
+task lv_mirror(proj: word) -> word {
+    for each i in 0..lv_proj.length() {
+        if lv_proj[i] == proj { give back lv_root[i] }
+    }
+    pilot made = fs::temp_dir(lv_temp_base(), "sortie-live-")
+    pilot mut root = ""
+    if fs::result_ok(made) { root = fs::result_word(made) }
+    else { lv_err[0] = "couldn't make a temp folder: " + fs::result_error(made) }
+    fs::result_release(made)
+    if root == "" { give back "" }
+    -- the same spelling freak check prints (no /tmp vs /private/tmp)
+    pilot c = fs::canonical_path(root)
+    if fs::result_ok(c) { root = fs::result_word(c) }
+    fs::result_release(c)
+    if root.starts_with("\\\\?\\") { root = root.substring(4, root.length() - 4) }
+    lv_proj.push(proj)
+    lv_root.push(root)
+    give back root
+}
+
+task lv_index(proj: word) -> int {
+    for each i in 0..lv_proj.length() {
+        if lv_proj[i] == proj { give back i }
+    }
+    give back 0 - 1
+}
+
+task lv_entry(m: int, rel: word) -> int {
+    for each i in 0..lv_rel.length() {
+        if lv_of[i] == m and lv_rel[i] == rel { give back i }
+    }
+    give back 0 - 1
+}
+
+-- Makes the folders on the way to rel inside root.
+task lv_dirs(root: word, rel: word) -> void {
+    pilot parts = rel.split("/")
+    pilot mut at = root
+    for each i in 0..parts.length() - 1 {
+        at = tree_join(at, parts[i])
+        fs::make_dir(at)
+    }
+}
+
+-- hangar.toml with every relative `path = "..."` made absolute (the
+-- mirror lives elsewhere, so ../cockpit-sumi has to point back).
+task lv_toml(text: word, proj: word) -> word {
+    pilot lines = text.split("\n")
+    pilot mut out: List<word> = []
+    for each i in 0..lines.length() {
+        pilot line: word = lines[i]
+        pilot p = hq_find(line, "path = \"")
+        if p >= 0 {
+            pilot from = p + 8
+            pilot mut stop = from
+            repeat while stop < line.length() and line.byte_at(stop) != 34 { stop += 1 }
+            pilot val = line.substring(from, stop - from)
+            if not lv_absolute(val) {
+                pilot full = (proj + "/" + val).replace("\\", "/")
+                out.push(line.substring(0, from) + full + line.substring(stop, line.length() - stop))
+                continue
+            }
+        }
+        out.push(line)
+    }
+    give back out.join("\n")
+}
+
+task lv_absolute(p: word) -> bool {
+    if p.starts_with("/") or p.starts_with("\\") { give back true }
+    give back p.length() >= 2 and p.byte_at(1) == 58
+}
+
+-- Copies one project file into the mirror when its disk stamp changed.
+task lv_copy(m: int, proj: word, rel: word) -> void {
+    pilot src = tree_join(proj, rel)
+    pilot st = lv_stamp_of(src)
+    pilot e = lv_entry(m, rel)
+    if e >= 0 and lv_stamp[e] == st { give back }
+    pilot t = fs::read_ticket(src)
+    if not fs::result_ok(t) {
+        fs::result_release(t)
+        give back
+    }
+    pilot mut text = fs::result_word(t)
+    fs::result_release(t)
+    if rel == "hangar.toml" { text = lv_toml(text, proj) }
+    lv_dirs(lv_root[m], rel)
+    pilot w = fs::write_checked(tree_join(lv_root[m], rel), text)
+    pilot good = fs::result_ok(w)
+    if not good { lv_err[0] = "couldn't write the mirror: " + fs::result_error(w) }
+    fs::result_release(w)
+    if not good { give back }
+    if e >= 0 { lv_stamp[e] = st }
+    else {
+        lv_of.push(m)
+        lv_rel.push(rel)
+        lv_stamp.push(st)
+    }
+}
+
+task lv_walk(m: int, proj: word, dir: word, rel: word, depth: int, seen: List<word>) -> void {
+    if depth > LV_MAX_DEPTH { give back }
+    pilot mut kinds: List<int> = []
+    pilot names = tree_children(dir, kinds)
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        pilot mut r = name
+        if rel != "" { r = rel + "/" + name }
+        if kinds[i] == 2 {
+            if not scout_skip_dir(name) and not name.starts_with(".") { lv_walk(m, proj, tree_join(dir, name), r, depth + 1, seen) }
+        } else if name.ends_with(".fk") or (rel == "" and lv_size_of(tree_join(dir, name)) <= LV_TOP_MAX) {
+            seen.push(r)
+            lv_copy(m, proj, r)
+        }
+    }
+}
+
+-- Brings a project's mirror up to date with its folder: new and changed
+-- files are copied, files gone from the folder are removed. Gives back
+-- the mirror folder, "" when there is none (lv_error says why).
+task lv_sync(proj: word) -> word {
+    lv_err[0] = ""
+    pilot root = lv_mirror(proj)
+    if root == "" { give back "" }
+    pilot m = lv_index(proj)
+    pilot mut seen: List<word> = []
+    lv_walk(m, proj, proj, "", 0, seen)
+    if lv_err[0] != "" { give back "" }
+    -- forget what's gone
+    pilot mut ko: List<int> = []
+    pilot mut kr: List<word> = []
+    pilot mut ks: List<word> = []
+    for each i in 0..lv_rel.length() {
+        pilot mut keep = lv_of[i] != m
+        if not keep {
+            for each j in 0..seen.length() {
+                if seen[j] == lv_rel[i] { keep = true }
+            }
+        }
+        if keep {
+            ko.push(lv_of[i])
+            kr.push(lv_rel[i])
+            ks.push(lv_stamp[i])
+        } else {
+            pilot gone = fs::remove_checked(tree_join(root, lv_rel[i]))
+            fs::result_release(gone)
+        }
+    }
+    lv_of.clear()
+    lv_rel.clear()
+    lv_stamp.clear()
+    for each k in 0..ko.length() {
+        lv_of.push(ko[k])
+        lv_rel.push(kr[k])
+        lv_stamp.push(ks[k])
+    }
+    give back root
+}
+
+-- Puts unsaved text in the mirror at rel; the next sync copies the disk
+-- file back (so a closed, unsaved tab stops counting).
+task lv_put(proj: word, rel: word, text: word) -> bool {
+    pilot m = lv_index(proj)
+    if m < 0 { give back false }
+    lv_dirs(lv_root[m], rel)
+    pilot w = fs::write_checked(tree_join(lv_root[m], rel), text)
+    pilot good = fs::result_ok(w)
+    if not good { lv_err[0] = "couldn't write the mirror: " + fs::result_error(w) }
+    fs::result_release(w)
+    pilot e = lv_entry(m, rel)
+    if e >= 0 { lv_stamp[e] = "" }
+    else {
+        lv_of.push(m)
+        lv_rel.push(rel)
+        lv_stamp.push("")
+    }
+    give back good
+}
+
+-- Whether rel is declared in the [modules] table of a hangar.toml text:
+-- checking a module on its own reports a missing main() that isn't real.
+task lv_is_module(toml: word, rel: word) -> bool {
+    pilot lines = toml.replace("\r", "").split("\n")
+    pilot mut in_modules = false
+    pilot want = rel.replace("\\", "/")
+    for each i in 0..lines.length() {
+        pilot line = lines[i].trim()
+        if line.starts_with("[") { in_modules = line == "[modules]" }
+        else if in_modules {
+            pilot eq = hq_find(line, "=")
+            if eq > 0 {
+                pilot mut val = line.substring(eq + 1, line.length() - eq - 1).trim()
+                if val.starts_with("\"") and val.ends_with("\"") and val.length() >= 2 { val = val.substring(1, val.length() - 2) }
+                val = val.replace("\\", "/")
+                if val.starts_with("./") { val = val.substring(2, val.length() - 2) }
+                if val == want { give back true }
+            }
+        }
+    }
+    give back false
+}
+
+-- Removes a folder and everything in it (best effort).
+task lv_remove_tree(dir: word, depth: int) -> void {
+    if depth > LV_MAX_DEPTH + 8 { give back }
+    pilot t = fs::list_dir_checked(dir)
+    pilot mut names: List<word> = []
+    if fs::result_ok(t) {
+        for each i in 0..fs::result_count(t) { names.push(fs::result_entry(t, i)) }
+    }
+    fs::result_release(t)
+    for each j in 0..names.length() {
+        pilot p = tree_join(dir, names[j])
+        pilot st = fs::stat_checked(p)
+        pilot mut kind = 0
+        if fs::result_ok(st) { kind = fs::result_kind(st) }
+        fs::result_release(st)
+        if kind == 2 { lv_remove_tree(p, depth + 1) }
+        else {
+            pilot r = fs::remove_checked(p)
+            fs::result_release(r)
+        }
+    }
+    pilot d = fs::rmdir_checked(dir)
+    fs::result_release(d)
+}
+
+-- Removes every mirror this session made (when the window closes).
+task lv_cleanup() -> void {
+    for each i in 0..lv_root.length() { lv_remove_tree(lv_root[i], 0) }
+    lv_proj.clear()
+    lv_root.clear()
+    lv_of.clear()
+    lv_rel.clear()
+    lv_stamp.clear()
+}
