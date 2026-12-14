@@ -1398,12 +1398,11 @@ task git_shown_ok() -> bool { give back gsh_ok[0] == 1 }
 
 -- ── staging one hunk ────────────────────────────────────────────────────
 
--- Stages one hunk: base lines a0..a0+alen of the staged text become the
--- editor's lines b0..b0+blen. base_nl / cur_nl: the text ends with a
--- newline (a last line without one gets git's "No newline" mark).
--- crlf: the staged file ends its lines with \r\n.
-task git_stage_hunk(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool, crlf: bool) -> void {
-    pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, base_nl, cur_nl, crlf)
+-- Stages one hunk: lines a0..a0+alen of the staged text base become the
+-- editor's lines b0..b0+blen. cur_nl: the editor's text ends with a
+-- newline.
+task git_stage_hunk(rel: word, base: word, cur: List<word>, a0: int, alen: int, b0: int, blen: int, cur_nl: bool) -> void {
+    pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, cur_nl)
     -- context lines make git refuse the patch if the staged text around
     -- the change isn't what the editor showed
     pilot mut args: List<word> = ["apply", "--cached", "--whitespace=nowarn", "-"]
@@ -1447,15 +1446,19 @@ task git_patch_path(p: word) -> word {
 }
 
 -- One hunk (base lines a0.. replaced by cur lines b0..) as a patch on the
--- staged text, with up to GT_CONTEXT lines of context from the staged
--- text on each side. crlf: the staged file ends its lines with \r\n.
-task git_hunk_patch(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool, crlf: bool) -> word {
-    pilot mut eol = ""
-    if crlf { eol = "\r" }
+-- staged text base, with up to GT_CONTEXT lines of context from it on each
+-- side. Context and removed lines keep base's own line ends (CRLF or LF,
+-- line by line); added lines end like base's first line. A last line
+-- without a line end gets git's "No newline" mark.
+task git_hunk_patch(rel: word, base: word, cur: List<word>, a0: int, alen: int, b0: int, blen: int, cur_nl: bool) -> word {
+    pilot raw = git_raw_lines(base)
+    pilot nbase = raw.length()
+    pilot mut add_eol = ""
+    if git_crlf_first(base) { add_eol = "\r" }
     pilot mut before = GT_CONTEXT
     if before > a0 { before = a0 }
     pilot mut after = GT_CONTEXT
-    if after > base.length() - a0 - alen { after = base.length() - a0 - alen }
+    if after > nbase - a0 - alen { after = nbase - a0 - alen }
     pilot mut parts: List<word> = []
     parts.push("diff --git " + git_patch_path("a/" + rel) + " " + git_patch_path("b/" + rel))
     parts.push("--- " + git_patch_path("a/" + rel))
@@ -1470,18 +1473,42 @@ task git_hunk_patch(rel: word, base: List<word>, cur: List<word>, a0: int, alen:
     pilot mut bstart = first + 1
     if new_n == 0 { bstart = first }
     parts.push("@@ -" + word_from_int(astart) + "," + word_from_int(old_n) + " +" + word_from_int(bstart) + "," + word_from_int(new_n) + " @@")
-    for each i in first..a0 { parts.push(" " + base[i] + eol) }
-    for each i in a0..(a0 + alen) {
-        parts.push("-" + base[i] + eol)
-        if i == base.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
-    }
+    pilot base_nl = base == "" or base.ends_with("\n")
+    for each i in first..a0 { git_patch_base_line(parts, " ", raw, i, base_nl) }
+    for each i in a0..(a0 + alen) { git_patch_base_line(parts, "-", raw, i, base_nl) }
     for each i in b0..(b0 + blen) {
-        parts.push("+" + cur[i] + eol)
-        if i == cur.length() - 1 and not cur_nl { parts.push("\\ No newline at end of file") }
+        if i == cur.length() - 1 and not cur_nl {
+            parts.push("+" + cur[i])
+            parts.push("\\ No newline at end of file")
+        } else { parts.push("+" + cur[i] + add_eol) }
     }
-    for each i in (a0 + alen)..(a0 + alen + after) {
-        parts.push(" " + base[i] + eol)
-        if i == base.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
-    }
+    for each i in (a0 + alen)..(a0 + alen + after) { git_patch_base_line(parts, " ", raw, i, base_nl) }
     give back parts.join("\n") + "\n"
+}
+
+-- Line i of base as it is (a CR before its LF stays), with the "No
+-- newline" mark when it is the last and ends the text without a line end.
+task git_patch_base_line(parts: List<word>, mark: word, raw: List<word>, i: int, base_nl: bool) -> void {
+    parts.push(mark + raw[i])
+    if i == raw.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
+}
+
+-- base's lines with nothing taken off but the LF between them (so a CR
+-- that ends a line stays on it); a final line end adds no line.
+task git_raw_lines(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if text == "" { give back out }
+    pilot parts = text.split("\n")
+    pilot mut count = parts.length()
+    if text.ends_with("\n") { count -= 1 }
+    for each i in 0..count { out.push(parts[i]) }
+    give back out
+}
+
+-- Whether text's first line ends in CR LF.
+task git_crlf_first(text: word) -> bool {
+    for each i in 0..text.length() {
+        if text.byte_at(i) == 10 { give back i > 0 and text.byte_at(i - 1) == 13 }
+    }
+    give back false
 }

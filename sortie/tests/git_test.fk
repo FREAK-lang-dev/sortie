@@ -177,7 +177,7 @@ task t3() -> void {
     pilot cur = dl_lines("one\nTWO\nthree\nfour\n")
     pilot h = dl_diff(base, cur)
     test_assert_int("two hunks", 8, h.length())
-    git_stage_hunk(rel, base, cur, h[0], h[1], h[2], h[3], true, true, false)
+    git_stage_hunk(rel, git_base_text(rel), cur, h[0], h[1], h[2], h[3], true)
     git_wait()
     test_assert_int("hunk applied", 0, git_last_exit())
     git_show("", rel, "staged")
@@ -187,7 +187,7 @@ task t3() -> void {
     -- the second (added line at the end) on top of the new index
     pilot base2 = dl_lines(git_shown_text())
     pilot h2 = dl_diff(base2, cur)
-    git_stage_hunk(rel, base2, cur, h2[0], h2[1], h2[2], h2[3], true, true, false)
+    git_stage_hunk(rel, git_shown_text(), cur, h2[0], h2[1], h2[2], h2[3], true)
     git_wait()
     git_show("", rel, "staged")
     git_wait()
@@ -199,7 +199,7 @@ task t3() -> void {
     pilot nb = dl_lines("x\ny")
     pilot nc = dl_lines("x\nz")
     pilot hn = dl_diff(nb, nc)
-    git_stage_hunk("n.fk", nb, nc, hn[0], hn[1], hn[2], hn[3], false, false, false)
+    git_stage_hunk("n.fk", "x\ny", nc, hn[0], hn[1], hn[2], hn[3], false)
     git_wait()
     test_assert_int("no-newline hunk applied", 0, git_last_exit())
     git_show("", "n.fk", "staged")
@@ -214,7 +214,7 @@ task t3() -> void {
     pilot hs = dl_diff(sb, sc)
     fs::write(root + "/s.fk", "1\n2\n3\nFOUR\n5\n6\n7\n")
     test_assert_int("index moves on", 0, sh("git add s.fk", root))
-    git_stage_hunk("s.fk", sb, sc, hs[0], hs[1], hs[2], hs[3], true, true, false)
+    git_stage_hunk("s.fk", "1\n2\n3\n4\n5\n6\n7\n", sc, hs[0], hs[1], hs[2], hs[3], true)
     git_wait()
     test_assert("stale hunk refused", git_last_exit() != 0)
     git_show("", "s.fk", "staged")
@@ -227,7 +227,7 @@ task t3() -> void {
     pilot wb = dl_lines("x\r\ny\r\n")
     pilot wc = dl_lines("x\r\nz\r\n")
     pilot hw = dl_diff(wb, wc)
-    git_stage_hunk("w.fk", wb, wc, hw[0], hw[1], hw[2], hw[3], true, true, true)
+    git_stage_hunk("w.fk", "x\r\ny\r\n", wc, hw[0], hw[1], hw[2], hw[3], true)
     git_wait()
     test_assert_int("crlf hunk applied", 0, git_last_exit())
     git_show("", "w.fk", "staged")
@@ -240,7 +240,7 @@ task t3() -> void {
     pilot tb = dl_lines("p\nq\n")
     pilot tc = dl_lines("p\nQ\n")
     pilot ht = dl_diff(tb, tc)
-    git_stage_hunk("t\tb.fk", tb, tc, ht[0], ht[1], ht[2], ht[3], true, true, false)
+    git_stage_hunk("t\tb.fk", "p\nq\n", tc, ht[0], ht[1], ht[2], ht[3], true)
     git_wait()
     test_assert_int("quoted-name hunk applied", 0, git_last_exit())
     git_show("", "t\tb.fk", "staged")
@@ -362,15 +362,15 @@ task t6() -> void {
 task t5() -> void {
     pilot mut a: List<word> = ["x"]
     pilot mut b: List<word> = ["new", "x"]
-    test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n x\n", git_hunk_patch("f", a, b, 0, 0, 0, 1, true, true, false))
-    test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,1 @@\n-new\n x\n", git_hunk_patch("f", b, a, 0, 1, 0, 0, true, true, false))
-    pilot mut c: List<word> = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n x\n", git_hunk_patch("f", "x\n", b, 0, 0, 0, 1, true))
+    test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,1 @@\n-new\n x\n", git_hunk_patch("f", "new\nx\n", a, 0, 1, 0, 0, true))
     pilot mut d: List<word> = ["1", "2", "3", "4", "FIVE", "6", "7", "8", "9"]
-    test_assert_word("three lines each side", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n", git_hunk_patch("f", c, d, 4, 1, 4, 1, true, true, false))
-    pilot mut e: List<word> = ["x", "y"]
+    test_assert_word("three lines each side", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n", git_hunk_patch("f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", d, 4, 1, 4, 1, true))
     pilot mut g: List<word> = ["x", "z"]
-    test_assert_word("crlf", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n", git_hunk_patch("f", e, g, 1, 1, 1, 1, true, true, true))
-    test_assert_word("no newline", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+z\n\\ No newline at end of file\n", git_hunk_patch("f", e, g, 1, 1, 1, 1, false, false, false))
+    test_assert_word("crlf", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n", git_hunk_patch("f", "x\r\ny\r\n", g, 1, 1, 1, 1, true))
+    test_assert_word("no newline", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+z\n\\ No newline at end of file\n", git_hunk_patch("f", "x\ny", g, 1, 1, 1, 1, false))
+    -- line ends taken line by line: a CRLF line, then a last line with none
+    test_assert_word("mixed ends", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\n\\ No newline at end of file\n+z\r\n", git_hunk_patch("f", "x\r\ny", g, 1, 1, 1, 1, true))
     test_assert_word("plain name", "a/f.fk", git_patch_path("a/f.fk"))
     test_assert_word("quoted name", "\"a/t\\tb\\\\c\\\"\"", git_patch_path("a/t\tb\\c\""))
 }
