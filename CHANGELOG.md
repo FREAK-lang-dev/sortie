@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+Git
+- Changed files are coloured in the explorer and on their tabs (modified,
+  added, deleted, conflicted, ignored); folders with changes get a dot.
+- Gutter bars mark changed, added and deleted lines against the staged
+  text. Click one to peek: stage or revert just that change, or step to
+  the next one (Alt+F5 / Shift+Alt+F5).
+- Source control view (Ctrl+Shift+G, or the branch icon): commit message
+  box (Enter commits, Shift+Enter adds a line), staged / changes / merge
+  groups with stage, unstage and discard per file or all at once, Push
+  (Publish for a new branch), Pull, Fetch and Stash.
+- Branch picker: switch to a local or remote branch, or type a name to make
+  one. Stash and Pop Stash in the Git menu.
+- Diff view, side by side or inline: open it from a source control row or
+  Git > Open Changes.
+- Line blame (Git > Toggle Line Blame) after the cursor line, File History
+  (pick a commit to see its change) and Git Log with the branch graph.
+- Merge conflicts are highlighted with Accept Current, Accept Incoming and
+  Accept Both above each block; Git > Next Conflict jumps between them.
+
+Live checks
+- .fk files are checked a moment after you stop typing, before you save:
+  the unsaved text is checked in a copy of the project in a temp folder, and
+  its errors show as squiggles and in Problems like saved ones. Settings:
+  live_checks = on/off and live_checks_delay_ms.
+- A module checked on its own no longer reports a missing main().
+- Signature help: inside a call, the signature shows above the line with
+  the current parameter picked out (Esc hides it, Ctrl+Shift+Space shows it).
+- Rename symbol (F2 in the editor): a task, shape, route or global changes
+  across the project, a local only inside its task. Open files change in
+  the editor (Ctrl+Z undoes), closed ones are written.
+- Quick fixes (Alt+Enter, or Edit > Quick Fix): import a name from the
+  project module that defines it, change a misspelled name to a close one,
+  give a binding the type it is given, write `and` / `or` for `&&` / `||`.
+
 Editing
 - Line commands: move lines (Alt+Up/Down), copy lines (Shift+Alt+Up/Down),
   delete lines (Ctrl+Shift+K), new line below / above (Ctrl+Enter /
