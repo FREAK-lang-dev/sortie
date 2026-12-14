@@ -138,16 +138,20 @@ task dl_crlf(text: word) -> bool {
 }
 
 -- The hunks of dl_diff, plus the final-newline difference dl_lines can't
--- see: when only one side ends its last line, the last line of each side
--- becomes (or joins) a changed hunk, so it shows, stages and reverts.
+-- see: a last line whose line end comes or goes becomes (or joins) a
+-- changed hunk, with the other side's last line, so it shows, stages and
+-- reverts.
 task dl_diff_eof(a: List<word>, b: List<word>, a_nl: bool, b_nl: bool) -> List<int> {
     pilot hunks = dl_diff(a, b)
     pilot na = a.length()
     pilot nb = b.length()
-    if a_nl == b_nl or na == 0 or nb == 0 { give back hunks }
+    if (a_nl and b_nl) or na == 0 or nb == 0 { give back hunks }
     pilot k = hunks.length()
     if k >= 4 and hunks[k - 4] + hunks[k - 3] == na and hunks[k - 2] + hunks[k - 1] == nb {
-        -- the last hunk already reaches the end: make it hold both last lines
+        -- the last hunk already reaches the end: make it hold both last
+        -- lines (when neither side ends its last line, a last line left
+        -- out of the hunk still gains or loses its line end: "x" against
+        -- "x\ny")
         if hunks[k - 3] == 0 or hunks[k - 1] == 0 {
             hunks[k - 4] = hunks[k - 4] - 1
             hunks[k - 3] = hunks[k - 3] + 1
@@ -156,6 +160,8 @@ task dl_diff_eof(a: List<word>, b: List<word>, a_nl: bool, b_nl: bool) -> List<i
         }
         give back hunks
     }
+    -- both unterminated, and the last lines match: nothing to add
+    if a_nl == b_nl { give back hunks }
     hunks.push(na - 1)
     hunks.push(1)
     hunks.push(nb - 1)

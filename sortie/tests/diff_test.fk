@@ -189,6 +189,10 @@ task t6() -> void {
     pilot d = dl_lines("q\ny\n")
     test_assert_word("an earlier change stays apart", "0,1,0,1 1,1,1,1", hs(dl_diff_eof(a, dl_lines("q\ny"), true, false)))
     test_assert_word("empty side: the plain diff", "0,0,0,2", hs(dl_diff_eof(dl_lines(""), a, true, true)))
+    -- neither ends its last line, but "x" gains a line end in "x\ny"
+    test_assert_word("unterminated x gains its end", "0,1,0,2", hs(dl_diff_eof(dl_lines("x"), dl_lines("x\ny"), false, false)))
+    test_assert_word("and loses it", "0,2,0,1", hs(dl_diff_eof(dl_lines("x\ny"), dl_lines("x"), false, false)))
+    test_assert_word("matching unterminated last lines stay out", "0,0,0,1", hs(dl_diff_eof(dl_lines("x"), dl_lines("y\nx"), false, false)))
     test_assert("ends its line", dl_ends_line("a\n") and dl_ends_line("") and not dl_ends_line("a"))
     test_assert("crlf seen", dl_crlf("a\r\nb") and not dl_crlf("a\nb\r\n") and not dl_crlf("ab"))
 }
