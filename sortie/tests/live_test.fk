@@ -1,6 +1,6 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
 use self::live::{lv_toml, lv_is_module, lv_sync, lv_put, lv_mirror, lv_cleanup, lv_error, lv_remove_tree}
-use self::hq::{hq_unmirror, hq_merge_problems_as, hq_set_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_use_freak, hq_check_mirrored, hq_checking_mirror, hq_poll, hq_busy, hq_windows}
+use self::hq::{hq_unmirror, hq_merge_problems_as, hq_set_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_use_freak, hq_check_mirrored, hq_checking_mirror, hq_poll, hq_busy, hq_windows, hq_check, hq_take_cut_live, hq_stop}
 use self::tree::{tree_kind_of, tree_join}
 
 task read_text(path: word) -> word {
@@ -147,10 +147,36 @@ task t5() -> void {
     lv_remove_tree(dir, 0)
 }
 
+-- a check of unsaved text cut short by a newer check is handed back to
+-- the window, to check that text again
+task t6() -> void {
+    if hq_windows() { give back }
+    pilot dir = temp_folder("sortie-live-slow-")
+    pilot script = tree_join(dir, "freak")
+    fs::write(script, "#!/bin/sh\nsleep 5\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    test_assert_word("nothing cut yet", "", hq_take_cut_live())
+    test_assert("live check starts", hq_check_mirrored("/p/src/a.fk", "/tmp/m3/src/a.fk", "/tmp", "/q", false))
+    test_assert("a saved file's check starts", hq_check("/p/src/b.fk", "/tmp", false))
+    test_assert_word("the cut live check comes back", "/p/src/a.fk", hq_take_cut_live())
+    test_assert_word("once", "", hq_take_cut_live())
+    -- a saved file's check cut short isn't a live one
+    test_assert("another check", hq_check("/p/src/c.fk", "/tmp", false))
+    test_assert_word("not live", "", hq_take_cut_live())
+    -- nor one cut by a check of the same file, saved
+    test_assert("live again", hq_check_mirrored("/p/src/a.fk", "/tmp/m3/src/a.fk", "/tmp", "/q", false))
+    test_assert("the file itself", hq_check("/p/src/a.fk", "/tmp", false))
+    test_assert_word("its saved check stands in", "", hq_take_cut_live())
+    hq_stop(1)
+    lv_remove_tree(dir, 0)
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
     t5()
+    t6()
 }
