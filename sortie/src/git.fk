@@ -1076,11 +1076,15 @@ task git_discard(rels: List<word>, untracked: List<word>) -> void {
 
 -- Commits the staged changes; the message goes in through stdin, so any
 -- text works. all: stage tracked changes first (commit -a).
-task git_commit(message: word, all: bool, amend: bool) -> void {
+task git_commit(message: word, all: bool, amend: bool) -> void { git_commit_as(message, all, amend, "commit") }
+
+-- git_commit whose job (and its event's tag) is called label, so the
+-- window can tell its commits apart.
+task git_commit_as(message: word, all: bool, amend: bool, label: word) -> void {
     pilot mut args: List<word> = ["commit", "-F", "-"]
     if all { args.push("-a") }
     if amend { args.push("--amend") }
-    git_run_input(args, "commit", message)
+    git_run_input(args, label, message)
 }
 
 -- Pushes the branch that is checked out when the push runs (a branch
@@ -1099,10 +1103,12 @@ task git_running() -> bool { give back gj[0] == 1 }
 
 -- Stages files, then commits only if staging worked (the message stays
 -- in the box when it didn't).
-task git_stage_then_commit(rels: List<word>, message: word) -> void {
+task git_stage_then_commit(rels: List<word>, message: word) -> void { git_stage_then_commit_as(rels, message, "commit") }
+
+task git_stage_then_commit_as(rels: List<word>, message: word, label: word) -> void {
     git_stage(rels)
     gq_next_need[0] = 1
-    git_commit(message, false, false)
+    git_commit_as(message, false, false, label)
 }
 
 task git_push() -> void {

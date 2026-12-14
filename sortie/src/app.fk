@@ -17,7 +17,7 @@ use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, p
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
-use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit, git_stop, git_running, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -1597,6 +1597,9 @@ task git_follow_folder() -> void {
     if df[0] > 0 and df[1] != 0 { diff_close() }
     -- blame asks again in the new repository (the toggle stays as it was)
     blame_forget()
+    -- commits still queued were dropped with the old repository
+    commit_ids.clear()
+    commit_msgs.clear()
 }
 
 -- Acts on git jobs that ended: a command the user asked for says how it
@@ -1617,11 +1620,16 @@ task git_events() -> void {
 }
 
 task git_ran(label: word, code: int) -> void {
+    -- "commit #3": the third commit started (its message is kept apart,
+    -- so a later one typed while it ran isn't the one cleared)
+    pilot mut shown = label
+    if label.starts_with("commit #") { shown = "commit" }
+    if code != 0 { pilot dropped = commit_done(label) }
     if code == 0 {
         -- a commit that went in: the message box empties
         -- (unless it now holds a newer message typed while git ran)
-        if label == "commit" and ap_w[19] == commit_sent[0] { ap_w[19] = "" }
-        status("git " + label + ": done")
+        if commit_done(label) == ap_w[19] { ap_w[19] = "" }
+        status("git " + shown + ": done")
         give back
     }
     -- git's first "fatal:" or "error:" line says why; else its last line
@@ -1638,7 +1646,7 @@ task git_ran(label: word, code: int) -> void {
         i -= 1
     }
     if why == "" { why = "exit code " + word_from_int(code) }
-    status("git " + label + " failed: " + why)
+    status("git " + shown + " failed: " + why)
 }
 
 -- ── change marks: the open file against git's staged text ──────────────
@@ -2803,8 +2811,43 @@ task discard_now() -> void {
     git_discard(tracked, untracked)
 }
 
--- the message of the last commit started: only that one empties the box
-pilot mut commit_sent: List<word> = [""]
+-- the message of each commit job still queued or running, by number: a
+-- commit that goes in empties the box only if it still holds its message
+pilot mut commit_ids: List<int> = []
+pilot mut commit_msgs: List<word> = []
+pilot mut commit_seq: List<int> = [0]
+
+-- A new commit job's label ("commit #N"), remembering its message.
+task commit_label(message: word) -> word {
+    commit_seq[0] = commit_seq[0] + 1
+    commit_ids.push(commit_seq[0])
+    commit_msgs.push(message)
+    give back "commit #" + word_from_int(commit_seq[0])
+}
+
+-- The message of the commit job called label, forgotten now that it
+-- ended ("" for any other job, or one already forgotten).
+task commit_done(label: word) -> word {
+    if not label.starts_with("commit #") { give back "" }
+    pilot n = label.substring(8, label.length() - 8).to_int()
+    pilot mut msg = ""
+    pilot mut ids: List<int> = []
+    pilot mut msgs: List<word> = []
+    for each i in 0..commit_ids.length() {
+        if commit_ids[i] == n { msg = commit_msgs[i] } else {
+            ids.push(commit_ids[i])
+            msgs.push(commit_msgs[i])
+        }
+    }
+    commit_ids.clear()
+    commit_msgs.clear()
+    for each j in 0..ids.length() {
+        commit_ids.push(ids[j])
+        commit_msgs.push(msgs[j])
+    }
+    give back msg
+}
+
 -- Commit All's question: the repository and the changes it named
 pilot mut commit_all_asked: List<word> = [""]
 
@@ -2840,8 +2883,7 @@ task scm_commit() -> void {
         ask_box(ASK_COMMIT_ALL, "", "Nothing is staged. Stage " + what + " and commit them?")
         give back
     }
-    commit_sent[0] = ap_w[19]
-    git_commit(ap_w[19], false, false)
+    git_commit_as(ap_w[19], false, false, commit_label(ap_w[19]))
 }
 
 -- Switch Branch: asks git for the branches, then opens the picker.
@@ -8278,8 +8320,7 @@ task ask_accept() -> void {
             pilot merge = scm_rels(3)
             for each i in 0..merge.length() { all.push(merge[i]) }
             if all.length() > 0 {
-                commit_sent[0] = ap_w[19]
-                git_stage_then_commit(all, ap_w[19])
+                git_stage_then_commit_as(all, ap_w[19], commit_label(ap_w[19]))
             }
         }
     } else if kind == ASK_OVERWRITE {
