@@ -274,19 +274,27 @@ task radar_complete(prefix: word, limit: int) -> List<int> {
 -- index (commas before the cursor in that call) goes in arg[0].
 task radar_call_paren(text: word, arg: List<int>) -> int {
     pilot mut at: List<int> = []
+    -- '(' '[' '{' as their bytes; 1 for a string's "{" interpolation
     pilot mut kind: List<int> = []
     pilot mut commas: List<int> = []
+    pilot mut in_str = false
     pilot mut i = 0
     pilot n = text.length()
     repeat while i < n {
         pilot b = text.byte_at(i)
-        if b == 34 {
-            -- a string, to its closing quote (or the end of the line)
-            i += 1
-            repeat while i < n and text.byte_at(i) != 34 and text.byte_at(i) != 10 {
-                if text.byte_at(i) == 92 { i += 1 }
-                i += 1
+        if in_str {
+            -- string text: an escape skips the next byte (so "\{" is
+            -- text); "{" starts an expression, scanned as code
+            if b == 92 { i += 1 }
+            else if b == 34 or b == 10 { in_str = false }
+            else if b == 123 {
+                at.push(i)
+                kind.push(1)
+                commas.push(0)
+                in_str = false
             }
+        } else if b == 34 {
+            in_str = true
         } else if b == 45 and i + 1 < n and text.byte_at(i + 1) == 45 {
             repeat while i < n and text.byte_at(i) != 10 { i += 1 }
         } else if b == 40 or b == 91 or b == 123 {
@@ -298,6 +306,8 @@ task radar_call_paren(text: word, arg: List<int>) -> int {
                 pilot g1 = at.pop()
                 pilot g2 = kind.pop()
                 pilot g3 = commas.pop()
+                -- the end of an interpolation: back in the string
+                if g2 == 1 { in_str = true }
             }
         } else if b == 44 and at.length() > 0 {
             commas[commas.length() - 1] = commas[commas.length() - 1] + 1

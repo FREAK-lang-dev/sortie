@@ -75,6 +75,9 @@ task t4() -> void {
     test_assert_word("bare group has no name", "#0", call_of("pilot x = (a + "))
     test_assert_word("across lines", "add#1", call_of("add(\n    1,\n    "))
     test_assert_word("a comment's paren doesn't count", "-", call_of("x -- see f(\n"))
+    test_assert_word("a call inside an interpolation", "add#1", call_of("say \"sum: \{add(1, "))
+    test_assert_word("after the interpolation, string text again", "f#1", call_of("f(a, \"\{b} (, "))
+    test_assert_word("an escaped brace is text", "f#0", call_of("f(\"\\\{add(1, "))
 
     pilot sig = "task add(a: int, b: List<int>, c: (int, word)) -> int"
     test_assert_word("param 0", "a: int", span_of(sig, 0))
