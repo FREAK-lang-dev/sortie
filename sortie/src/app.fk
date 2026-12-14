@@ -17,7 +17,7 @@ use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, p
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
-use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_stage_then_commit, git_stop, git_running, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_stage_then_commit, git_stop, git_running, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -2800,7 +2800,12 @@ task paint_scm() -> void {
         summary = word_from_int(n) + " changed file"
         if n != 1 { summary = summary + "s" }
     }
-    sumi_text_snapped(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
+    pilot mut summary_color = C_DIM
+    if git_status_problem() != "" and not git_busy() {
+        summary = "Out of date: " + git_status_problem()
+        summary_color = C_WARN
+    }
+    sumi_text_snapped(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, summary_color, 255)
     sumi_clip(x0, SC_LIST_Y, sw - 1, h - SC_LIST_Y)
     pilot mut row = ap[70] / ROW_H
     if row < 0 { row = 0 }

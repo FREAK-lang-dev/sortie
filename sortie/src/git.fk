@@ -42,8 +42,9 @@ fixed pilot GT_LOG_KEEP = 2000
 -- [git executable, folder as Sortie names it, the folder canonical, the
 --  repository's top folder (canonical, "/" separators), the folder's path
 --  inside it ("sub/" or ""), branch, upstream, what the last user command
---  was, why the root check failed]
-pilot mut gt_s: List<word> = ["", "", "", "", "", "", "", "", ""]
+--  was, why the root check failed, why the last status refresh failed
+--  ("" when it worked: the file list is current)]
+pilot mut gt_s: List<word> = ["", "", "", "", "", "", "", "", "", ""]
 -- [0 repo (0 unknown, 1 yes, 2 no, 3 git missing), 1 ahead, 2 behind,
 --  3 status runs done (changes when the file list may have changed),
 --  4 last status start ms, 5 a user command is queued or running,
@@ -221,6 +222,17 @@ task git_runs_done() -> int { give back gt_i[7] }
 task git_unborn() -> bool { give back gt_i[8] == 1 }
 task git_detached() -> bool { give back gt_i[9] == 1 }
 task git_root_problem() -> word { give back gt_s[8] }
+-- Why the file list may be out of date ("" when the last refresh worked).
+task git_status_problem() -> word { give back gt_s[9] }
+
+task git_first_line(text: word) -> word {
+    pilot lines = text.split("\n")
+    for each i in 0..lines.length() {
+        pilot l = lines[i].trim()
+        if l != "" { give back l }
+    }
+    give back ""
+}
 
 -- ── the queue ───────────────────────────────────────────────────────────
 
@@ -466,7 +478,16 @@ task git_finish() -> void {
     gj[3] = 0
     gj[4] = 0
     if kind == GK_ROOT { git_took_root(out, errs, code) }
-    else if kind == GK_STATUS { if code == 0 { git_took_status(out) } }
+    else if kind == GK_STATUS {
+        if code == 0 {
+            gt_s[9] = ""
+            git_took_status(out)
+        } else {
+            -- the last good list stays, marked as out of date
+            gt_s[9] = git_first_line(errs)
+            if gt_s[9] == "" { gt_s[9] = "git status failed (" + why + ")" }
+        }
+    }
     else if kind == GK_BASE { git_took_base(tag, out, code) }
     else if kind == GK_RUN {
         git_log_text(out)
