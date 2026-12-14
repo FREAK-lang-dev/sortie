@@ -133,7 +133,8 @@ task lv_copy(m: int, proj: word, rel: word) -> void {
     pilot src = tree_join(proj, rel)
     pilot st = lv_stamp_of(src)
     pilot e = lv_entry(m, rel)
-    if e >= 0 and lv_stamp[e] == st { give back }
+    -- ("" = the stamp couldn't be read: copy again to be sure)
+    if e >= 0 and st != "" and lv_stamp[e] == st { give back }
     pilot t = fs::read_ticket(src)
     if not fs::result_ok(t) {
         -- the mirror would keep an old copy: no check this time
