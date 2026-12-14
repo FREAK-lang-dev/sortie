@@ -17,7 +17,7 @@ use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, p
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line, dl_crlf}
-use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_stage_then_commit, git_stop, git_running, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_stage_then_commit, git_stop, git_running, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -1602,8 +1602,8 @@ task git_events() -> void {
     repeat while e[0] != 0 {
         if e[0] == GK_RUN { git_ran(git_event_tag(), e[1]) }
         if e[0] == GK_SHOW { diff_took(git_event_tag()) }
-        if e[0] == GK_BLAME { blame_took(e[1]) }
-        if e[0] == GK_LOG { log_took(e[1]) }
+        if e[0] == GK_BLAME { blame_took(e[1], git_event_tag()) }
+        if e[0] == GK_LOG { log_took(e[1], git_event_tag()) }
         if e[0] == GK_BRANCHES and ap[71] == 1 {
             ap[71] = 0
             pl_open(PL_BRANCH)
@@ -2079,8 +2079,11 @@ task paint_conflict_actions(k: int, x: int, y: int) -> void {
 -- ── line blame, history, log ───────────────────────────────────────────
 
 -- line blame: [on, tab id asked for, edit count asked at, ms asked, tab id
--- of the result, edit count of the result]
-pilot mut lb: List<int> = [0, 0 - 1, 0 - 1, 0, 0 - 1, 0 - 1]
+-- of the result, edit count of the result, newest request number, no
+-- retry before this ms (after a failure)]
+pilot mut lb: List<int> = [0, 0 - 1, 0 - 1, 0, 0 - 1, 0 - 1, 0, 0]
+-- the newest log request (File History / Show Log) and its number
+pilot mut lg_req: List<int> = [0]
 -- the file whose history was asked for: [path, path from the top]
 pilot mut lh: List<word> = ["", ""]
 
@@ -2094,14 +2097,24 @@ task blame_tick() -> void {
     if lb[4] == tb_id[a] and lb[5] == sh_changes() { give back }
     if lb[1] == tb_id[a] and lb[2] == sh_changes() { give back }
     if lb[1] == tb_id[a] and now() - lb[3] < 700 { give back }
-    git_blame(path, sh_text())
+    if now() < lb[7] { give back }
+    lb[6] = lb[6] + 1
+    git_blame(path, sh_text(), lb[6])
     lb[1] = tb_id[a]
     lb[2] = sh_changes()
     lb[3] = now()
 }
 
-task blame_took(code: int) -> void {
-    if code != 0 { give back }
+-- Only the newest request's result counts: it was made from the tab and
+-- edit count in lb[1], lb[2]. A failure lets blame ask again, 3 s later.
+task blame_took(code: int, tag: word) -> void {
+    if git_tag_req(tag) != lb[6] { give back }
+    if code != 0 {
+        lb[1] = 0 - 1
+        lb[2] = 0 - 1
+        lb[7] = now() + 3000
+        give back
+    }
     lb[4] = lb[1]
     lb[5] = lb[2]
 }
@@ -2110,6 +2123,7 @@ task toggle_blame() -> void {
     lb[0] = 1 - lb[0]
     lb[4] = 0 - 1
     lb[1] = 0 - 1
+    lb[7] = 0
     if lb[0] == 1 { status("Line blame on: who last changed the cursor's line shows at its end.") }
     else { status("Line blame off.") }
 }
@@ -2138,17 +2152,21 @@ task file_history() -> void {
     lh[0] = tb_path[ap[1]]
     lh[1] = rel
     ap[72] = 1
-    git_log(path, 300)
+    lg_req[0] = lg_req[0] + 1
+    git_log(path, 300, lg_req[0])
 }
 
 -- Git > Show Log: the repository's history as a graph, in a new tab.
 task show_log() -> void {
     if not git_ready() { give back }
     ap[72] = 2
-    git_log("", 500)
+    lg_req[0] = lg_req[0] + 1
+    git_log("", 500, lg_req[0])
 }
 
-task log_took(code: int) -> void {
+task log_took(code: int, tag: word) -> void {
+    -- an older request's log: the newest one is still to come
+    if git_tag_req(tag) != lg_req[0] { give back }
     pilot want = ap[72]
     ap[72] = 0
     if code != 0 {

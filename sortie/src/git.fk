@@ -503,8 +503,8 @@ task git_finish() -> void {
         git_refresh()
     }
     else if kind == GK_BRANCHES { if code == 0 { git_took_branches(out) } }
-    else if kind == GK_BLAME { if code == 0 { git_took_blame(tag, out) } else { git_forget_blame() } }
-    else if kind == GK_LOG { if code == 0 { git_took_log(tag, out) } }
+    else if kind == GK_BLAME { if code == 0 { git_took_blame(git_tag_rel(tag), out) } else { git_forget_blame() } }
+    else if kind == GK_LOG { if code == 0 { git_took_log(git_tag_rel(tag), out) } }
     else if kind == GK_SHOW {
         gsh[0] = tag
         gsh[1] = out
@@ -1182,11 +1182,34 @@ task git_branch_name_ok(name: word) -> bool {
 
 -- Blames a file as the editor shows it: the text goes in on stdin
 -- (--contents -), so unsaved lines show as "Not committed yet".
-task git_blame(path: word, text: word) -> void {
+-- req: the caller's request number; the job's event tag is "req:rel"
+-- (git_tag_req), so a caller can tell its newest request's result from
+-- an older one's.
+task git_blame(path: word, text: word, req: int) -> void {
     pilot rel = git_rel(path)
     if rel == "" { give back }
     pilot mut args: List<word> = ["blame", "--porcelain", "--contents", "-", "--", rel]
-    git_queue(GK_BLAME, rel, args, text, true)
+    git_queue(GK_BLAME, word_from_int(req) + ":" + rel, args, text, true)
+}
+
+-- The request number of a "req:rel" tag (-1 for any other tag).
+task git_tag_req(tag: word) -> int {
+    pilot c = hq_find(tag, ":")
+    if c <= 0 { give back 0 - 1 }
+    pilot mut n = 0
+    for each i in 0..c {
+        pilot b = tag.byte_at(i)
+        if b < 48 or b > 57 { give back 0 - 1 }
+        n = n * 10 + (b - 48)
+    }
+    give back n
+}
+
+-- The rel of a "req:rel" tag.
+task git_tag_rel(tag: word) -> word {
+    if git_tag_req(tag) < 0 { give back tag }
+    pilot c = hq_find(tag, ":")
+    give back tag.substring(c + 1, tag.length() - c - 1)
 }
 
 task git_took_blame(rel: word, out: word) -> void {
@@ -1293,7 +1316,8 @@ task git_plural(n: int, what: word) -> word {
 
 -- The repository's history as a graph (path ""), or one file's history
 -- (following renames).
-task git_log(path: word, most: int) -> void {
+-- req: as for git_blame (event tag "req:rel").
+task git_log(path: word, most: int, req: int) -> void {
     pilot mut rel = ""
     if path != "" {
         rel = git_rel(path)
@@ -1305,7 +1329,7 @@ task git_log(path: word, most: int) -> void {
         args.push("--")
         args.push(rel)
     }
-    git_queue(GK_LOG, rel, args, "", false)
+    git_queue(GK_LOG, word_from_int(req) + ":" + rel, args, "", false)
 }
 
 task git_took_log(rel: word, out: word) -> void {

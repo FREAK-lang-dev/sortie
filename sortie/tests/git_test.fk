@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_tag_req, git_tag_rel, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
 -- runs a shell line in a folder and waits; gives back the exit code
@@ -157,13 +157,13 @@ task t3() -> void {
     git_wait()
     test_assert("the stage failed", git_last_exit() != 0)
     test_assert_word("no commit after it", head, sh_out("git rev-parse HEAD", root))
-    git_log("", 10)
+    git_log("", 10, 1)
     git_wait()
     test_assert("log has rows", git_log_rows() >= 2)
     test_assert("newest first", git_log_row_text(0).contains("Add c"))
     -- 40 or 64 characters, whichever object format the repository uses
     test_assert_word("full hash", sh_out("git rev-parse HEAD", root), git_log_row_hash(0))
-    git_log(root + "/c.fk", 10)
+    git_log(root + "/c.fk", 10, 2)
     git_wait()
     test_assert_int("c's history: one commit", 1, git_log_rows())
 
@@ -261,9 +261,12 @@ task t3() -> void {
     test_assert_word("back on main", "main", git_branch())
 
     -- blame as the editor shows it: an unsaved line isn't committed yet
-    git_blame(root + "/c.fk", "new\nunsaved\n")
+    git_blame(root + "/c.fk", "new\nunsaved\n", 7)
     git_wait()
     test_assert_int("two blamed lines", 2, git_blame_lines())
+    test_assert_int("request number from the tag", 7, git_tag_req("7:c.fk"))
+    test_assert_word("rel from the tag", "dir/a:b.fk", git_tag_rel("12:dir/a:b.fk"))
+    test_assert_int("a plain tag has none", 0 - 1, git_tag_req("a.fk"))
     test_assert_word("line 1 summary", "Add c", git_blame_at(0)[2])
     test_assert("author", git_blame_at(0)[1] != "")
     test_assert("line 2 not committed", git_uncommitted(git_blame_at(1)[0]))
