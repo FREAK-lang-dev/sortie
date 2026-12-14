@@ -486,10 +486,19 @@ task radar_rename_spots(text: word, name: word, dotted: bool, is_task: bool) -> 
     give back out
 }
 
--- Whether line s binds name: a parameter "(name:" / ", name:" anywhere,
--- and in an indented line also a pilot, loop or closure name.
+-- Whether line s binds name: a parameter "(name:" / ", name:" in a task's
+-- parameter list, and in an indented line also a pilot, loop or closure
+-- name. Fields in a shape value ("Stats \{ other: 0, name: 1 \}") don't
+-- count.
 task rd_binds(s: word, name: word) -> bool {
-    if rd_has_word(s, "(" + name, ":") or rd_has_word(s, ", " + name, ":") { give back true }
+    pilot t = s.trim()
+    if t.starts_with("task ") or t.starts_with("launch task ") {
+        -- the signature only: a one-line body may hold a shape value
+        pilot mut sig = s
+        pilot body = rd_index(s, "{")
+        if body >= 0 { sig = s.substring(0, body) }
+        if rd_has_word(sig, "(" + name, ":") or rd_has_word(sig, ", " + name, ":") { give back true }
+    }
     if rd_top(s) { give back false }
     pilot pats = ["pilot " + name, "pilot mut " + name, "for each " + name, "|" + name]
     for each k in 0..pats.length() {
