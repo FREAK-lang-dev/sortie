@@ -4,6 +4,7 @@
 -- on the cursor's line.
 
 use self::hq::{hq_find}
+use self::live::{lv_toml_value}
 
 pilot mut fx_label: List<word> = []
 -- edits: the fix they belong to, line, byte col, bytes replaced
@@ -269,12 +270,12 @@ task fx_module_key(toml: word, rel: word) -> word {
     for each i in 0..lines.length() {
         pilot line = lines[i].trim()
         if line.starts_with("[") { in_modules = line == "[modules]" }
-        else if in_modules {
+        else if in_modules and not line.starts_with("#") {
             pilot eq = hq_find(line, "=")
             if eq > 0 {
                 pilot key = line.substring(0, eq).trim()
-                pilot mut val = line.substring(eq + 1, line.length() - eq - 1).trim()
-                if val.starts_with("\"") and val.ends_with("\"") and val.length() >= 2 { val = val.substring(1, val.length() - 2) }
+                -- (a trailing # comment isn't part of the path)
+                pilot mut val = lv_toml_value(line.substring(eq + 1, line.length() - eq - 1))
                 val = val.replace("\\", "/")
                 if val.starts_with("./") { val = val.substring(2, val.length() - 2) }
                 if val == rel { give back key }

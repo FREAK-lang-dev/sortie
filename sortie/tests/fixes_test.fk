@@ -68,6 +68,8 @@ task t3() -> void {
     test_assert_word("module key", "util", fx_module_key(toml, "src/util.fk"))
     test_assert_word("./ path", "net", fx_module_key(toml, "src/net.fk"))
     test_assert_word("tests aren't modules", "", fx_module_key(toml, "tests/u.fk"))
+    test_assert_word("a trailing comment", "net", fx_module_key("[modules]\nnet = \"src/net.fk\" # net\n", "src/net.fk"))
+    test_assert_word("a commented-out line", "", fx_module_key("[modules]\n# net = \"src/net.fk\"\n", "src/net.fk"))
     test_assert_int("spots skip comments", 1, fx_spots("ab -- ab", "ab").length())
 }
 

@@ -244,11 +244,10 @@ task lv_is_module(toml: word, rel: word) -> bool {
     for each i in 0..lines.length() {
         pilot line = lines[i].trim()
         if line.starts_with("[") { in_modules = line == "[modules]" }
-        else if in_modules {
+        else if in_modules and not line.starts_with("#") {
             pilot eq = hq_find(line, "=")
             if eq > 0 {
-                pilot mut val = line.substring(eq + 1, line.length() - eq - 1).trim()
-                if val.starts_with("\"") and val.ends_with("\"") and val.length() >= 2 { val = val.substring(1, val.length() - 2) }
+                pilot mut val = lv_toml_value(line.substring(eq + 1, line.length() - eq - 1))
                 val = val.replace("\\", "/")
                 if val.starts_with("./") { val = val.substring(2, val.length() - 2) }
                 if val == want { give back true }
@@ -256,6 +255,24 @@ task lv_is_module(toml: word, rel: word) -> bool {
         }
     }
     give back false
+}
+
+-- A TOML value as text: a quoted string up to its closing quote (a # in
+-- it is the string's), else up to a # comment, trimmed.
+task lv_toml_value(raw: word) -> word {
+    pilot v = raw.trim()
+    if v.starts_with("\"") {
+        pilot mut k = 1
+        repeat while k < v.length() and v.byte_at(k) != 34 {
+            if v.byte_at(k) == 92 { k += 1 }
+            k += 1
+        }
+        if k > v.length() { k = v.length() }
+        give back v.substring(1, k - 1)
+    }
+    pilot hash = hq_find(v, "#")
+    if hash >= 0 { give back v.substring(0, hash).trim() }
+    give back v
 }
 
 -- Removes a folder and everything in it (best effort).

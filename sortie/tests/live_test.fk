@@ -37,6 +37,10 @@ task t2() -> void {
     test_assert("the entry isn't a module", not lv_is_module(toml, "src/main.fk"))
     test_assert("a test isn't a module", not lv_is_module(toml, "tests/net_test.fk"))
     test_assert("crlf file", lv_is_module("[modules]\r\nnet = \"src/net.fk\"\r\n", "src/net.fk"))
+    test_assert("a trailing comment", lv_is_module("[modules]\nnet = \"src/net.fk\" # the network\n", "src/net.fk"))
+    test_assert("a # inside the quotes is the path's", lv_is_module("[modules]\nab = \"src/a#b.fk\"\n", "src/a#b.fk"))
+    test_assert("a comment after a bare value", lv_is_module("[modules]\nnet = src/net.fk # bare\n", "src/net.fk"))
+    test_assert("a commented-out line", not lv_is_module("[modules]\n# net = \"src/net.fk\"\n", "src/net.fk"))
 }
 
 -- a mirror follows its project: copies, unsaved text, removals
