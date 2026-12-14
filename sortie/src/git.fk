@@ -883,6 +883,13 @@ task git_is_unstaged(xy: word) -> bool {
 -- Asks for the staged text of a file (path as Sortie names it), unless it
 -- is cached from the latest status run. Gives back the path from the top,
 -- "" when the file isn't in the repository.
+-- Whether rel's staged text was read after the last status refresh
+-- (an older copy may miss what another git command staged since).
+task git_base_fresh(rel: word) -> bool {
+    pilot at = git_base_index(rel)
+    give back at >= 0 and gb_gen[at] == gt_i[3]
+}
+
 task git_want_base(path: word) -> word {
     pilot rel = git_rel(path)
     if rel == "" { give back "" }
