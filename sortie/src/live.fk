@@ -4,7 +4,7 @@
 -- temp folder: the same files at the same places, the edited ones holding
 -- their unsaved text. The check runs there; its paths map back.
 
-use self::tree::{tree_join, tree_children}
+use self::tree::{tree_join, tree_kind_of, tree_hidden}
 use self::scout::{scout_skip_dir}
 use self::hq::{hq_find, hq_windows}
 
@@ -136,14 +136,19 @@ task lv_copy(m: int, proj: word, rel: word) -> void {
     if e >= 0 and lv_stamp[e] == st { give back }
     pilot t = fs::read_ticket(src)
     if not fs::result_ok(t) {
+        -- the mirror would keep an old copy: no check this time
+        lv_err[0] = "couldn't read " + rel + ": " + fs::result_error(t)
         fs::result_release(t)
         give back
     }
     pilot mut text = fs::result_word(t)
     fs::result_release(t)
     if rel == "hangar.toml" { text = lv_toml(text, proj) }
+    pilot dst = tree_join(lv_root[m], rel)
     lv_dirs(lv_root[m], rel)
-    pilot w = fs::write_checked(tree_join(lv_root[m], rel), text)
+    -- a folder the mirror kept where the project now has a file goes
+    if tree_kind_of(dst) == 2 { lv_remove_tree(dst, 0) }
+    pilot w = fs::write_checked(dst, text)
     pilot good = fs::result_ok(w)
     if not good { lv_err[0] = "couldn't write the mirror: " + fs::result_error(w) }
     fs::result_release(w)
@@ -156,19 +161,29 @@ task lv_copy(m: int, proj: word, rel: word) -> void {
     }
 }
 
-task lv_walk(m: int, proj: word, dir: word, rel: word, depth: int, seen: List<word>) -> void {
+-- Lists the files the mirror copies (rel paths into seen). A folder that
+-- can't be listed sets lv_err: an empty answer would look like its files
+-- were all deleted.
+task lv_walk(dir: word, rel: word, depth: int, seen: List<word>) -> void {
     if depth > LV_MAX_DEPTH { give back }
-    pilot mut kinds: List<int> = []
-    pilot names = tree_children(dir, kinds)
+    pilot t = fs::list_dir_checked(dir)
+    if not fs::result_ok(t) {
+        lv_err[0] = "couldn't list " + dir + ": " + fs::result_error(t)
+        fs::result_release(t)
+        give back
+    }
+    pilot mut names: List<word> = []
+    for each k in 0..fs::result_count(t) { names.push(fs::result_entry(t, k)) }
+    fs::result_release(t)
     for each i in 0..names.length() {
         pilot name: word = names[i]
         pilot mut r = name
         if rel != "" { r = rel + "/" + name }
-        if kinds[i] == 2 {
-            if not scout_skip_dir(name) and not name.starts_with(".") { lv_walk(m, proj, tree_join(dir, name), r, depth + 1, seen) }
-        } else if name.ends_with(".fk") or (rel == "" and lv_size_of(tree_join(dir, name)) <= LV_TOP_MAX) {
+        pilot full = tree_join(dir, name)
+        if tree_kind_of(full) == 2 {
+            if not scout_skip_dir(name) and not name.starts_with(".") { lv_walk(full, r, depth + 1, seen) }
+        } else if name.ends_with(".fk") or (rel == "" and not tree_hidden(name) and lv_size_of(full) <= LV_TOP_MAX) {
             seen.push(r)
-            lv_copy(m, proj, r)
         }
     }
 }
@@ -182,9 +197,10 @@ task lv_sync(proj: word) -> word {
     if root == "" { give back "" }
     pilot m = lv_index(proj)
     pilot mut seen: List<word> = []
-    lv_walk(m, proj, proj, "", 0, seen)
+    lv_walk(proj, "", 0, seen)
     if lv_err[0] != "" { give back "" }
-    -- forget what's gone
+    -- first remove what's gone (so a file that became a folder, or the
+    -- other way round, is out of the way), then copy
     pilot mut ko: List<int> = []
     pilot mut kr: List<word> = []
     pilot mut ks: List<word> = []
@@ -195,13 +211,19 @@ task lv_sync(proj: word) -> word {
                 if seen[j] == lv_rel[i] { keep = true }
             }
         }
+        if not keep {
+            pilot gone = fs::remove_checked(tree_join(root, lv_rel[i]))
+            if not fs::result_ok(gone) and not fs::result_missing(gone) {
+                -- still in the mirror: keep it listed and try again next time
+                lv_err[0] = "couldn't remove " + lv_rel[i] + " from the mirror: " + fs::result_error(gone)
+                keep = true
+            }
+            fs::result_release(gone)
+        }
         if keep {
             ko.push(lv_of[i])
             kr.push(lv_rel[i])
             ks.push(lv_stamp[i])
-        } else {
-            pilot gone = fs::remove_checked(tree_join(root, lv_rel[i]))
-            fs::result_release(gone)
         }
     }
     lv_of.clear()
@@ -211,6 +233,11 @@ task lv_sync(proj: word) -> word {
         lv_of.push(ko[k])
         lv_rel.push(kr[k])
         lv_stamp.push(ks[k])
+    }
+    if lv_err[0] != "" { give back "" }
+    for each c in 0..seen.length() {
+        lv_copy(m, proj, seen[c])
+        if lv_err[0] != "" { give back "" }
     }
     give back root
 }

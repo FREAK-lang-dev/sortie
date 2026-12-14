@@ -90,6 +90,23 @@ task t3() -> void {
     test_assert_word("a new file is copied", "c\n", read_text(tree_join(root, "src/c.fk")))
     test_assert_int("a deleted file goes", 0, tree_kind_of(tree_join(root, "README.md")))
 
+    -- a top-level file that becomes a folder, and back
+    fs::write(tree_join(proj, "util"), "a file\n")
+    pilot s4 = lv_sync(proj)
+    test_assert_word("top-level file copied", "a file\n", read_text(tree_join(root, "util")))
+    pilot g4 = fs::remove_checked(tree_join(proj, "util"))
+    fs::result_release(g4)
+    fs::make_dir(tree_join(proj, "util"))
+    fs::write(tree_join(proj, "util/x.fk"), "x\n")
+    pilot s5 = lv_sync(proj)
+    test_assert_word("file to folder", "", lv_error())
+    test_assert_word("the folder's file copied", "x\n", read_text(tree_join(root, "util/x.fk")))
+    lv_remove_tree(tree_join(proj, "util"), 0)
+    fs::write(tree_join(proj, "util"), "a file again\n")
+    pilot s6 = lv_sync(proj)
+    test_assert_word("folder to file", "", lv_error())
+    test_assert_word("the file copied over the old folder", "a file again\n", read_text(tree_join(root, "util")))
+
     lv_cleanup()
     test_assert_int("cleanup removes the mirror", 0, tree_kind_of(root))
     lv_remove_tree(proj, 0)
