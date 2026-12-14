@@ -946,14 +946,11 @@ task git_commit(message: word, all: bool, amend: bool) -> void {
     git_run_input(args, "commit", message)
 }
 
+-- Pushes the branch that is checked out when the push runs (a branch
+-- switch queued before it counts); a branch with no upstream yet gets one
+-- of the same name on the default remote (git 2.37 or newer).
 task git_push() -> void {
-    pilot mut args: List<word> = ["push"]
-    -- a branch with no upstream yet gets one on origin
-    if gt_s[6] == "" and gt_s[5] != "" and gt_s[5] != "HEAD" {
-        args.push("-u")
-        args.push("origin")
-        args.push(gt_s[5])
-    }
+    pilot mut args: List<word> = ["-c", "push.autoSetupRemote=true", "push"]
     git_run(args, "push")
 }
 
