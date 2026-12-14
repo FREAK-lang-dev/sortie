@@ -5,7 +5,7 @@
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
-use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
+use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
@@ -14,7 +14,7 @@ use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_s
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
-use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at}
+use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -1626,8 +1626,9 @@ task git_ran(label: word, code: int) -> void {
 
 -- ── change marks: the open file against git's staged text ──────────────
 
--- [tab id, edit count, base read count, made at ms] the marks are for
-pilot mut cm: List<int> = [0 - 1, 0 - 1, 0 - 1, 0]
+-- [tab id, edit count, base read count, made at ms, fill count] the marks
+-- are for
+pilot mut cm: List<int> = [0 - 1, 0 - 1, 0 - 1, 0, 0 - 1]
 -- per line of the open file: 0 none, 1 added, 2 changed, 3/4 lines were
 -- deleted above/below (dl_marks)
 pilot mut cm_marks: List<int> = []
@@ -1667,7 +1668,7 @@ task update_change_marks() -> void {
         give back
     }
     pilot gen = git_base_gen(rel)
-    if cm[0] == tb_id[a] and cm[1] == sh_changes() and cm[2] == gen and cm_rel[0] == rel { give back }
+    if cm[0] == tb_id[a] and cm[1] == sh_changes() and cm[2] == gen and cm_rel[0] == rel and cm[4] == sh_fills() { give back }
     if cm[0] == tb_id[a] and cm[2] == gen and cm_rel[0] == rel and sh_line_count() > 3000 and now() - cm[3] < 250 { give back }
     if cm[2] != gen or cm_rel[0] != rel {
         cm_rel[1] = git_base_text(rel)
@@ -1681,6 +1682,7 @@ task update_change_marks() -> void {
     cm[1] = sh_changes()
     cm[2] = gen
     cm[3] = now()
+    cm[4] = sh_fills()
     -- the peeked change may be gone
     if pk[0] == 1 and (pk[2] != tb_id[a] or pk[1] * 4 >= cm_hunks.length()) { pk[0] = 0 }
 }
@@ -1874,6 +1876,158 @@ task paint_peek() -> void {
         if rows[i] != "" { paint_code_line(rows[i], x + 10 + 2 * cw, ry + 15, tab_is_freak()) }
     }
     if shown > n { sumi_text_snapped(x + w - 140, y + 20, "+" + word_from_int(shown - n) + " more lines", 12, 0, C_DIM, 255) }
+}
+
+-- ── merge conflicts ─────────────────────────────────────────────────────
+
+-- [tab id, edit count, fill count] the blocks are for
+pilot mut cf: List<int> = [0 - 1, 0 - 1, 0 - 1]
+-- blocks, 4 ints each (dl_conflicts), and per line: 0 none, 1 "<<<<<<<",
+-- 2 current, 3 base, 4 "=======", 5 incoming, 6 ">>>>>>>"
+pilot mut cf_blocks: List<int> = []
+pilot mut cf_role: List<int> = []
+
+fixed pilot C_CUR_BG = 0x16323F
+fixed pilot C_CUR_MARK = 0x1E4A5C
+fixed pilot C_INC_BG = 0x2E2140
+fixed pilot C_INC_MARK = 0x45305E
+
+task update_conflicts() -> void {
+    if ap[1] < 0 {
+        cf_blocks.clear()
+        cf_role.clear()
+        cf[0] = 0 - 1
+        give back
+    }
+    if cf[0] == tb_id[ap[1]] and cf[1] == sh_changes() and cf[2] == sh_fills() { give back }
+    cf[0] = tb_id[ap[1]]
+    cf[1] = sh_changes()
+    cf[2] = sh_fills()
+    cf_blocks.clear()
+    cf_role.clear()
+    pilot n = sh_line_count()
+    -- most files have none: look for a marker before laying out roles
+    pilot mut any = false
+    for each i in 0..n {
+        if not any and sh_line(i).starts_with("<<<<<<<") { any = true }
+    }
+    if not any { give back }
+    pilot mut lines: List<word> = []
+    for each i in 0..n {
+        lines.push(sh_line(i))
+        cf_role.push(0)
+    }
+    cf_blocks = dl_conflicts(lines)
+    pilot mut b = 0
+    repeat while b < cf_blocks.length() {
+        pilot start = cf_blocks[b]
+        pilot base = cf_blocks[b + 1]
+        pilot sep = cf_blocks[b + 2]
+        pilot end = cf_blocks[b + 3]
+        cf_role[start] = 1
+        pilot mut cur_end = sep
+        if base >= 0 { cur_end = base }
+        for each l in (start + 1)..cur_end { cf_role[l] = 2 }
+        if base >= 0 { for each l in base..sep { cf_role[l] = 3 } }
+        cf_role[sep] = 4
+        for each l in (sep + 1)..end { cf_role[l] = 5 }
+        cf_role[end] = 6
+        b += 4
+    }
+}
+
+task conflict_count() -> int { give back cf_blocks.length() / 4 }
+
+task cf_role_at(l: int) -> int {
+    if l < 0 or l >= cf_role.length() { give back 0 }
+    give back cf_role[l]
+}
+
+-- the background of a conflict line (0 none)
+task cf_bg(role: int) -> int {
+    if role == 1 { give back C_CUR_MARK }
+    if role == 2 { give back C_CUR_BG }
+    if role == 3 { give back C_LINE }
+    if role == 5 { give back C_INC_BG }
+    if role == 6 { give back C_INC_MARK }
+    give back 0
+}
+
+-- the block whose "<<<<<<<" line is l (its index), or -1
+task cf_block_at(l: int) -> int {
+    pilot mut b = 0
+    repeat while b < cf_blocks.length() {
+        if cf_blocks[b] == l { give back b / 4 }
+        b += 4
+    }
+    give back 0 - 1
+}
+
+-- Resolves block k: 1 keeps the current side, 2 the incoming one, 3 both
+-- (current first). One undo step.
+task resolve_conflict(k: int, keep: int) -> void {
+    update_conflicts()
+    if k < 0 or k >= conflict_count() { give back }
+    pilot start = cf_blocks[k * 4]
+    pilot base = cf_blocks[k * 4 + 1]
+    pilot sep = cf_blocks[k * 4 + 2]
+    pilot end = cf_blocks[k * 4 + 3]
+    pilot mut cur_end = sep
+    if base >= 0 { cur_end = base }
+    pilot mut kept: List<word> = []
+    if keep == 1 or keep == 3 { for each l in (start + 1)..cur_end { kept.push(sh_line(l)) } }
+    if keep == 2 or keep == 3 { for each l in (sep + 1)..end { kept.push(sh_line(l)) } }
+    pilot nl = sh_line_count()
+    sh_single()
+    sh_break_group()
+    if end + 1 < nl {
+        sh_raw_delete(start, 0, end + 1, 0)
+        if kept.length() > 0 { sh_raw_insert(start, 0, kept.join("\n") + "\n") }
+    } else {
+        -- the block ends the text
+        sh_raw_delete(start, 0, end, sh_line(end).length())
+        if kept.length() > 0 { sh_raw_insert(start, 0, kept.join("\n")) }
+    }
+    sh_break_group()
+    sh_set_cursor(start, 0, false)
+    pilot left = conflict_count() - 1
+    if left > 0 { status("Conflict resolved; " + word_from_int(left) + " left in this file.") }
+    else { status("All conflicts in this file are resolved: save it, then stage it in Source Control.") }
+    touched()
+}
+
+-- Git > Next Conflict: the caret goes to the next "<<<<<<<" line, round
+-- the end.
+task next_conflict() -> void {
+    update_conflicts()
+    pilot n = conflict_count()
+    if n == 0 {
+        status("No merge conflicts in this file.")
+        give back
+    }
+    pilot cl = sh_cursor_line()
+    pilot mut pick = 0 - 1
+    for each k in 0..n { if pick < 0 and cf_blocks[k * 4] > cl { pick = k } }
+    if pick < 0 { pick = 0 }
+    pilot l = cf_blocks[pick * 4]
+    fold_reveal(tb_id[ap[1]], l)
+    sh_break_group()
+    sh_set_cursor(l, 0, false)
+    center_on(l)
+    status("Conflict " + word_from_int(pick + 1) + " of " + word_from_int(n))
+    touched()
+}
+
+-- the accept buttons on a block's "<<<<<<<" line, after its text
+task paint_conflict_actions(k: int, x: int, y: int) -> void {
+    pilot mut bx = x
+    pilot labels: List<word> = ["Accept Current", "Accept Incoming", "Accept Both"]
+    pilot acts: List<word> = ["cfcur:", "cfinc:", "cfboth:"]
+    for each i in 0..3 {
+        pilot lw = sumi_text_width(labels[i], 12, 0)
+        button(bx, y, lw, LH, labels[i], acts[i] + word_from_int(k), false)
+        bx += lw + 16
+    }
 }
 
 -- ── line blame, history, log ───────────────────────────────────────────
@@ -3068,6 +3222,7 @@ task paint_editor() -> void {
     pilot freak = tab_is_freak()
     find_bracket_match(freak)
     update_change_marks()
+    update_conflicts()
     pilot here_word = word_at_cursor()
     pilot marks = active_problems()
     -- the other carets' selections, [l1, c1, l2, c2] each in text order
@@ -3099,6 +3254,11 @@ task paint_editor() -> void {
             row_bg = C_LINE
             sumi_rect(x0, y, w, LH, 0, C_LINE, 255)
         }
+        pilot role = cf_role_at(i)
+        if role > 0 and cf_bg(role) != 0 {
+            row_bg = cf_bg(role)
+            sumi_rect(x0, y, w, LH, 0, row_bg, 255)
+        }
         if has_sel and i >= sel[0] and i <= sel[2] {
             pilot mut a = 0
             if i == sel[0] { a = sh_cells(line, sel[1]) }
@@ -3121,7 +3281,11 @@ task paint_editor() -> void {
         paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
         if line != "" { paint_code_line(line, tx, y + 15, freak) }
-        if i == cl and lb[0] == 1 {
+        if role == 1 {
+            pilot k = cf_block_at(i)
+            if k >= 0 { paint_conflict_actions(k, tx + (sh_cells(line, line.length()) + 3) * cw, y) }
+        }
+        if i == cl and lb[0] == 1 and role == 0 {
             pilot note = blame_note(i)
             if note != "" { sumi_text_snapped(tx + (sh_cells(line, line.length()) + 4) * cw, y + 15, note, 12, 0, C_FAINT, 255) }
         }
@@ -6015,7 +6179,7 @@ task menu_items(m: int) -> List<word> {
         give back ["terminal|New Terminal|Ctrl+Shift+J", "stop_terminal|Stop Terminal|"]
     }
     if m == 7 {
-        give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_diff|Open Changes|", "git_blame|Toggle Line Blame|", "git_history|File History...|", "git_log|Show Log|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5"]
+        give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_diff|Open Changes|", "git_blame|Toggle Line Blame|", "git_history|File History...|", "git_log|Show Log|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "next_conflict|Next Conflict|"]
     }
     if m == 8 {
         give back ["quick_start|Quick Start for C# Developers|", "about|About Sortie|"]
@@ -6032,7 +6196,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "git_commit" or act == "git_push" or act == "git_pull" or act == "git_fetch" or act == "git_branch" or act == "git_new_branch" or act == "git_stash" or act == "git_stash_pop" { give back git_ready() }
     if act == "git_log" { give back git_ready() }
@@ -6925,6 +7089,10 @@ task do_action(act: word) -> void {
     }
     else if act == "git_diff" { diff_active() }
     else if act == "git_blame" { toggle_blame() }
+    else if act == "next_conflict" { if ap[1] >= 0 { next_conflict() } }
+    else if act.starts_with("cfcur:") { resolve_conflict(act.substring(6, act.length() - 6).to_int(), 1) }
+    else if act.starts_with("cfinc:") { resolve_conflict(act.substring(6, act.length() - 6).to_int(), 2) }
+    else if act.starts_with("cfboth:") { resolve_conflict(act.substring(7, act.length() - 7).to_int(), 3) }
     else if act == "git_history" { file_history() }
     else if act == "git_log" { show_log() }
     else if act == "git_commit" { scm_commit() }
