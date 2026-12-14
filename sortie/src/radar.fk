@@ -440,6 +440,96 @@ task radar_occurrences(text: word, name: word, dotted: bool) -> List<int> {
     give back out
 }
 
+-- The spots of a project-wide rename of name in text: radar_occurrences,
+-- less the ones that can't be that top-level name:
+--   - inside a top-level block that binds name itself (a parameter,
+--     pilot, loop or closure name): there it means the local
+--   - a declaration "name:" (a shape field, a parameter, a field in a
+--     shape value) other than "pilot name:" at the top
+--   - a module in a use line's path ("use self::name::\{...}")
+--   - for a task, a name followed by "::" (a module or route path)
+task radar_rename_spots(text: word, name: word, dotted: bool, is_task: bool) -> List<int> {
+    pilot all = radar_occurrences(text, name, dotted)
+    pilot mut out: List<int> = []
+    if all.length() == 0 { give back out }
+    pilot lines = text.split("\n")
+    -- per line: 1 when its top-level block binds name
+    pilot mut local: List<int> = []
+    pilot mut a = 0
+    repeat while a < lines.length() {
+        pilot mut b = a + 1
+        repeat while b < lines.length() and not rd_top(lines[b]) { b += 1 }
+        pilot mut binds = 0
+        for each l in a..b { if rd_binds(lines[l], name) { binds = 1 } }
+        for each l2 in a..b { local.push(binds) }
+        a = b
+    }
+    pilot mut i = 0
+    repeat while i < all.length() {
+        pilot l = all[i]
+        pilot c = all[i + 1]
+        pilot s: word = lines[l]
+        pilot e = c + name.length()
+        pilot mut k = e
+        repeat while k < s.length() and s.byte_at(k) == 32 { k += 1 }
+        pilot colon = k < s.length() and s.byte_at(k) == 58
+        pilot path = colon and k + 1 < s.length() and s.byte_at(k + 1) == 58
+        pilot mut keep = local[l] == 0
+        if keep and colon and not path and not (rd_top(s) and (s.starts_with("pilot ") or s.starts_with("fixed pilot "))) { keep = false }
+        if keep and path and (is_task or s.trim().starts_with("use ")) { keep = false }
+        if keep {
+            out.push(l)
+            out.push(c)
+        }
+        i += 2
+    }
+    give back out
+}
+
+-- Whether line s binds name: a parameter "(name:" / ", name:" anywhere,
+-- and in an indented line also a pilot, loop or closure name.
+task rd_binds(s: word, name: word) -> bool {
+    if rd_has_word(s, "(" + name, ":") or rd_has_word(s, ", " + name, ":") { give back true }
+    if rd_top(s) { give back false }
+    pilot pats = ["pilot " + name, "pilot mut " + name, "for each " + name, "|" + name]
+    for each k in 0..pats.length() {
+        if rd_has_word(s, pats[k], "") { give back true }
+    }
+    give back false
+}
+
+-- Whether s has head where the name in it ends there (no more name
+-- characters after it), then, if tail isn't "", spaces and tail.
+task rd_has_word(s: word, head: word, tail: word) -> bool {
+    pilot mut from = 0
+    repeat while from <= s.length() - head.length() {
+        pilot rest = s.substring(from, s.length() - from)
+        pilot at = rd_index(rest, head)
+        if at < 0 { give back false }
+        pilot p = from + at
+        pilot mut e = p + head.length()
+        pilot before_ok = p == 0 or not rd_ident(s.byte_at(p - 1)) or not rd_ident(head.byte_at(0))
+        if before_ok and (e >= s.length() or not rd_ident(s.byte_at(e))) {
+            if tail == "" { give back true }
+            repeat while e < s.length() and s.byte_at(e) == 32 { e += 1 }
+            if e + tail.length() <= s.length() and s.substring(e, tail.length()) == tail {
+                -- "name::" is a path, not a declaration
+                if not (tail == ":" and e + 1 < s.length() and s.byte_at(e + 1) == 58) { give back true }
+            }
+        }
+        from = p + 1
+    }
+    give back false
+}
+
+task rd_index(s: word, sub: word) -> int {
+    if sub.length() > s.length() { give back 0 - 1 }
+    for each i in 0..(s.length() - sub.length() + 1) {
+        if s.substring(i, sub.length()) == sub { give back i }
+    }
+    give back 0 - 1
+}
+
 -- Whether w can be a FREAK name: letters, digits and _, not starting with
 -- a digit, and not a keyword.
 task radar_name_ok(w: word) -> bool {
