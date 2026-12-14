@@ -220,6 +220,21 @@ task t3() -> void {
     git_show("", "s.fk", "staged")
     git_wait()
     test_assert_word("index as it was", "1\n2\n3\nFOUR\n5\n6\n7\n", git_shown_text())
+    -- even when git could still find the same lines further down: the
+    -- hunk isn't moved onto them
+    fs::write(root + "/r.fk", "1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("commit r", 0, sh("git add r.fk && git commit -q -m r", root))
+    pilot rb = dl_lines("1\n2\n3\n4\n5\n6\n7\n")
+    pilot rc = dl_lines("1\n2\n3\n4\nFIVE\n6\n7\n")
+    pilot hr = dl_diff(rb, rc)
+    fs::write(root + "/r.fk", "0\n1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("index gains a line on top", 0, sh("git add r.fk", root))
+    git_stage_hunk("r.fk", "1\n2\n3\n4\n5\n6\n7\n", rc, hr[0], hr[1], hr[2], hr[3], true)
+    git_wait()
+    test_assert("moved hunk refused", git_last_exit() != 0)
+    git_show("", "r.fk", "staged")
+    git_wait()
+    test_assert_word("index not patched", "0\n1\n2\n3\n4\n5\n6\n7\n", git_shown_text())
 
     -- CRLF lines keep their ends
     fs::write(root + "/w.fk", "x\r\ny\r\n")
@@ -247,7 +262,7 @@ task t3() -> void {
     git_wait()
     test_assert_word("quoted name staged", "p\nQ\n", git_shown_text())
     -- the three files as on disk again, so the rest sees only its own changes
-    test_assert_int("tidy", 0, sh("git commit -q -m tidy -- s.fk w.fk \"$(printf 't\\tb.fk')\"", root))
+    test_assert_int("tidy", 0, sh("git commit -q -m tidy -- s.fk r.fk w.fk \"$(printf 't\\tb.fk')\"", root))
 
     -- branches
     git_create_branch("feat/x")

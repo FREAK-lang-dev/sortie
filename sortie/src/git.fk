@@ -12,6 +12,8 @@
 --   GK_BLAME     blame --porcelain of one file
 --   GK_LOG       log of the repository or of one file
 --   GK_SHOW      a file's text at some commit, for the diff view
+--   GK_EXPECT    show :<file>, which must still be the text in its tag (a
+--                hunk was made from it): the next job runs only then
 -- Every job that ends leaves an event (git_take_event) so the window can
 -- act on it: open the branch picker, repaint the blame, and so on.
 
@@ -25,6 +27,7 @@ fixed pilot GK_BRANCHES = 5
 fixed pilot GK_BLAME = 6
 fixed pilot GK_LOG = 7
 fixed pilot GK_SHOW = 8
+fixed pilot GK_EXPECT = 9
 
 -- output limit per stream: a status of a huge tree or a big file's blame
 fixed pilot GT_LIMIT = 67108864
@@ -528,6 +531,12 @@ task git_finish() -> void {
     else if kind == GK_BRANCHES { if code == 0 { git_took_branches(out) } }
     else if kind == GK_BLAME { if code == 0 { git_took_blame(git_tag_rel(tag), out) } else { git_forget_blame() } }
     else if kind == GK_LOG { if code == 0 { git_took_log(git_tag_rel(tag), out) } }
+    else if kind == GK_EXPECT {
+        -- (a job queued with gq_next_need after it reads this)
+        if code == 0 and out != tag { code = 1 }
+        if code != 0 { git_log_line("The staged text of the file changed since the change was shown; open it again.") }
+        gt_i[6] = code
+    }
     else if kind == GK_SHOW {
         gsh[0] = tag
         gsh[1] = out
@@ -1400,11 +1409,15 @@ task git_shown_ok() -> bool { give back gsh_ok[0] == 1 }
 
 -- Stages one hunk: lines a0..a0+alen of the staged text base become the
 -- editor's lines b0..b0+blen. cur_nl: the editor's text ends with a
--- newline.
+-- newline. First a job reads the staged text again: when it isn't base
+-- any more (another git command changed it), the patch isn't applied, so
+-- it can't land on some other matching block.
 task git_stage_hunk(rel: word, base: word, cur: List<word>, a0: int, alen: int, b0: int, blen: int, cur_nl: bool) -> void {
     pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, cur_nl)
-    -- context lines make git refuse the patch if the staged text around
-    -- the change isn't what the editor showed
+    pilot mut look: List<word> = ["show", ":" + rel]
+    git_queue(GK_EXPECT, base, look, "", false)
+    gq_next_need[0] = 1
+    -- context lines also make git refuse a patch whose surroundings moved
     pilot mut args: List<word> = ["apply", "--cached", "--whitespace=nowarn", "-"]
     git_run_input(args, "stage hunk", patch)
 }
