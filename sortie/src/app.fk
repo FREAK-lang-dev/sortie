@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
@@ -15,7 +15,7 @@ use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_a
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at}
-use self::git::{git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::git::{git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -74,7 +74,7 @@ task iro_color(kind: int) -> int {
 --  10 picked tree row, 11 caret reset ms, 12 focus (0 editor, 1 tree,
 --  2 find bar, 3 the run's input line, 4 the terminal's input line,
 --  5 the find bar's replace field, 6 the search view's query, 7 its
---  replace field),
+--  replace field, 8 the source control view's commit message),
 --  13 status message until ms, 14 cell width px, 15 reveal caret,
 --  16 sidebar shown, 17 next tab id, 18 modifiers (ctrl 1, shift 2, alt 4),
 --  19 left button down, 20 mouse x, 21 mouse y, 22 tab id waiting for a
@@ -98,11 +98,12 @@ task iro_color(kind: int) -> int {
 --  menu is for (CTX_*), 57 untitled tabs made, 58 explorer clipboard (1 copy,
 --  2 cut), 59 what the name or yes/no box is for, 60 quit, 61 when Exit
 --  last warned about unsaved changes, 62 the find bar shows its replace row,
---  63 sidebar view (0 explorer, 1 search), 64 search results scroll px,
+--  63 sidebar view (0 explorer, 1 search, 2 source control), 64 search results scroll px,
 --  65 search matches case (Alt+C), 66 search uses a regex (Alt+R),
 --  67 when open files were last compared with the disk, 68 the edit count
---  auto save last saw, 69 when it changed]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+--  auto save last saw, 69 when it changed, 70 source control list scroll
+--  px, 71 the branch picker waits for git's branch list]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -110,8 +111,8 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  its replace text, the query its results are for, why that regex isn't
 --  valid ("" when it is), the open tabs the session file last saved, the
 --  folder the search results are for, the .gitignore those results
---  couldn't read ("" none), the folder git looks at]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  couldn't read ("" none), the folder git looks at, the commit message]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -1244,7 +1245,7 @@ task press(x: int, y: int) -> void {
             ap[6] = 2
             give back
         }
-        if ap[63] == 1 { press_search(x, y) } else { click_tree(y) }
+        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else { click_tree(y) }
         give back
     }
     if y < MB_H + TAB_H {
@@ -1283,6 +1284,8 @@ task wheel(dy: int) -> void {
         settle_panel()
     } else if ap[16] == 1 and ap[63] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[64] = ap[64] - dy * ROW_H * 3
+    } else if ap[16] == 1 and ap[63] == 2 and ap[20] < ed_x() and ap[20] >= ACT_W {
+        ap[70] = ap[70] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if shift() {
@@ -1459,6 +1462,21 @@ task paint_activity() -> void {
         sumi_rect(36 - bw / 2, o + 164, bw, 15, 7, C_ERR, 255)
         sumi_text_snapped(40 - bw / 2, o + 175, badge, 10, 0, C_ACT, 255)
     }
+    -- source control: a branch (two dots on a line, one forking off)
+    pilot gc = act_color(ACT_GIT)
+    ln(18, o + 200, 18, o + 220, 26, gc)
+    sumi_arc_fine(18 * 16, (o + 199) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    sumi_arc_fine(18 * 16, (o + 222) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    sumi_arc_fine(30 * 16, (o + 204) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    ln(30, o + 207, 19, o + 216, 26, gc)
+    pilot nc = git_file_count()
+    if nc > 0 and git_ready() {
+        pilot mut badge2 = word_from_int(nc)
+        if nc > 99 { badge2 = "99+" }
+        pilot bw2 = sumi_text_width(badge2, 10, 0) + 8
+        sumi_rect(36 - bw2 / 2, o + 212, bw2, 15, 7, C_CHANGED, 255)
+        sumi_text_snapped(40 - bw2 / 2, o + 223, badge2, 10, 0, C_ACT, 255)
+    }
 }
 
 -- ── activity bar: one 48 px slot per icon under the Sortie mark ────────
@@ -1466,7 +1484,8 @@ task paint_activity() -> void {
 fixed pilot ACT_EXPLORER = 1
 fixed pilot ACT_SEARCH = 2
 fixed pilot ACT_PROBLEMS = 3
-fixed pilot ACT_SLOTS = 3
+fixed pilot ACT_GIT = 4
+fixed pilot ACT_SLOTS = 4
 
 task act_slot(y: int) -> int {
     if y < MB_H + 48 { give back 0 }
@@ -1479,6 +1498,7 @@ task act_on(slot: int) -> bool {
     if slot == ACT_EXPLORER { give back ap[16] == 1 and ap[63] == 0 }
     if slot == ACT_SEARCH { give back ap[16] == 1 and ap[63] == 1 }
     if slot == ACT_PROBLEMS { give back ap[30] == 1 and ap[32] == 1 }
+    if slot == ACT_GIT { give back ap[16] == 1 and ap[63] == 2 }
     give back false
 }
 
@@ -1498,13 +1518,18 @@ task act_press(slot: int) -> void {
         if act_on(ACT_EXPLORER) { ap[16] = 0 } else {
             ap[16] = 1
             ap[63] = 0
-            if ap[12] == 6 or ap[12] == 7 { ap[12] = 0 }
+            if ap[12] == 6 or ap[12] == 7 or ap[12] == 8 { ap[12] = 0 }
         }
     } else if slot == ACT_SEARCH {
         if act_on(ACT_SEARCH) {
             ap[16] = 0
             if ap[12] == 6 or ap[12] == 7 { ap[12] = 0 }
         } else { open_search(false) }
+    } else if slot == ACT_GIT {
+        if act_on(ACT_GIT) {
+            ap[16] = 0
+            if ap[12] == 8 { ap[12] = 0 }
+        } else { open_scm() }
     } else if slot == ACT_PROBLEMS {
         if act_on(ACT_PROBLEMS) {
             ap[30] = 0
@@ -1521,6 +1546,7 @@ task act_tip(slot: int) -> word {
     if slot == ACT_EXPLORER { give back "Explorer   Ctrl+B" }
     if slot == ACT_SEARCH { give back "Search   Ctrl+Shift+F" }
     if slot == ACT_PROBLEMS { give back "Problems   Ctrl+Shift+M" }
+    if slot == ACT_GIT { give back "Source Control   Ctrl+Shift+G" }
     give back ""
 }
 
@@ -1551,22 +1577,32 @@ task git_events() -> void {
     pilot mut e = git_take_event()
     repeat while e[0] != 0 {
         if e[0] == GK_RUN { git_ran(git_event_tag(), e[1]) }
+        if e[0] == GK_BRANCHES and ap[71] == 1 {
+            ap[71] = 0
+            pl_open(PL_BRANCH)
+        }
         e = git_take_event()
     }
 }
 
 task git_ran(label: word, code: int) -> void {
     if code == 0 {
+        -- a commit that went in: the message box empties
+        if label == "commit" { ap_w[19] = "" }
         status("git " + label + ": done")
         give back
     }
-    -- the last line git printed usually says why
+    -- git's first "fatal:" or "error:" line says why; else its last line
     pilot lines = git_last_output()
     pilot mut why = ""
+    for each k in 0..lines.length() {
+        pilot l: word = lines[k].trim()
+        if why == "" and (l.starts_with("fatal: ") or l.starts_with("error: ")) { why = l.substring(7, l.length() - 7) }
+    }
     pilot mut i = lines.length() - 1
     repeat while i >= 0 and why == "" {
-        pilot l: word = lines[i]
-        why = l.trim()
+        pilot l2: word = lines[i]
+        why = l2.trim()
         i -= 1
     }
     if why == "" { why = "exit code " + word_from_int(code) }
@@ -1825,6 +1861,360 @@ task paint_peek() -> void {
     if shown > n { sumi_text_snapped(x + w - 140, y + 20, "+" + word_from_int(shown - n) + " more lines", 12, 0, C_DIM, 255) }
 }
 
+-- ── source control view ────────────────────────────────────────────────
+
+-- the commit message box, and the first row of the change list
+fixed pilot SC_BOX_Y = 90
+fixed pilot SC_LIST_Y = 194
+
+task open_scm() -> void {
+    if not folder_open() { give back }
+    ap[16] = 1
+    ap[63] = 2
+    if ap[35] > 0 { pl_close() }
+    if git_ready() { ap[12] = 8 } else { ap[12] = 0 }
+    git_refresh()
+    sumi_redraw()
+}
+
+-- Rows of the change list: -1 merge header, -2 staged header, -3 changes
+-- header; a file row is entry * 4 + 1 (staged), + 2 (changes), + 3 (merge).
+task scm_rows() -> List<int> {
+    pilot mut out: List<int> = []
+    for each g in 0..3 {
+        pilot mut first = true
+        for each i in 0..git_entry_count() {
+            pilot xy = git_entry_xy(i)
+            pilot mut take = false
+            if g == 0 { take = git_is_conflict(xy) }
+            if g == 1 { take = git_is_staged(xy) }
+            if g == 2 { take = git_is_unstaged(xy) }
+            if take {
+                if first {
+                    out.push(0 - 1 - g)
+                    first = false
+                }
+                pilot mut code = 3
+                if g == 1 { code = 1 }
+                if g == 2 { code = 2 }
+                out.push(i * 4 + code)
+            }
+        }
+    }
+    give back out
+}
+
+-- how many files a group header holds
+task scm_group_size(rows: List<int>, at: int) -> int {
+    pilot mut n = 0
+    pilot mut i = at + 1
+    repeat while i < rows.length() and rows[i] >= 0 {
+        n += 1
+        i += 1
+    }
+    give back n
+}
+
+-- the files of a group (1 staged, 2 changes, 3 merge), paths from the top
+task scm_rels(group: int) -> List<word> {
+    pilot rows = scm_rows()
+    pilot mut out: List<word> = []
+    for each i in 0..rows.length() {
+        if rows[i] >= 0 and rows[i] % 4 == group { out.push(git_entry_rel(rows[i] / 4)) }
+    }
+    give back out
+}
+
+task one_rel(path: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot r = git_rel(path)
+    if r != "" { out.push(r) }
+    give back out
+}
+
+-- "gstage:12" -> [entry 12's path]
+task one_entry(act: word) -> List<word> {
+    pilot colon = hq_find(act, ":")
+    pilot i = act.substring(colon + 1, act.length() - colon - 1).to_int()
+    pilot mut out: List<word> = []
+    if i >= 0 and i < git_entry_count() { out.push(git_entry_rel(i)) }
+    give back out
+}
+
+task stage_rels(rels: List<word>, stage: bool) -> void {
+    if rels.length() == 0 { give back }
+    if stage { git_stage(rels) } else { git_unstage(rels) }
+}
+
+task scm_stage_all() -> void {
+    pilot mut all = scm_rels(2)
+    pilot merge = scm_rels(3)
+    for each i in 0..merge.length() { all.push(merge[i]) }
+    stage_rels(all, true)
+}
+
+-- Discarding can't be undone: always asked first.
+task ask_discard(rels: List<word>) -> void {
+    if rels.length() == 0 { give back }
+    pilot mut what = rels[0]
+    if rels.length() > 1 { what = word_from_int(rels.length()) + " files" }
+    pilot mut untracked = false
+    for each i in 0..rels.length() { if git_status_of(git_abs(rels[i])) == "??" { untracked = true } }
+    pilot mut verb = "Discard changes to "
+    if untracked and rels.length() == 1 { verb = "Delete untracked " }
+    else if untracked { verb = "Discard (untracked: delete) " }
+    ask_box(ASK_DISCARD, rels.join("\n"), verb + what + "? Can't be undone.")
+}
+
+task discard_now(target: word) -> void {
+    pilot rels = target.split("\n")
+    pilot mut tracked: List<word> = []
+    pilot mut untracked: List<word> = []
+    for each i in 0..rels.length() {
+        pilot r: word = rels[i]
+        if r != "" {
+            if git_status_of(git_abs(r)) == "??" { untracked.push(r) } else { tracked.push(r) }
+        }
+    }
+    git_discard(tracked, untracked)
+}
+
+-- Commits the staged changes with the message box's text. With nothing
+-- staged it offers to stage every change first.
+task scm_commit() -> void {
+    if not git_ready() { give back }
+    open_scm()
+    if ap_w[19].trim() == "" {
+        status("Type a commit message first (Shift+Enter for more lines).")
+        give back
+    }
+    pilot staged = scm_rels(1)
+    if staged.length() == 0 {
+        pilot n = scm_rels(2).length() + scm_rels(3).length()
+        if n == 0 {
+            status("Nothing to commit: the working tree is clean.")
+            give back
+        }
+        pilot mut what = "the 1 change"
+        if n != 1 { what = "all " + word_from_int(n) + " changes" }
+        ask_box(ASK_COMMIT_ALL, "", "Nothing is staged. Stage " + what + " and commit them?")
+        give back
+    }
+    if scm_rels(3).length() > 0 {
+        status("Resolve the merge conflicts (and stage the files) before committing.")
+        give back
+    }
+    git_commit(ap_w[19], false, false)
+}
+
+-- Switch Branch: asks git for the branches, then opens the picker.
+task pick_branch() -> void {
+    if not git_ready() { give back }
+    ap[71] = 1
+    git_list_branches()
+}
+
+-- a typed branch name that no local branch has
+task branch_name_new(name: word) -> bool {
+    for each i in 0..git_branch_count() {
+        if not git_branch_is_remote(i) and git_branch_name(i) == name { give back false }
+    }
+    give back name != git_branch()
+}
+
+task paint_scm() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "SOURCE CONTROL", 11, 2, C_DIM, 255)
+    if not folder_open() {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a folder to see its git changes.", 13, 0, C_DIM, 255)
+        give back
+    }
+    pilot st = git_state()
+    if st == 0 {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Looking for a git repository...", 13, 0, C_DIM, 255)
+        give back
+    }
+    if st == 3 {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "git isn't installed (or isn't on PATH).", 13, 0, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 80, "Install it from git-scm.com, or point", 12, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 98, "SORTIE_GIT at git, then reopen the folder.", 12, 0, C_DIM, 255)
+        give back
+    }
+    if st == 2 {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "This folder isn't in a git repository.", 13, 0, C_TEXT, 255)
+        pilot mut bw = sw - 32
+        if bw > 240 { bw = 240 }
+        button(x0 + 16, MB_H + 74, bw, 30, "Initialize Repository", "git_init", true)
+        give back
+    }
+    -- the branch, ahead/behind; a click switches branch
+    pilot mut br = git_branch()
+    if git_detached() { br = "detached HEAD" }
+    pilot mut info = ""
+    if git_unborn() { info = "no commits yet" }
+    else if git_upstream() == "" and not git_detached() { info = "not published" }
+    else {
+        if git_ahead() > 0 { info = word_from_int(git_ahead()) + " to push" }
+        if git_behind() > 0 {
+            if info != "" { info = info + ", " }
+            info = info + word_from_int(git_behind()) + " to pull"
+        }
+        if info == "" { info = "up to date with " + git_upstream() }
+    }
+    pilot by = MB_H + 30
+    pilot over_branch = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= by and ap[21] < by + 24
+    if over_branch { sumi_rect(x0 + 8, by, sw - 16, 24, 4, C_HOVER, 255) }
+    sumi_text_snapped(x0 + 16, by + 17, br, 13, 1, C_ACCENT, 255)
+    sumi_text_snapped(x0 + 26 + sumi_text_width(br, 13, 1), by + 17, info, 12, 0, C_DIM, 255)
+    bt_box.push(x0 + 8)
+    bt_box.push(by)
+    bt_box.push(sw - 16)
+    bt_box.push(24)
+    bt_act.push("git_branch")
+    -- the message: its lines shown joined
+    pilot bw2 = sw - 32
+    pilot mut shown = ap_w[19].replace("\n", "  /  ")
+    pilot mut hint = "Message (Enter to commit on " + br + ")"
+    search_box(x0 + 16, SC_BOX_Y, bw2, shown, hint, ap[12] == 8, 0)
+    -- the buttons
+    pilot ry = SC_BOX_Y + SR_BOX_H + 8
+    pilot mut cw = 84
+    if cw > bw2 { cw = bw2 }
+    button(x0 + 16, ry, cw, 28, "Commit", "git_commit", true)
+    pilot mut bx = x0 + 16 + cw + 14
+    pilot mut push_label = "Push"
+    if git_ahead() > 0 { push_label = "Push " + word_from_int(git_ahead()) }
+    if git_upstream() == "" and not git_unborn() and not git_detached() { push_label = "Publish" }
+    pilot pw = sumi_text_width(push_label, 13, 0)
+    if bx + pw < x0 + sw - 8 { button(bx, ry, pw, 28, push_label, "git_push", false) }
+    bx += pw + 14
+    pilot mut pull_label = "Pull"
+    if git_behind() > 0 { pull_label = "Pull " + word_from_int(git_behind()) }
+    pilot qw = sumi_text_width(pull_label, 13, 0)
+    if bx + qw < x0 + sw - 8 { button(bx, ry, qw, 28, pull_label, "git_pull", false) }
+    bx += qw + 14
+    pilot fw = sumi_text_width("Fetch", 13, 0)
+    if bx + fw < x0 + sw - 8 { button(bx, ry, fw, 28, "Fetch", "git_fetch", false) }
+    bx += fw + 14
+    pilot stw = sumi_text_width("Stash", 13, 0)
+    if bx + stw < x0 + sw - 8 { button(bx, ry, stw, 28, "Stash", "git_stash", false) }
+    -- what is going on
+    pilot rows = scm_rows()
+    pilot mut summary = ""
+    if git_busy() { summary = "Running " + git_last_command() + "..." }
+    else if rows.length() == 0 { summary = "No changes: the working tree is clean." }
+    else {
+        pilot n = git_file_count()
+        summary = word_from_int(n) + " changed file"
+        if n != 1 { summary = summary + "s" }
+    }
+    sumi_text_snapped(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
+    sumi_clip(x0, SC_LIST_Y, sw - 1, h - SC_LIST_Y)
+    pilot mut row = ap[70] / ROW_H
+    if row < 0 { row = 0 }
+    repeat while row < rows.length() {
+        pilot y = SC_LIST_Y + row * ROW_H - ap[70]
+        if y > h { break }
+        pilot r = rows[row]
+        pilot hover = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= SC_LIST_Y
+        if hover { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+        if r < 0 {
+            pilot mut title = "MERGE CHANGES"
+            if r == 0 - 2 { title = "STAGED CHANGES" }
+            if r == 0 - 3 { title = "CHANGES" }
+            sumi_text_snapped(x0 + 16, y + 16, title, 11, 2, C_DIM, 255)
+            pilot count = word_from_int(scm_group_size(rows, row))
+            pilot cw3 = sumi_text_width(count, 11, 0) + 10
+            sumi_rect(x0 + sw - 14 - cw3, y + 5, cw3, 15, 7, C_BORDER, 255)
+            sumi_text_snapped(x0 + sw - 9 - cw3, y + 16, count, 11, 0, C_TEXT, 255)
+            if hover {
+                pilot ax = x0 + sw - 24 - cw3
+                if r == 0 - 2 {
+                    pilot uw = sumi_text_width("Unstage All", 12, 0)
+                    button(ax - uw, y, uw, ROW_H, "Unstage All", "git_unstage_all", false)
+                } else if r == 0 - 3 {
+                    pilot sw2 = sumi_text_width("Stage All", 12, 0)
+                    button(ax - sw2, y, sw2, ROW_H, "Stage All", "git_stage_all", false)
+                    pilot dw = sumi_text_width("Discard All", 12, 0)
+                    button(ax - sw2 - 12 - dw, y, dw, ROW_H, "Discard All", "git_discard_all", false)
+                } else {
+                    pilot sw3 = sumi_text_width("Stage All", 12, 0)
+                    button(ax - sw3, y, sw3, ROW_H, "Stage All", "git_stage_all", false)
+                }
+            }
+        } else {
+            pilot e = r / 4
+            pilot g = r % 4
+            pilot rel = git_entry_rel(e)
+            pilot xy = git_entry_xy(e)
+            pilot mut letter = git_letter(xy)
+            -- in the staged group a file's index letter counts, in changes its work tree one
+            if g == 1 { letter = git_letter(xy.substring(0, 1) + " ") }
+            if g == 2 and xy != "??" { letter = git_letter(" " + xy.substring(1, 1)) }
+            pilot name = tree_base(rel)
+            pilot mut where_at = dir_of(rel)
+            if where_at == "." { where_at = "" }
+            sumi_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
+            pilot lc = git_color(letter)
+            pilot mut nc2 = C_TEXT
+            if lc != 0 { nc2 = lc }
+            if letter == "D" { nc2 = C_DIM }
+            sumi_text_snapped(x0 + 30, y + 16, name, 13, 0, nc2, 255)
+            sumi_text_snapped(x0 + 38 + sumi_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
+            if hover {
+                -- actions instead of the letter while the mouse is on the row
+                pilot right = x0 + sw - 14
+                if g == 1 {
+                    pilot uw2 = sumi_text_width("Unstage", 12, 0)
+                    sumi_rect(right - uw2 - 6, y + 2, uw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
+                    button(right - uw2, y, uw2, ROW_H, "Unstage", "gunstage:" + word_from_int(e), false)
+                } else {
+                    pilot sw4 = sumi_text_width("Stage", 12, 0)
+                    pilot mut dw2 = 0
+                    if g == 2 { dw2 = sumi_text_width("Discard", 12, 0) + 12 }
+                    sumi_rect(right - sw4 - dw2 - 6, y + 2, sw4 + dw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
+                    button(right - sw4, y, sw4, ROW_H, "Stage", "gstage:" + word_from_int(e), false)
+                    if g == 2 { button(right - sw4 - dw2, y, dw2 - 12, ROW_H, "Discard", "gdiscard:" + word_from_int(e), false) }
+                }
+            } else if letter != "" {
+                sumi_text_snapped(x0 + sw - 22, y + 16, letter, 12, 0, lc, 255)
+            }
+        }
+        row += 1
+    }
+    sumi_unclip()
+}
+
+-- A click in the source control view: the message box takes focus, a file
+-- row opens the file (a deleted one can't be opened).
+task press_scm(x: int, y: int) -> void {
+    if not folder_open() or not git_ready() { give back }
+    if y >= SC_BOX_Y and y < SC_BOX_Y + SR_BOX_H {
+        ap[12] = 8
+        give back
+    }
+    if y < SC_LIST_Y { give back }
+    pilot rows = scm_rows()
+    pilot row = (y - SC_LIST_Y + ap[70]) / ROW_H
+    if row < 0 or row >= rows.length() { give back }
+    pilot r = rows[row]
+    if r < 0 { give back }
+    pilot rel = git_entry_rel(r / 4)
+    pilot path = git_abs(rel)
+    ap[12] = 0
+    if tree_kind_of(path) == 1 {
+        if sortie_open_file(path) { peek_first_change() }
+    } else { status(rel + " was deleted; Discard brings it back.") }
+}
+
+-- after opening a changed file from the list, the first change is shown
+task peek_first_change() -> void {
+    update_change_marks()
+    if hunk_count() > 0 { go_to_hunk(0) }
+}
+
 -- the colour of a git status letter ("" none: 0)
 task git_color(letter: word) -> int {
     if letter == "M" { give back 0xE2C08D }
@@ -1854,6 +2244,10 @@ task paint_sidebar() -> void {
     sumi_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
     if ap[63] == 1 {
         paint_search()
+        give back
+    }
+    if ap[63] == 2 {
+        paint_scm()
         give back
     }
     sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
@@ -2483,6 +2877,10 @@ task check_file(path: word) -> void {
 task key_global(key: int) -> bool {
     pilot c = ctrl()
     pilot s = shift()
+    if c and s and key == 7 {
+        open_scm()
+        give back true
+    }
     if key == K_F5 and alt() and not c {
         if ap[1] >= 0 { next_change(not s) }
         give back true
@@ -3143,6 +3541,8 @@ fixed pilot PL_ASK = 6
 -- go to a definition: in this file (Ctrl+Shift+O) or the whole folder (Ctrl+T)
 fixed pilot PL_SYMBOL = 7
 fixed pilot PL_WSYMBOL = 8
+-- switch branch: git's branches, a typed name that isn't one makes it
+fixed pilot PL_BRANCH = 9
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -3203,6 +3603,18 @@ task pl_refresh() -> void {
         for each i in 0..best.length() { pl_items.push(best[i]) }
     } else if ap[35] == PL_SYMBOL or ap[35] == PL_WSYMBOL {
         pl_symbols()
+    } else if ap[35] == PL_BRANCH {
+        -- the current branch isn't offered; local branches before remote ones
+        pilot q = pl_text().trim()
+        for each pass in 0..2 {
+            for each i in 0..git_branch_count() {
+                pilot remote = git_branch_is_remote(i)
+                pilot mut keep = (pass == 0 and not remote) or (pass == 1 and remote)
+                if keep and not remote and git_branch_name(i) == git_branch() { keep = false }
+                if keep and q != "" { keep = scout_score(q, git_branch_name(i)) >= 0 }
+                if keep { pl_items.push(i) }
+            }
+        }
     } else if ap[35] == PL_FOLDER {
         for each i in 0..recent.length() {
             pilot r: word = recent[i]
@@ -3525,7 +3937,7 @@ task settings_path() -> word {
 -- Every command a key can run: the menu bar's.
 task all_actions() -> List<word> {
     pilot mut out: List<word> = []
-    for each m in 1..8 {
+    for each m in 1..MENU_COUNT + 1 {
         pilot items = menu_items(m)
         for each i in 0..items.length() {
             pilot it: word = items[i]
@@ -3804,6 +4216,17 @@ task pl_accept() -> void {
             pl_close()
             open_at(radar_path(d), radar_line(d) + 1)
         } else { pl_close() }
+    } else if mode == PL_BRANCH {
+        -- a picked row switches; a typed name no branch has makes one
+        pilot typed = pl_text().trim()
+        if ap[36] < pl_items.length() and (ap[44] == 1 or typed == "" or not branch_name_new(typed)) {
+            pilot i = pl_items[ap[36]]
+            pl_close()
+            git_switch_to(i)
+        } else if typed != "" and git_branch_name_ok(typed) {
+            pl_close()
+            git_create_branch(typed)
+        }
     } else if mode == PL_LINE {
         pilot n = pl_text().trim().to_int()
         if n > 0 and ap[1] >= 0 {
@@ -3992,6 +4415,13 @@ task paint_palette() -> void {
     if mode == PL_SYMBOL and rows == 0 { hint = "No definitions in this file match." }
     if mode == PL_SYMBOL and ap[1] < 0 { hint = "Open a file first; Ctrl+T looks in the whole folder." }
     if mode == PL_WSYMBOL and rows == 0 { hint = "No definitions in the folder match." }
+    if mode == PL_BRANCH {
+        pilot typed = pl_text().trim()
+        if typed != "" and branch_name_new(typed) {
+            if git_branch_name_ok(typed) { hint = "Enter makes branch " + typed + " from " + git_branch() + " (a picked row switches instead)." }
+            else { hint = "git won't take that branch name." }
+        } else if rows == 0 { hint = "No other branches yet: type a name to make one." }
+    }
     if mode == PL_LINE {
         pilot total = sh_line_count()
         hint = "Type a line number (1 to " + word_from_int(total) + "), then Enter."
@@ -4008,6 +4438,7 @@ task paint_palette() -> void {
     if mode == PL_FOLDER { prompt = "Open folder" }
     if mode == PL_SYMBOL { prompt = "Go to symbol in this file" }
     if mode == PL_WSYMBOL { prompt = "Go to symbol in the folder" }
+    if mode == PL_BRANCH { prompt = "Switch to branch (on " + git_branch() + "), or type a new name" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
@@ -4034,6 +4465,10 @@ task paint_palette() -> void {
             pilot d = pl_items[i]
             name = radar_name(d)
             where_at = sym_kind(radar_kind(d)) + "   " + tree_base(radar_path(d)) + ":" + word_from_int(radar_line(d) + 1)
+        } else if mode == PL_BRANCH {
+            pilot b = pl_items[i]
+            name = git_branch_name(b)
+            if git_branch_is_remote(b) { where_at = "remote branch" } else { where_at = "local branch" }
         } else {
             pilot r: word = recent[pl_items[i]]
             name = tree_base(r)
@@ -4114,7 +4549,19 @@ task search_toggle(x: int, label: word, on: bool) -> void {
     sumi_text_snapped(x + (SR_TOGGLE_W - sumi_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
 }
 
-task search_has_focus() -> bool { give back ap[63] == 1 and ap[16] == 1 and (ap[12] == 6 or ap[12] == 7) and folder_open() }
+task search_has_focus() -> bool {
+    if ap[16] == 0 or not folder_open() { give back false }
+    if ap[63] == 2 { give back ap[12] == 8 }
+    give back ap[63] == 1 and (ap[12] == 6 or ap[12] == 7)
+}
+
+-- the ap_w slot of the sidebar field with focus (search query, replace
+-- text, commit message)
+task field_at() -> int {
+    if ap[12] == 7 { give back 12 }
+    if ap[12] == 8 { give back 19 }
+    give back 11
+}
 
 -- Ignore case unless Match Case (Alt+C) is on or the query has a capital
 -- (smart case, like find in the file). In a regex, escapes like \W don't
@@ -4212,10 +4659,10 @@ task forget_search() -> void {
 }
 
 task search_type(text: word) -> void {
-    pilot mut t = text
-    if t.contains("\n") { t = t.split("\n")[0] }
-    t = t.replace("\r", "")
-    if ap[12] == 7 { ap_w[12] = ap_w[12] + t } else { ap_w[11] = ap_w[11] + t }
+    pilot mut t = text.replace("\r", "")
+    -- a commit message keeps its lines; the search fields take one
+    if t.contains("\n") and ap[12] != 8 { t = t.split("\n")[0] }
+    ap_w[field_at()] = ap_w[field_at()] + t
 }
 
 -- Keys while a search view field has focus: Enter searches (or, in the
@@ -4224,7 +4671,19 @@ task search_type(text: word) -> void {
 task search_key(key: int) -> bool {
     if not search_has_focus() { give back false }
     pilot c = ctrl()
-    if alt() and (key == 3 or key == 18) {
+    if ap[12] == 8 {
+        -- the commit message: Enter commits, Shift+Enter starts a new line
+        if key == K_ENTER and shift() and not c {
+            ap_w[19] = ap_w[19] + "\n"
+            give back true
+        }
+        if key == K_ENTER {
+            scm_commit()
+            give back true
+        }
+        if key == K_TAB { give back true }
+    }
+    if alt() and (key == 3 or key == 18) and ap[12] != 8 {
         if key == 3 { ap[65] = 1 - ap[65] } else { ap[66] = 1 - ap[66] }
         if ap_w[13] != "" { run_search() }
         give back true
@@ -4242,23 +4701,18 @@ task search_key(key: int) -> bool {
         give back true
     }
     if key == K_BACKSPACE {
-        pilot mut t = ap_w[11]
-        if ap[12] == 7 { t = ap_w[12] }
+        pilot t = ap_w[field_at()]
         if t != "" {
             pilot mut cut = t.length() - 1
             repeat while cut > 0 and t.byte_at(cut) >= 128 and t.byte_at(cut) < 192 { cut -= 1 }
             if c { cut = 0 }
-            if ap[12] == 7 { ap_w[12] = t.substring(0, cut) } else { ap_w[11] = t.substring(0, cut) }
+            ap_w[field_at()] = t.substring(0, cut)
         }
         give back true
     }
     if c and (key == 24 or key == 3) {
-        pilot mut t2 = ap_w[11]
-        if ap[12] == 7 { t2 = ap_w[12] }
-        clip_set(t2)
-        if key == 24 {
-            if ap[12] == 7 { ap_w[12] = "" } else { ap_w[11] = "" }
-        }
+        clip_set(ap_w[field_at()])
+        if key == 24 { ap_w[field_at()] = "" }
         give back true
     }
     if c and key == 1 { give back true }
@@ -4956,7 +5410,7 @@ task paint_hover() -> void {
 -- MENU_CONTEXT a right-click menu at ap[52], ap[53]), ap[50] the row the
 -- keyboard picked (-1 none).
 
-fixed pilot MENU_COUNT = 7
+fixed pilot MENU_COUNT = 8
 -- deck's helper kinds (deck_ask)
 fixed pilot DK_FOLDER = 1
 fixed pilot DK_FILE = 2
@@ -4976,11 +5430,14 @@ fixed pilot NAME_FOLDER = 2
 fixed pilot NAME_RENAME = 3
 fixed pilot NAME_SAVE_AS = 4
 fixed pilot NAME_OPEN_FILE = 5
+fixed pilot NAME_BRANCH = 6
 -- the command bar's yes/no box (ap[59]): what Enter does
 fixed pilot ASK_TRASH = 1
 fixed pilot ASK_DELETE = 2
 fixed pilot ASK_OVERWRITE = 3
 fixed pilot ASK_REPLACE_FILES = 4
+fixed pilot ASK_DISCARD = 5
+fixed pilot ASK_COMMIT_ALL = 6
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -4991,7 +5448,7 @@ pilot mut bt_box: List<int> = []
 pilot mut bt_act: List<word> = []
 
 task menu_title(m: int) -> word {
-    pilot titles: List<word> = ["File", "Edit", "View", "Go", "Run", "Terminal", "Help"]
+    pilot titles: List<word> = ["File", "Edit", "View", "Go", "Run", "Terminal", "Git", "Help"]
     give back titles[m - 1]
 }
 
@@ -5010,7 +5467,7 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
@@ -5022,6 +5479,9 @@ task menu_items(m: int) -> List<word> {
         give back ["terminal|New Terminal|Ctrl+Shift+J", "stop_terminal|Stop Terminal|"]
     }
     if m == 7 {
+        give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5"]
+    }
+    if m == 8 {
         give back ["quick_start|Quick Start for C# Developers|", "about|About Sortie|"]
     }
     if ap[56] == CTX_EDITOR {
@@ -5038,6 +5498,9 @@ task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
     if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
+    if act == "git_commit" or act == "git_push" or act == "git_pull" or act == "git_fetch" or act == "git_branch" or act == "git_new_branch" or act == "git_stash" or act == "git_stash_pop" { give back git_ready() }
+    if act == "git_stage_file" or act == "git_unstage_file" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
+    if act == "scm" { give back folder_open() }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
@@ -5290,9 +5753,9 @@ task menu_pick(row: int) -> void {
 task menu_key(key: int) -> bool {
     if ap[49] == 0 {
         -- in a search view field, Alt+C / Alt+R toggle its options instead
-        pilot search_option = search_has_focus() and (key == 3 or key == 18)
+        pilot search_option = search_has_focus() and ap[12] != 8 and (key == 3 or key == 18)
         if alt() and not ctrl() and not shift() and key >= 1 and key <= 26 and not search_option {
-            pilot letters = "fevgrth"
+            pilot letters = "fevgrtih"
             pilot letter = char_to_word(96 + key)
             for each m in 0..MENU_COUNT {
                 if letters.substring(m, 1) == letter {
@@ -5343,7 +5806,7 @@ task right_press(x: int, y: int) -> void {
     if y < MB_H or y >= ap[25] - STATUS_H or x < ACT_W { give back }
     if ap[16] == 1 and x < ed_x() {
         -- the Search view has no file menu: its rows are hits, not tree rows
-        if not folder_open() or ap[63] == 1 { give back }
+        if not folder_open() or ap[63] == 1 or ap[63] == 2 { give back }
         ap[12] = 1
         pilot row = (y - TREE_Y + ap[3]) / ROW_H
         if y >= TREE_Y and row >= 0 and row < tree_count() {
@@ -5913,6 +6376,27 @@ task do_action(act: word) -> void {
     else if act == "goto_wsymbol" { pl_open(PL_WSYMBOL) }
     else if act == "goto_line" { pl_open(PL_LINE) }
     else if act == "goto_def" { goto_definition() }
+    else if act == "scm" { open_scm() }
+    else if act == "git_commit" { scm_commit() }
+    else if act == "git_push" { git_push() }
+    else if act == "git_pull" { git_pull() }
+    else if act == "git_fetch" { git_fetch() }
+    else if act == "git_branch" { pick_branch() }
+    else if act == "git_new_branch" { name_box(NAME_BRANCH, "", "") }
+    else if act == "git_stash" { git_stash("") }
+    else if act == "git_stash_pop" { git_stash_pop() }
+    else if act == "git_init" {
+        pilot mut init: List<word> = ["init"]
+        git_run(init, "init")
+    }
+    else if act == "git_stage_file" { if ap[1] >= 0 { stage_rels(one_rel(tb_canon[ap[1]]), true) } }
+    else if act == "git_unstage_file" { if ap[1] >= 0 { stage_rels(one_rel(tb_canon[ap[1]]), false) } }
+    else if act == "git_stage_all" { scm_stage_all() }
+    else if act == "git_unstage_all" { stage_rels(scm_rels(1), false) }
+    else if act == "git_discard_all" { ask_discard(scm_rels(2)) }
+    else if act.starts_with("gstage:") { stage_rels(one_entry(act), true) }
+    else if act.starts_with("gunstage:") { stage_rels(one_entry(act), false) }
+    else if act.starts_with("gdiscard:") { ask_discard(one_entry(act)) }
     else if act == "next_change" { if ap[1] >= 0 { next_change(true) } }
     else if act == "prev_change" { if ap[1] >= 0 { next_change(false) } }
     else if act == "peek_change" { if ap[1] >= 0 { peek_change() } }
@@ -6101,6 +6585,7 @@ task name_prompt() -> word {
     if k == NAME_RENAME { give back "New name" }
     if k == NAME_SAVE_AS { give back "Full path to save to" }
     if k == NAME_OPEN_FILE { give back "Full path of the file to open" }
+    if k == NAME_BRANCH { give back "New branch name" }
     give back "File name"
 }
 
@@ -6110,6 +6595,10 @@ task name_hint() -> word {
     if same_path(ap_w[7], tree_root()) { where_at = tree_root_name() }
     if k == NAME_SAVE_AS { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_OPEN_FILE { give back "No file dialog here: type a full path, then Enter." }
+    if k == NAME_BRANCH {
+        if pl_text() != "" and not git_branch_name_ok(pl_text().trim()) { give back "git won't take that name (no spaces, ~ ^ : ? * [ \\ or ..)." }
+        give back "A new branch from " + git_branch() + ", switched to at once: Enter makes it, Esc cancels."
+    }
     pilot bad = deck_bad_name(pl_text())
     if pl_text() != "" and bad != "" { give back bad }
     if k == NAME_RENAME { give back "Rename " + tree_base(ap_w[7]) + ": Enter renames, Esc cancels." }
@@ -6121,6 +6610,13 @@ task name_hint() -> word {
 task name_accept() -> void {
     pilot kind = ap[59]
     pilot text = pl_text()
+    if kind == NAME_BRANCH {
+        pilot b = text.trim()
+        if not git_branch_name_ok(b) { give back }
+        pl_close()
+        git_create_branch(b)
+        give back
+    }
     if kind == NAME_OPEN_FILE or kind == NAME_SAVE_AS {
         pilot path = home_path(text.trim())
         if path == "" { give back }
@@ -6205,6 +6701,11 @@ task ask_accept() -> void {
         after_files_changed("")
     } else if kind == ASK_REPLACE_FILES {
         replace_in_files()
+    } else if kind == ASK_DISCARD {
+        discard_now(target)
+    } else if kind == ASK_COMMIT_ALL {
+        scm_stage_all()
+        git_commit(ap_w[19], false, false)
     } else if kind == ASK_OVERWRITE {
         -- nothing written: give the typed path back to fix
         if not save_to(target) {
