@@ -164,6 +164,7 @@ task git_open(folder: word, canon_folder: word) -> void {
     gt_s[5] = ""
     gt_s[6] = ""
     gt_s[8] = ""
+    gt_s[9] = ""
     for each i in 0..gt_i.length() { gt_i[i] = 0 }
     git_forget_status()
     gb_rel.clear()
