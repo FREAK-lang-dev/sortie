@@ -2762,6 +2762,14 @@ task discard_now() -> void {
 
 -- the message of the last commit started: only that one empties the box
 pilot mut commit_sent: List<word> = [""]
+-- Commit All's question: the repository and the changes it named
+pilot mut commit_all_asked: List<word> = [""]
+
+-- The repository and its changes by group (staged, changed, conflicts),
+-- so Commit All can tell the files it asked about are still the ones.
+task commit_all_key() -> word {
+    give back git_top() + "\n1:" + scm_rels(1).join("\n") + "\n2:" + scm_rels(2).join("\n") + "\n3:" + scm_rels(3).join("\n")
+}
 
 -- Commits the staged changes with the message box's text. With nothing
 -- staged it offers to stage every change first.
@@ -2785,6 +2793,7 @@ task scm_commit() -> void {
         }
         pilot mut what = "the 1 change"
         if n != 1 { what = "all " + word_from_int(n) + " changes" }
+        commit_all_asked[0] = commit_all_key()
         ask_box(ASK_COMMIT_ALL, "", "Nothing is staged. Stage " + what + " and commit them?")
         give back
     }
@@ -8212,12 +8221,18 @@ task ask_accept() -> void {
     } else if kind == ASK_DISCARD {
         discard_now()
     } else if kind == ASK_COMMIT_ALL {
-        pilot mut all = scm_rels(2)
-        pilot merge = scm_rels(3)
-        for each i in 0..merge.length() { all.push(merge[i]) }
-        if all.length() > 0 {
-            commit_sent[0] = ap_w[19]
-            git_stage_then_commit(all, ap_w[19])
+        if not git_ready() or commit_all_key() != commit_all_asked[0] {
+            -- the changes moved on since the question: ask about these
+            status("The changes are different now; check them again.")
+            scm_commit()
+        } else {
+            pilot mut all = scm_rels(2)
+            pilot merge = scm_rels(3)
+            for each i in 0..merge.length() { all.push(merge[i]) }
+            if all.length() > 0 {
+                commit_sent[0] = ap_w[19]
+                git_stage_then_commit(all, ap_w[19])
+            }
         }
     } else if kind == ASK_OVERWRITE {
         -- nothing written: give the typed path back to fix
