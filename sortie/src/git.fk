@@ -526,6 +526,10 @@ task git_finish() -> void {
         pilot mut more = false
         for each i in 0..gq_kind.length() { if gq_kind[i] == GK_RUN { more = true } }
         if not more { gt_i[5] = 0 }
+        if code == 0 and tag == "init" and gt_i[0] != 1 {
+            gt_i[0] = 0
+            git_queue2(GK_ROOT, "", "rev-parse", "--show-toplevel")
+        }
         git_refresh()
     }
     else if kind == GK_BRANCHES { if code == 0 { git_took_branches(out) } }
@@ -1009,6 +1013,13 @@ task git_run(args: List<word>, label: word) -> void {
 
 task git_run_input(args: List<word>, label: word, input: word) -> void {
     git_queue(GK_RUN, label, args, input, true)
+}
+
+-- Makes the open folder a repository, then looks for it again so the
+-- view shows it right away.
+task git_init() -> void {
+    pilot mut args: List<word> = ["init"]
+    git_run(args, "init")
 }
 
 task git_stage(rels: List<word>) -> void {
