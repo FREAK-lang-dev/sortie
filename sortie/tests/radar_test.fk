@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget}
+use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span}
 
 task sample() -> word {
     pilot lb = char_to_word(123)
@@ -47,8 +47,48 @@ task t3() -> void {
     test_assert_int("forgotten", 0 - 1, radar_find("other", ""))
 }
 
+-- signature help: which call the cursor is in, and which parameter
+task call_of(text: word) -> word {
+    pilot mut arg: List<int> = []
+    pilot p = radar_call_paren(text, arg)
+    if p < 0 { give back "-" }
+    give back radar_call_name(text, p) + "#" + word_from_int(arg[0])
+}
+
+task span_of(sig: word, k: int) -> word {
+    pilot s = radar_param_span(sig, k)
+    if s[0] < 0 { give back "-" }
+    give back sig.substring(s[0], s[1])
+}
+
+task t4() -> void {
+    test_assert_word("first argument", "add#0", call_of("    pilot x = add("))
+    test_assert_word("second argument", "add#1", call_of("    pilot x = add(1, "))
+    test_assert_word("nested call done", "add#1", call_of("add(twice(2, 3), "))
+    test_assert_word("inside the nested call", "twice#1", call_of("add(twice(2, "))
+    test_assert_word("a list argument's commas don't count", "f#1", call_of("f(a, [1, 2, "))
+    test_assert_word("a string's comma and paren don't count", "say_to#1", call_of("say_to(\"a, (b\", "))
+    test_assert_word("module path kept", "fs::write#1", call_of("fs::write(path, "))
+    test_assert_word("receiver dropped", "push#0", call_of("out.push("))
+    test_assert_word("closed call", "-", call_of("add(1, 2) "))
+    test_assert_word("a block after the paren", "-", call_of("run(\{ "))
+    test_assert_word("bare group has no name", "#0", call_of("pilot x = (a + "))
+    test_assert_word("across lines", "add#1", call_of("add(\n    1,\n    "))
+    test_assert_word("a comment's paren doesn't count", "-", call_of("x -- see f(\n"))
+
+    pilot sig = "task add(a: int, b: List<int>, c: (int, word)) -> int"
+    test_assert_word("param 0", "a: int", span_of(sig, 0))
+    test_assert_word("generic comma stays", "b: List<int>", span_of(sig, 1))
+    test_assert_word("tuple comma stays", "c: (int, word)", span_of(sig, 2))
+    test_assert_word("past the end", "-", span_of(sig, 3))
+    test_assert_word("no params", "-", span_of("task go() -> void", 0))
+    test_assert_word("built-in", "word", span_of("fs::write(word, word)", 1))
+    test_assert_word("closure param with arrow", "g: (int) -> int", span_of("task ap(g: (int) -> int, x: int)", 0))
+}
+
 task main() {
     t1()
     t2()
     t3()
+    t4()
 }
