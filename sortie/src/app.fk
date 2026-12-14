@@ -522,6 +522,8 @@ task paste_text(text: word) -> void {
         search_type(text)
         give back
     }
+    -- the diff view covers the file: nothing lands in it unseen
+    if df[0] > 0 { give back }
     sh_break_group()
     sh_insert_text(text)
     sh_break_group()
@@ -594,7 +596,7 @@ task paste_target_ok() -> bool {
     if ap[41] <= 0 - 50 { give back search_has_focus() and ap[12] == 0 - 50 - ap[41] }
     if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() / 2 }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == bar_paste_mark() }
-    give back not bar_has_focus() and not input_has_focus() and not search_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41]
+    give back not bar_has_focus() and not input_has_focus() and not search_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41] and df[0] == 0
 }
 
 -- Pastes the system clipboard's text (Windows line ends become \n). An
@@ -2271,6 +2273,8 @@ task diff_start(title: word, left_label: word, right_label: word, path: word, re
 -- diff_start with the left side read under its own name (left_rel), for a
 -- renamed file.
 task diff_start_from(title: word, left_label: word, right_label: word, path: word, left_rel: word, rel: word, left_rev: word, left_text: word, right_rev: word, right_text: word) -> void {
+    -- a clipboard answer still on its way to the editor is dropped
+    if ap[28] == 1 and ap[41] >= 0 { ap[41] = 0 - 1000 }
     df[4] = df[4] + 1
     df[2] = 0
     df[1] = 2
@@ -2421,6 +2425,15 @@ task diff_step(forward: bool) -> void {
         if pick < 0 { pick = n - 1 }
     }
     diff_go(pick)
+}
+
+-- Whether menu action act would change (or select in) the file hidden
+-- under the diff view. Cut and Paste are fine while a sidebar field, the
+-- command bar or an input line has focus: they act there.
+task diff_read_only(act: word) -> bool {
+    if df[0] == 0 { give back false }
+    if act == "cut" or act == "paste" { give back ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus() }
+    give back act == "undo" or act == "redo" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "rename_symbol" or act == "quick_fix"
 }
 
 -- Keys while the diff view shows: scrolling, Alt+F5 changes, Esc closes.
@@ -7010,6 +7023,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
+    if diff_read_only(act) { give back false }
     if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "git_stop" { give back git_running() }
@@ -7779,6 +7793,10 @@ task paste_files() -> void {
 
 -- Runs a menu item, button or shortcut by name.
 task do_action(act: word) -> void {
+    if diff_read_only(act) {
+        status("The diff view is read-only; close it (Esc) to edit the file.")
+        give back
+    }
     if act.starts_with("recent:") {
         pilot i = act.substring(7, act.length() - 7).to_int()
         if i >= 0 and i < recent.length() { pilot opened = open_target(recent[i]) }
