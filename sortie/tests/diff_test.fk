@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
+use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line, dl_crlf}
 
 task hunks_text(h: List<int>) -> word {
     pilot mut parts: List<word> = []
@@ -161,11 +161,37 @@ task t5() -> void {
     test_assert_int("no separator, no block", 0, dl_conflicts(dl_lines("<<<<<<< a\nx\n>>>>>>> b")).length())
 }
 
+task hs(h: List<int>) -> word {
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < h.length() {
+        parts.push(word_from_int(h[i]) + "," + word_from_int(h[i + 1]) + "," + word_from_int(h[i + 2]) + "," + word_from_int(h[i + 3]))
+        i += 4
+    }
+    give back parts.join(" ")
+}
+
+-- the final newline counts
+task t6() -> void {
+    pilot a = dl_lines("x\ny\n")
+    pilot b = dl_lines("x\ny")
+    test_assert_word("same lines, no newline change", "", hs(dl_diff_eof(a, b, true, true)))
+    test_assert_word("only the final newline went", "1,1,1,1", hs(dl_diff_eof(a, b, true, false)))
+    pilot c = dl_lines("x\ny\nz")
+    test_assert_word("a line added after a line that lost its end", "1,1,1,2", hs(dl_diff_eof(a, c, true, false)))
+    pilot d = dl_lines("q\ny\n")
+    test_assert_word("an earlier change stays apart", "0,1,0,1 1,1,1,1", hs(dl_diff_eof(a, dl_lines("q\ny"), true, false)))
+    test_assert_word("empty side: the plain diff", "0,0,0,2", hs(dl_diff_eof(dl_lines(""), a, true, true)))
+    test_assert("ends its line", dl_ends_line("a\n") and dl_ends_line("") and not dl_ends_line("a"))
+    test_assert("crlf seen", dl_crlf("a\r\nb") and not dl_crlf("a\nb\r\n") and not dl_crlf("ab"))
+}
+
 task main() -> void {
     t1()
     t2()
     t3()
     t4()
     t5()
+    t6()
     say "diff tests passed"
 }
