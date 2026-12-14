@@ -2607,7 +2607,20 @@ task one_entry(act: word) -> List<word> {
 
 task stage_rels(rels: List<word>, stage: bool) -> void {
     if rels.length() == 0 { give back }
-    if stage { git_stage(rels) } else { git_unstage(rels) }
+    if stage {
+        git_stage(rels)
+        give back
+    }
+    -- a staged rename comes out of the index under both its names
+    pilot mut both: List<word> = []
+    for each k in 0..rels.length() {
+        both.push(rels[k])
+        for each i in 0..git_entry_count() {
+            pilot xy = git_entry_xy(i)
+            if git_entry_rel(i) == rels[k] and xy.starts_with("R") and git_entry_orig(i) != "" { both.push(git_entry_orig(i)) }
+        }
+    }
+    git_unstage(both)
 }
 
 task scm_stage_all() -> void {
