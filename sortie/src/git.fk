@@ -30,6 +30,10 @@ fixed pilot GK_SHOW = 8
 fixed pilot GT_LIMIT = 67108864
 -- status runs again this often while the window is open
 fixed pilot GT_STATUS_MS = 4000
+-- Sortie's own background jobs (status, blame, log, show...) that take
+-- longer than this are stopped: a hung network drive or lock shouldn't
+-- stall the queue. Commands the user ran wait until stopped by hand.
+fixed pilot GT_JOB_MS = 60000
 -- staged texts kept for change marks
 fixed pilot GT_BASES = 16
 -- git log lines kept
@@ -60,8 +64,9 @@ pilot mut gq_next_need: List<int> = [0]
 pilot mut gq_argc: List<int> = []
 pilot mut gq_argv: List<word> = []
 
--- the running job: [live, ticket, kind, stdin still to close]
-pilot mut gj: List<int> = [0, 0, 0, 0]
+-- the running job: [live, ticket, kind, stdin still to close, 1 stopped /
+-- 2 input not sent, when it started]
+pilot mut gj: List<int> = [0, 0, 0, 0, 0, 0]
 pilot mut gj_tag: List<word> = [""]
 
 -- finished jobs the window hasn't looked at: kind, tag, exit code
@@ -329,10 +334,16 @@ task git_next() -> void {
     gj[1] = t
     gj[2] = kind
     gj[3] = 0
+    gj[4] = 0
+    gj[5] = gt_now()
     gj_tag[0] = tag
     if has_in {
         pilot sent = process::command_write(t, input)
-        gj[3] = 1
+        if sent < 0 {
+            -- the input never reached git: stop it, report a failure
+            gj[4] = 2
+            process::command_terminate(t)
+        } else { gj[3] = 1 }
     } else { process::command_close_stdin(t) }
     if kind == GK_STATUS { gt_i[4] = gt_now() }
     if kind == GK_RUN {
@@ -350,6 +361,10 @@ task git_poll() -> bool {
         if gj[3] == 1 and process::command_stdin_pending(t) == 0 {
             process::command_close_stdin(t)
             gj[3] = 0
+        }
+        if gj[4] == 0 and gj[2] != GK_RUN and gt_now() - gj[5] > GT_JOB_MS {
+            gj[4] = 1
+            process::command_terminate(t)
         }
         if process::command_poll(t) != 1 {
             git_finish()
@@ -435,17 +450,28 @@ task git_finish() -> void {
     pilot st = process::command_status(t)
     pilot mut code = process::command_exit_code(t)
     if st == 3 or st == 8 { code = 0 - 1 }
-    pilot why = process::command_error(t)
+    pilot mut why = process::command_error(t)
+    pilot ended_by_us = gj[4]
     process::command_release(t)
+    -- stopped (by hand, for taking too long) or never given its input
+    if gj[4] == 1 {
+        code = 0 - 1
+        why = "stopped"
+        if kind == GK_RUN { git_log_line("Stopped.") }
+    } else if gj[4] == 2 {
+        code = 0 - 1
+        git_log_line("Couldn't send git its input.")
+    }
     gj[0] = 0
     gj[3] = 0
+    gj[4] = 0
     if kind == GK_ROOT { git_took_root(out, errs, code) }
     else if kind == GK_STATUS { if code == 0 { git_took_status(out) } }
     else if kind == GK_BASE { git_took_base(tag, out, code) }
     else if kind == GK_RUN {
         git_log_text(out)
         git_log_text(errs)
-        if code < 0 { git_log_line("Couldn't start git: " + why) }
+        if code < 0 and ended_by_us == 0 { git_log_line("Couldn't start git: " + why) }
         gt_i[6] = code
         gt_i[7] = gt_i[7] + 1
         pilot mut more = false
@@ -969,6 +995,17 @@ task git_commit(message: word, all: bool, amend: bool) -> void {
 -- Pushes the branch that is checked out when the push runs (a branch
 -- switch queued before it counts); a branch with no upstream yet gets one
 -- of the same name on the default remote (git 2.37 or newer).
+-- Stops the git command that is running (a push or pull waiting on the
+-- network); it ends as failed and the queue moves on.
+task git_stop() -> bool {
+    if gj[0] == 0 { give back false }
+    gj[4] = 1
+    process::command_terminate(gj[1])
+    give back true
+}
+
+task git_running() -> bool { give back gj[0] == 1 }
+
 -- Stages files, then commits only if staging worked (the message stays
 -- in the box when it didn't).
 task git_stage_then_commit(rels: List<word>, message: word) -> void {
