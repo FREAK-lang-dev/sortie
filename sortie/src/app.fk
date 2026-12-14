@@ -2593,12 +2593,15 @@ task one_rel(path: word) -> List<word> {
     give back out
 }
 
--- "gstage:12" -> [entry 12's path]
+-- "gstage:src/a.fk" -> [that path], while git still lists it (a status
+-- refresh between paint and click can't redirect the click)
 task one_entry(act: word) -> List<word> {
     pilot colon = hq_find(act, ":")
-    pilot i = act.substring(colon + 1, act.length() - colon - 1).to_int()
+    pilot rel = act.substring(colon + 1, act.length() - colon - 1)
     pilot mut out: List<word> = []
-    if i >= 0 and i < git_entry_count() { out.push(git_entry_rel(i)) }
+    for each i in 0..git_entry_count() {
+        if git_entry_rel(i) == rel and out.length() == 0 { out.push(rel) }
+    }
     give back out
 }
 
@@ -2830,14 +2833,14 @@ task paint_scm() -> void {
                 if g == 1 {
                     pilot uw2 = sumi_text_width("Unstage", 12, 0)
                     sumi_rect(right - uw2 - 6, y + 2, uw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
-                    button(right - uw2, y, uw2, ROW_H, "Unstage", "gunstage:" + word_from_int(e), false)
+                    button(right - uw2, y, uw2, ROW_H, "Unstage", "gunstage:" + git_entry_rel(e), false)
                 } else {
                     pilot sw4 = sumi_text_width("Stage", 12, 0)
                     pilot mut dw2 = 0
                     if g == 2 { dw2 = sumi_text_width("Discard", 12, 0) + 12 }
                     sumi_rect(right - sw4 - dw2 - 6, y + 2, sw4 + dw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
-                    button(right - sw4, y, sw4, ROW_H, "Stage", "gstage:" + word_from_int(e), false)
-                    if g == 2 { button(right - sw4 - dw2, y, dw2 - 12, ROW_H, "Discard", "gdiscard:" + word_from_int(e), false) }
+                    button(right - sw4, y, sw4, ROW_H, "Stage", "gstage:" + git_entry_rel(e), false)
+                    if g == 2 { button(right - sw4 - dw2, y, dw2 - 12, ROW_H, "Discard", "gdiscard:" + git_entry_rel(e), false) }
                 }
             } else if letter != "" {
                 sumi_text_snapped(x0 + sw - 22, y + 16, letter, 12, 0, lc, 255)
