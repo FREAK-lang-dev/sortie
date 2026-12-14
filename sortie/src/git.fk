@@ -1476,13 +1476,11 @@ task git_stage_hunk(rel: word, base: word, cur: List<word>, a0: int, alen: int, 
     pilot mut look: List<word> = ["show", ":" + rel]
     git_queue(GK_EXPECT, base, look, "", false)
     gq_next_need[0] = 1
-    -- context lines also make git refuse a patch whose surroundings moved
+    -- (the patch carries the whole staged text as context too, so an
+    -- index that changes after this check still refuses it)
     pilot mut args: List<word> = ["apply", "--cached", "--whitespace=nowarn", "-"]
     git_run_input(args, "stage hunk", patch)
 }
-
--- Lines of context a hunk patch carries on each side.
-fixed pilot GT_CONTEXT = 3
 
 -- A path as a patch header writes it: in double quotes, with C escapes,
 -- when it holds a tab, newline, quote or backslash.
@@ -1518,8 +1516,10 @@ task git_patch_path(p: word) -> word {
 }
 
 -- One hunk (base lines a0.. replaced by cur lines b0..) as a patch on the
--- staged text base, with up to GT_CONTEXT lines of context from it on each
--- side. Context and removed lines keep base's own line ends (CRLF or LF,
+-- staged text base, with all of base around it as context: the hunk then
+-- starts at line 1, which git apply holds it to, so it can only land on
+-- the very text it was made from (git reads and writes the index under
+-- its lock, so another command can't slip in between). Context and removed lines keep base's own line ends (CRLF or LF,
 -- line by line); added lines end like base's first line. A last line
 -- without a line end gets git's "No newline" mark.
 task git_hunk_patch(rel: word, base: word, cur: List<word>, a0: int, alen: int, b0: int, blen: int, cur_nl: bool) -> word {
@@ -1527,10 +1527,8 @@ task git_hunk_patch(rel: word, base: word, cur: List<word>, a0: int, alen: int, 
     pilot nbase = raw.length()
     pilot mut add_eol = ""
     if git_crlf_first(base) { add_eol = "\r" }
-    pilot mut before = GT_CONTEXT
-    if before > a0 { before = a0 }
-    pilot mut after = GT_CONTEXT
-    if after > nbase - a0 - alen { after = nbase - a0 - alen }
+    pilot before = a0
+    pilot after = nbase - a0 - alen
     pilot mut parts: List<word> = []
     parts.push("diff --git " + git_patch_path("a/" + rel) + " " + git_patch_path("b/" + rel))
     parts.push("--- " + git_patch_path("a/" + rel))

@@ -259,6 +259,12 @@ task t3() -> void {
     git_show("", "r.fk", "staged")
     git_wait()
     test_assert_word("index not patched", "0\n1\n2\n3\n4\n5\n6\n7\n", git_shown_text())
+    -- and when the index changes after that check, before git applies
+    -- the patch, the patch itself still refuses the moved text
+    fs::write(root + "/r.patch", git_hunk_patch("r.fk", "1\n2\n3\n4\n5\n6\n7\n", rc, hr[0], hr[1], hr[2], hr[3], true))
+    test_assert("moved text refused by the patch", sh("git apply --cached r.patch", root) != 0)
+    test_assert_word("index still not patched", "0\n1\n2\n3\n4\n5\n6\n7\n", sh_out("git show :r.fk", root) + "\n")
+    test_assert_int("drop the patch file", 0, sh("rm -f r.patch", root))
 
     -- CRLF lines keep their ends
     fs::write(root + "/w.fk", "x\r\ny\r\n")
@@ -415,7 +421,7 @@ task t5() -> void {
     test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n x\n", git_hunk_patch("f", "x\n", b, 0, 0, 0, 1, true))
     test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,1 @@\n-new\n x\n", git_hunk_patch("f", "new\nx\n", a, 0, 1, 0, 0, true))
     pilot mut d: List<word> = ["1", "2", "3", "4", "FIVE", "6", "7", "8", "9"]
-    test_assert_word("three lines each side", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n", git_hunk_patch("f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", d, 4, 1, 4, 1, true))
+    test_assert_word("the whole text as context", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,9 +1,9 @@\n 1\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n 9\n", git_hunk_patch("f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", d, 4, 1, 4, 1, true))
     pilot mut g: List<word> = ["x", "z"]
     test_assert_word("crlf", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n", git_hunk_patch("f", "x\r\ny\r\n", g, 1, 1, 1, 1, true))
     test_assert_word("no newline", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+z\n\\ No newline at end of file\n", git_hunk_patch("f", "x\ny", g, 1, 1, 1, 1, false))
