@@ -6716,7 +6716,12 @@ task paint_signature() -> void {
     sg[3] = 0
     if not editor_has_focus() or df[0] > 0 or ap[35] > 0 or ap[19] == 1 { give back }
     pilot c = sig_call()
-    if c.length() == 0 { give back }
+    if c.length() == 0 {
+        -- out of the hidden call: the next call shows its signature again,
+        -- even one that later opens at the very same spot
+        sg[0] = 0 - 1
+        give back
+    }
     if sg[0] == tb_id[ap[1]] and sg[1] == c[2] and sg[2] == c[3] { give back }
     sg[0] = 0 - 1
     pilot d = c[0]
