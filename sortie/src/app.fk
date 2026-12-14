@@ -7,13 +7,14 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
+use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
@@ -3549,8 +3550,96 @@ task check_file(path: word) -> void {
     pilot proj = project_of(file)
     pilot mut cwd = proj
     if cwd == "" { cwd = dir_of(file) }
-    pilot args: List<word> = ["check", file]
-    pilot started = hq_start(1, 1, args, cwd)
+    pilot started = hq_check(file, cwd, is_module(file, proj))
+}
+
+-- file's path inside the project folder proj, with / between parts ("" if
+-- it isn't in there).
+task rel_in(file: word, proj: word) -> word {
+    if proj == "" or file.length() <= proj.length() + 1 { give back "" }
+    if not file.starts_with(proj) { give back "" }
+    pilot sep = file.byte_at(proj.length())
+    if sep != 47 and sep != 92 { give back "" }
+    give back file.substring(proj.length() + 1, file.length() - proj.length() - 1).replace("\\", "/")
+}
+
+-- Whether file is one of the modules its project's hangar.toml declares.
+task is_module(file: word, proj: word) -> bool {
+    pilot rel = rel_in(file, proj)
+    if rel == "" { give back false }
+    pilot t = fs::read_ticket(tree_join(proj, "hangar.toml"))
+    pilot mut toml = ""
+    if fs::result_ok(t) { toml = fs::result_word(t) }
+    fs::result_release(t)
+    give back lv_is_module(toml, rel)
+}
+
+-- ── live checks ─────────────────────────────────────────────────────────
+
+-- [tab id, changes seen, when they changed, changes last checked]
+pilot mut lc: List<int> = [0 - 1, 0 - 1, 0, 0 - 1]
+
+-- live_checks = on: a moment after typing stops in a .fk file, checks the
+-- unsaved text (in a mirror of the project) while slot 1 is free.
+task live_tick() -> void {
+    if ap[1] < 0 or not tab_is_freak() or prefs_get("live_checks") == "off" { give back }
+    pilot a = ap[1]
+    if lc[0] != tb_id[a] {
+        -- a tab just shown was checked when it opened or was saved
+        lc[0] = tb_id[a]
+        lc[1] = sh_changes()
+        lc[2] = now()
+        lc[3] = sh_changes()
+        give back
+    }
+    if lc[1] != sh_changes() {
+        lc[1] = sh_changes()
+        lc[2] = now()
+        give back
+    }
+    if lc[3] == lc[1] or hq_busy(1) { give back }
+    pilot mut delay = prefs_get("live_checks_delay_ms").to_int()
+    if delay < 100 { delay = 100 }
+    if now() - lc[2] < delay { give back }
+    lc[3] = lc[1]
+    if not sh_dirty() {
+        -- back to the saved text: the file on disk says it all
+        check_file(tb_path[a])
+        give back
+    }
+    live_check(a)
+}
+
+-- Checks tab a's unsaved text. In a project the other unsaved .fk tabs of
+-- that project count too; a file on its own is checked alone.
+task live_check(a: int) -> void {
+    pilot file = tb_canon[a]
+    if file == "" { give back }
+    pilot proj = project_of(file)
+    if proj == "" {
+        pilot dir = dir_of(file)
+        pilot root = lv_mirror(dir)
+        if root == "" { give back }
+        pilot name = tree_base(file)
+        if not lv_put(dir, name, sh_text()) { give back }
+        pilot started = hq_check_mirrored(file, tree_join(root, name), root, dir, false)
+        give back
+    }
+    pilot rel = rel_in(file, proj)
+    if rel == "" { give back }
+    pilot root = lv_sync(proj)
+    if root == "" {
+        status("Live check skipped: " + lv_error())
+        give back
+    }
+    for each i in 0..tb_path.length() {
+        if i != a and tb_dirty[i] == 1 and tb_path[i].ends_with(".fk") {
+            pilot other = rel_in(tb_canon[i], proj)
+            if other != "" { pilot put = lv_put(proj, other, tb_text[i]) }
+        }
+    }
+    if not lv_put(proj, rel, sh_text()) { give back }
+    pilot started = hq_check_mirrored(file, tree_join(root, rel), root, proj, is_module(file, proj))
 }
 
 -- F5 run, Shift+F5 stop, F7 or Ctrl+Shift+B build, Ctrl+Shift+T test,
@@ -7598,6 +7687,7 @@ task sortie_frame(p: Cockpit) -> bool {
     handle_events()
     watch_session()
     auto_save_tick()
+    live_tick()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
@@ -7651,6 +7741,7 @@ task sortie_end() -> void {
     hq_stop(0)
     hq_stop(1)
     hq_term_stop()
+    lv_cleanup()
     sumi_land(ap_cockpit[0])
 }
 
