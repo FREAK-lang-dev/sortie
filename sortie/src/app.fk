@@ -1363,8 +1363,9 @@ task handle_events() -> void {
                 pl_type(char_to_word(ch))
             } else if ch >= 32 and search_has_focus() and (not ctrl() or alt()) {
                 search_type(char_to_word(ch))
-            } else if ch >= 32 and df[0] > 0 and ap[12] == 0 {
-                -- the diff view is read-only
+            } else if ch >= 32 and df[0] > 0 {
+                -- the diff view is read-only, whichever side has focus: the
+                -- file under it is hidden
             } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
                 ap[12] = 0
                 sh_insert_text(char_to_word(ch))
