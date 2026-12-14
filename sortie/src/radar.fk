@@ -488,9 +488,10 @@ task radar_rename_spots(text: word, name: word, dotted: bool, is_task: bool) -> 
 
 -- Whether line s binds name: a parameter "(name:" / ", name:" in a task's
 -- parameter list, and in an indented line also a pilot, loop or closure
--- name. Fields in a shape value ("Stats \{ other: 0, name: 1 \}") don't
--- count.
-task rd_binds(s: word, name: word) -> bool {
+-- name. Comments and string text don't count, nor fields in a shape
+-- value ("Stats \{ other: 0, name: 1 \}").
+task rd_binds(line: word, name: word) -> bool {
+    pilot s = rd_code(line)
     pilot t = s.trim()
     if t.starts_with("task ") or t.starts_with("launch task ") {
         -- the signature only: a one-line body may hold a shape value
@@ -505,6 +506,37 @@ task rd_binds(s: word, name: word) -> bool {
         if rd_has_word(s, pats[k], "") { give back true }
     }
     give back false
+}
+
+-- Line s with string text blanked to spaces and a -- comment cut off, so
+-- only code is left (same places for what stays).
+task rd_code(s: word) -> word {
+    pilot buf = ByteBuffer::new()
+    pilot mut in_str = false
+    pilot mut i = 0
+    pilot n = s.length()
+    repeat while i < n {
+        pilot b = s.byte_at(i)
+        if in_str {
+            if b == 92 and i + 1 < n {
+                buf.write_byte(32)
+                buf.write_byte(32)
+                i += 1
+            } else if b == 34 {
+                in_str = false
+                buf.write_byte(b)
+            } else { buf.write_byte(32) }
+        } else if b == 34 {
+            in_str = true
+            buf.write_byte(b)
+        } else if b == 45 and i + 1 < n and s.byte_at(i + 1) == 45 {
+            i = n
+        } else { buf.write_byte(b) }
+        i += 1
+    }
+    pilot out = buf.to_word()
+    buf.release()
+    give back out
 }
 
 -- Whether s has head where the name in it ends there (no more name

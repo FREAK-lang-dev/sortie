@@ -139,6 +139,9 @@ task t6() -> void {
     -- a field in a shape value, after another field, is no parameter
     pilot a2 = "shape Stats \{\n    other: int\n    count: int\n\}\ntask count() -> int \{ give back 1 \}\ntask f() -> Stats \{\n    give back Stats \{ other: 0, count: count() \}\n\}"
     test_assert_word("value fields aren't parameters", "4:5 6:39", rs(a2, "count", true))
+    -- a comment or a string that reads like a binding binds nothing
+    pilot a3 = "task count() -> int \{ give back 1 \}\ntask g() -> int \{\n    -- pilot count was here\n    say \"pilot count\"\n    give back count()\n\}"
+    test_assert_word("comments and strings bind nothing", "0:5 4:14", rs(a3, "count", true))
     -- a task that binds the name itself keeps its own
     pilot b = "task count() -> int \{ give back 1 \}\ntask g(count: int) -> int \{\n    give back count\n\}\ntask h() -> int \{\n    pilot count = 3\n    give back count\n\}\ntask k() -> int \{\n    give back count()\n\}"
     test_assert_word("locals kept out", "0:5 9:14", rs(b, "count", true))
