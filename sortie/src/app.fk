@@ -9,7 +9,7 @@ use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
-use self::radar::{radar_occurrences, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
@@ -6102,8 +6102,8 @@ task apply_fix(f: int) -> void {
 pilot mut rn_w: List<word> = ["", ""]
 -- [tab id, first line, line after the last (-1 = whole file; a name
 -- defined inside a task renames only there), renames after '.', places,
--- files]
-pilot mut rn_i: List<int> = [0 - 1, 0, 0 - 1, 0, 0, 0]
+-- files, 1 when the name is a task]
+pilot mut rn_i: List<int> = [0 - 1, 0, 0 - 1, 0, 0, 0, 0]
 
 -- The .fk files under a project folder (not hangar_modules, .git and such).
 task project_sources(dir: word, out: List<word>, depth: int) -> void {
@@ -6145,8 +6145,9 @@ task rename_files() -> List<word> {
 
 -- Where a rename lands in one file's text: [line, col] pairs.
 task rename_spots(path: word, text: word) -> List<int> {
+    -- across the project: less the spots that mean something else there
+    if rn_i[2] < 0 { give back radar_rename_spots(text, rn_w[0], rn_i[3] == 1, rn_i[6] == 1) }
     pilot all = radar_occurrences(text, rn_w[0], rn_i[3] == 1)
-    if rn_i[2] < 0 { give back all }
     pilot mut out: List<int> = []
     if ap[1] < 0 or not same_path(path, tb_canon[ap[1]]) { give back out }
     pilot mut i = 0
@@ -6185,6 +6186,8 @@ task rename_symbol_start() -> void {
     rn_i[1] = 0
     rn_i[2] = 0 - 1
     rn_i[3] = 0
+    rn_i[6] = 0
+    if d >= 0 and radar_kind(d) == 1 { rn_i[6] = 1 }
     pilot block = radar_block_of(sh_text(), sh_cursor_line())
     if d >= 0 and radar_path(d) != "" and not defined_in_block(last, block) {
         rn_w[1] = project_of(radar_path(d))
