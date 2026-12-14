@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, GK_BASE}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
 -- runs a shell line in a folder and waits; gives back the exit code
@@ -172,7 +172,7 @@ task t3() -> void {
     pilot cur = dl_lines("one\nTWO\nthree\nfour\n")
     pilot h = dl_diff(base, cur)
     test_assert_int("two hunks", 8, h.length())
-    git_stage_hunk(rel, base, cur, h[0], h[1], h[2], h[3], true, true)
+    git_stage_hunk(rel, base, cur, h[0], h[1], h[2], h[3], true, true, false)
     git_wait()
     test_assert_int("hunk applied", 0, git_last_exit())
     git_show("", rel, "staged")
@@ -182,7 +182,7 @@ task t3() -> void {
     -- the second (added line at the end) on top of the new index
     pilot base2 = dl_lines(git_shown_text())
     pilot h2 = dl_diff(base2, cur)
-    git_stage_hunk(rel, base2, cur, h2[0], h2[1], h2[2], h2[3], true, true)
+    git_stage_hunk(rel, base2, cur, h2[0], h2[1], h2[2], h2[3], true, true, false)
     git_wait()
     git_show("", rel, "staged")
     git_wait()
@@ -194,12 +194,55 @@ task t3() -> void {
     pilot nb = dl_lines("x\ny")
     pilot nc = dl_lines("x\nz")
     pilot hn = dl_diff(nb, nc)
-    git_stage_hunk("n.fk", nb, nc, hn[0], hn[1], hn[2], hn[3], false, false)
+    git_stage_hunk("n.fk", nb, nc, hn[0], hn[1], hn[2], hn[3], false, false, false)
     git_wait()
     test_assert_int("no-newline hunk applied", 0, git_last_exit())
     git_show("", "n.fk", "staged")
     git_wait()
     test_assert_word("no newline kept", "x\nz", git_shown_text())
+
+    -- a hunk made from older staged text is refused, the index untouched
+    fs::write(root + "/s.fk", "1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("commit s", 0, sh("git add s.fk && git commit -q -m s", root))
+    pilot sb = dl_lines("1\n2\n3\n4\n5\n6\n7\n")
+    pilot sc = dl_lines("1\n2\n3\n4\nFIVE\n6\n7\n")
+    pilot hs = dl_diff(sb, sc)
+    fs::write(root + "/s.fk", "1\n2\n3\nFOUR\n5\n6\n7\n")
+    test_assert_int("index moves on", 0, sh("git add s.fk", root))
+    git_stage_hunk("s.fk", sb, sc, hs[0], hs[1], hs[2], hs[3], true, true, false)
+    git_wait()
+    test_assert("stale hunk refused", git_last_exit() != 0)
+    git_show("", "s.fk", "staged")
+    git_wait()
+    test_assert_word("index as it was", "1\n2\n3\nFOUR\n5\n6\n7\n", git_shown_text())
+
+    -- CRLF lines keep their ends
+    fs::write(root + "/w.fk", "x\r\ny\r\n")
+    test_assert_int("commit w", 0, sh("git -c core.autocrlf=false add w.fk && git commit -q -m w", root))
+    pilot wb = dl_lines("x\r\ny\r\n")
+    pilot wc = dl_lines("x\r\nz\r\n")
+    pilot hw = dl_diff(wb, wc)
+    git_stage_hunk("w.fk", wb, wc, hw[0], hw[1], hw[2], hw[3], true, true, true)
+    git_wait()
+    test_assert_int("crlf hunk applied", 0, git_last_exit())
+    git_show("", "w.fk", "staged")
+    git_wait()
+    test_assert_word("crlf kept", "x\r\nz\r\n", git_shown_text())
+
+    -- a file name git has to quote
+    fs::write(root + "/t\tb.fk", "p\nq\n")
+    test_assert_int("commit tab name", 0, sh("git add -- \"$(printf 't\\tb.fk')\" && git commit -q -m t", root))
+    pilot tb = dl_lines("p\nq\n")
+    pilot tc = dl_lines("p\nQ\n")
+    pilot ht = dl_diff(tb, tc)
+    git_stage_hunk("t\tb.fk", tb, tc, ht[0], ht[1], ht[2], ht[3], true, true, false)
+    git_wait()
+    test_assert_int("quoted-name hunk applied", 0, git_last_exit())
+    git_show("", "t\tb.fk", "staged")
+    git_wait()
+    test_assert_word("quoted name staged", "p\nQ\n", git_shown_text())
+    -- the three files as on disk again, so the rest sees only its own changes
+    test_assert_int("tidy", 0, sh("git commit -q -m tidy -- s.fk w.fk \"$(printf 't\\tb.fk')\"", root))
 
     -- branches
     git_create_branch("feat/x")
@@ -272,12 +315,21 @@ task t4() -> void {
     test_assert_word("folder", "/U", git_status_of(root + "/deep/er"))
 }
 
--- the patch text for a pure insertion at the top and a deletion
+-- the patch text: context lines, CRLF ends, quoted names
 task t5() -> void {
     pilot mut a: List<word> = ["x"]
     pilot mut b: List<word> = ["new", "x"]
-    test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,1 @@\n+new\n", git_hunk_patch("f", a, b, 0, 0, 0, 1, true, true))
-    test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +0,0 @@\n-new\n", git_hunk_patch("f", b, a, 0, 1, 0, 0, true, true))
+    test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n x\n", git_hunk_patch("f", a, b, 0, 0, 0, 1, true, true, false))
+    test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,1 @@\n-new\n x\n", git_hunk_patch("f", b, a, 0, 1, 0, 0, true, true, false))
+    pilot mut c: List<word> = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    pilot mut d: List<word> = ["1", "2", "3", "4", "FIVE", "6", "7", "8", "9"]
+    test_assert_word("three lines each side", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n", git_hunk_patch("f", c, d, 4, 1, 4, 1, true, true, false))
+    pilot mut e: List<word> = ["x", "y"]
+    pilot mut g: List<word> = ["x", "z"]
+    test_assert_word("crlf", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n", git_hunk_patch("f", e, g, 1, 1, 1, 1, true, true, true))
+    test_assert_word("no newline", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+z\n\\ No newline at end of file\n", git_hunk_patch("f", e, g, 1, 1, 1, 1, false, false, false))
+    test_assert_word("plain name", "a/f.fk", git_patch_path("a/f.fk"))
+    test_assert_word("quoted name", "\"a/t\\tb\\\\c\\\"\"", git_patch_path("a/t\tb\\c\""))
 }
 
 task main() -> void {

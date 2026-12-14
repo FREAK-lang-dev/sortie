@@ -1316,34 +1316,89 @@ task git_shown_ok() -> bool { give back gsh_ok[0] == 1 }
 -- ── staging one hunk ────────────────────────────────────────────────────
 
 -- Stages one hunk: base lines a0..a0+alen of the staged text become the
--- editor's lines b0..b0+blen. The patch has no context lines, so it
--- applies with --unidiff-zero. base_nl / cur_nl: the text ends with a
+-- editor's lines b0..b0+blen. base_nl / cur_nl: the text ends with a
 -- newline (a last line without one gets git's "No newline" mark).
-task git_stage_hunk(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool) -> void {
-    pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, base_nl, cur_nl)
-    pilot mut args: List<word> = ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"]
+-- crlf: the staged file ends its lines with \r\n.
+task git_stage_hunk(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool, crlf: bool) -> void {
+    pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, base_nl, cur_nl, crlf)
+    -- context lines make git refuse the patch if the staged text around
+    -- the change isn't what the editor showed
+    pilot mut args: List<word> = ["apply", "--cached", "--whitespace=nowarn", "-"]
     git_run_input(args, "stage hunk", patch)
 }
 
-task git_hunk_patch(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool) -> word {
+-- Lines of context a hunk patch carries on each side.
+fixed pilot GT_CONTEXT = 3
+
+-- A path as a patch header writes it: in double quotes, with C escapes,
+-- when it holds a tab, newline, quote or backslash.
+task git_patch_path(p: word) -> word {
+    pilot mut plain = true
+    for each i in 0..p.length() {
+        pilot b = p.byte_at(i)
+        if b == 9 or b == 10 or b == 13 or b == 34 or b == 92 { plain = false }
+    }
+    if plain { give back p }
+    pilot buf = ByteBuffer::new()
+    buf.write_byte(34)
+    for each i in 0..p.length() {
+        pilot b = p.byte_at(i)
+        if b == 9 {
+            buf.write_byte(92)
+            buf.write_byte(116)
+        } else if b == 10 {
+            buf.write_byte(92)
+            buf.write_byte(110)
+        } else if b == 13 {
+            buf.write_byte(92)
+            buf.write_byte(114)
+        } else if b == 34 or b == 92 {
+            buf.write_byte(92)
+            buf.write_byte(b)
+        } else { buf.write_byte(b) }
+    }
+    buf.write_byte(34)
+    pilot out = buf.to_word()
+    buf.release()
+    give back out
+}
+
+-- One hunk (base lines a0.. replaced by cur lines b0..) as a patch on the
+-- staged text, with up to GT_CONTEXT lines of context from the staged
+-- text on each side. crlf: the staged file ends its lines with \r\n.
+task git_hunk_patch(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool, crlf: bool) -> word {
+    pilot mut eol = ""
+    if crlf { eol = "\r" }
+    pilot mut before = GT_CONTEXT
+    if before > a0 { before = a0 }
+    pilot mut after = GT_CONTEXT
+    if after > base.length() - a0 - alen { after = base.length() - a0 - alen }
     pilot mut parts: List<word> = []
-    parts.push("diff --git a/" + rel + " b/" + rel)
-    parts.push("--- a/" + rel)
-    parts.push("+++ b/" + rel)
-    -- a zero-length range names the line before it (0 at the very top);
+    parts.push("diff --git " + git_patch_path("a/" + rel) + " " + git_patch_path("b/" + rel))
+    parts.push("--- " + git_patch_path("a/" + rel))
+    parts.push("+++ " + git_patch_path("b/" + rel))
+    -- a range of no lines names the line before it (0 at the very top);
     -- only this hunk applies, so the new side starts where the old did
-    pilot mut astart = a0 + 1
-    if alen == 0 { astart = a0 }
-    pilot mut bstart = a0 + 1
-    if blen == 0 { bstart = a0 }
-    parts.push("@@ -" + word_from_int(astart) + "," + word_from_int(alen) + " +" + word_from_int(bstart) + "," + word_from_int(blen) + " @@")
+    pilot first = a0 - before
+    pilot old_n = before + alen + after
+    pilot new_n = before + blen + after
+    pilot mut astart = first + 1
+    if old_n == 0 { astart = first }
+    pilot mut bstart = first + 1
+    if new_n == 0 { bstart = first }
+    parts.push("@@ -" + word_from_int(astart) + "," + word_from_int(old_n) + " +" + word_from_int(bstart) + "," + word_from_int(new_n) + " @@")
+    for each i in first..a0 { parts.push(" " + base[i] + eol) }
     for each i in a0..(a0 + alen) {
-        parts.push("-" + base[i])
+        parts.push("-" + base[i] + eol)
         if i == base.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
     }
     for each i in b0..(b0 + blen) {
-        parts.push("+" + cur[i])
+        parts.push("+" + cur[i] + eol)
         if i == cur.length() - 1 and not cur_nl { parts.push("\\ No newline at end of file") }
+    }
+    for each i in (a0 + alen)..(a0 + alen + after) {
+        parts.push(" " + base[i] + eol)
+        if i == base.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
     }
     give back parts.join("\n") + "\n"
 }
