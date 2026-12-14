@@ -339,7 +339,11 @@ task git_next() -> void {
     process::command_env(t, "GIT_MERGE_AUTOEDIT", "no")
     process::command_env(t, "GIT_EDITOR", "true")
     process::command_env(t, "GIT_PAGER", "cat")
-    -- paths Sortie passes are file names, never patterns
+    -- paths Sortie passes are file names, never patterns (the other
+    -- pathspec modes would clash with that, so they go)
+    process::command_unset_env(t, "GIT_GLOB_PATHSPECS")
+    process::command_unset_env(t, "GIT_NOGLOB_PATHSPECS")
+    process::command_unset_env(t, "GIT_ICASE_PATHSPECS")
     process::command_env(t, "GIT_LITERAL_PATHSPECS", "1")
     -- Sortie's own status runs don't take the index lock from the user's git
     if kind != GK_RUN { process::command_env(t, "GIT_OPTIONAL_LOCKS", "0") }
