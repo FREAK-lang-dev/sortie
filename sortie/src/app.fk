@@ -1703,19 +1703,38 @@ task update_change_marks() -> void {
     cm[2] = gen
     cm[3] = now()
     cm[4] = sh_fills()
-    -- the peek stays only on the very same change (an edit in or above it
-    -- closes it, so Stage and Revert never act on a different one)
+    -- the peek stays only on the very same change, in the same place and
+    -- with the same text (an edit in or above it closes it, so Stage and
+    -- Revert never act on a different one)
     if pk[0] == 1 {
         pilot mut found = 0 - 1
         if pk[2] == tb_id[a] and was.length() == 4 {
             pilot mut h = 0
             repeat while h * 4 + 3 < cm_hunks.length() {
-                if cm_hunks[h * 4] == was[0] and cm_hunks[h * 4 + 1] == was[1] and cm_hunks[h * 4 + 2] == was[2] and cm_hunks[h * 4 + 3] == was[3] { found = h }
+                if cm_hunks[h * 4] == was[0] and cm_hunks[h * 4 + 1] == was[1] and cm_hunks[h * 4 + 2] == was[2] and cm_hunks[h * 4 + 3] == was[3] and hunk_text(h, cur) == pk_text[0] { found = h }
                 h += 1
             }
         }
         if found < 0 { pk[0] = 0 } else { pk[1] = found }
     }
+}
+
+-- the peeked change's text when it was opened (hunk_text)
+pilot mut pk_text: List<word> = [""]
+
+-- Hunk h's staged lines and its lines in cur, with whether each side ends
+-- its text with a line end when the hunk reaches the end, as one word.
+task hunk_text(h: int, cur: List<word>) -> word {
+    pilot a0 = cm_hunks[h * 4]
+    pilot alen = cm_hunks[h * 4 + 1]
+    pilot b0 = cm_hunks[h * 4 + 2]
+    pilot blen = cm_hunks[h * 4 + 3]
+    pilot mut parts: List<word> = []
+    for each i in a0..(a0 + alen) { parts.push("-" + cm_base[i]) }
+    if a0 + alen == cm_base.length() and not dl_ends_line(cm_rel[1]) { parts.push("\\-") }
+    for each i in b0..(b0 + blen) { if i < cur.length() { parts.push("+" + cur[i]) } }
+    if b0 + blen == cur.length() and not dl_ends_line(sh_text()) { parts.push("\\+") }
+    give back parts.join("\n")
 }
 
 task cm_marks_ready() -> bool { give back ap[1] >= 0 and cm[0] == tb_id[ap[1]] }
@@ -1772,7 +1791,10 @@ task go_to_hunk(h: int) -> void {
     sh_break_group()
     sh_set_cursor(l, 0, false)
     center_on(l)
-    if pk[0] == 1 { pk[1] = h }
+    if pk[0] == 1 {
+        pk[1] = h
+        pk_text[0] = hunk_text(h, cur_lines())
+    }
     status("Change " + word_from_int(h + 1) + " of " + word_from_int(hunk_count()))
     touched()
 }
@@ -1785,6 +1807,7 @@ task peek_change_at(l: int) -> bool {
     pk[0] = 1
     pk[1] = h
     pk[2] = tb_id[ap[1]]
+    pk_text[0] = hunk_text(h, cur_lines())
     give back true
 }
 
