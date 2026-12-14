@@ -499,7 +499,11 @@ task git_took_root(out: word, errs: word, code: int) -> void {
         if code < 0 { gt_s[8] = "git couldn't start" }
         give back
     }
-    pilot top = git_norm(out.trim())
+    -- only git's line end comes off: a folder name may end in spaces
+    pilot mut raw = out
+    if raw.ends_with("\n") { raw = raw.substring(0, raw.length() - 1) }
+    if raw.ends_with("\r") { raw = raw.substring(0, raw.length() - 1) }
+    pilot top = git_norm(raw)
     gt_s[3] = top
     -- the folder's place inside the repository
     gt_s[4] = ""
