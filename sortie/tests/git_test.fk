@@ -2,17 +2,24 @@ use std::test::{test_assert, test_assert_int, test_assert_word}
 use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_tag_req, git_tag_rel, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
+-- the fixture repository, not one the test runner was started in: none
+-- of git's repository-location overrides pass through
+task sh_env(t: int) -> void {
+    process::command_env(t, "GIT_CONFIG_NOSYSTEM", "1")
+    process::command_unset_env(t, "GIT_DIR")
+    process::command_unset_env(t, "GIT_WORK_TREE")
+    process::command_unset_env(t, "GIT_INDEX_FILE")
+    process::command_unset_env(t, "GIT_OBJECT_DIRECTORY")
+    process::command_unset_env(t, "GIT_COMMON_DIR")
+}
+
 -- runs a shell line in a folder and waits; gives back the exit code
 task sh(cmd: word, cwd: word) -> int {
     pilot t = process::command_new("/bin/sh")
     process::command_arg(t, "-c")
     process::command_arg(t, cmd)
     process::command_cwd(t, cwd)
-    process::command_env(t, "GIT_CONFIG_NOSYSTEM", "1")
-    -- the fixture repository, not one the test runner was started in
-    process::command_unset_env(t, "GIT_DIR")
-    process::command_unset_env(t, "GIT_WORK_TREE")
-    process::command_unset_env(t, "GIT_INDEX_FILE")
+    sh_env(t)
     pilot started = process::command_spawn(t, 0, 1048576, 1048576)
     repeat while process::command_poll(t) == 1 { time::sleep(5) }
     pilot code = process::command_exit_code(t)
@@ -26,9 +33,7 @@ task sh_out(cmd: word, cwd: word) -> word {
     process::command_arg(t, "-c")
     process::command_arg(t, cmd)
     process::command_cwd(t, cwd)
-    process::command_unset_env(t, "GIT_DIR")
-    process::command_unset_env(t, "GIT_WORK_TREE")
-    process::command_unset_env(t, "GIT_INDEX_FILE")
+    sh_env(t)
     pilot started = process::command_spawn(t, 0, 1048576, 1048576)
     repeat while process::command_poll(t) == 1 { time::sleep(5) }
     pilot buf = process::command_stdout_bytes(t)
@@ -322,7 +327,7 @@ task t4() -> void {
 -- else is left alone, and the new one is named after the remote
 task t6() -> void {
     pilot up = temp("sortie-git-up-")
-    test_assert_int("upstream", 0, sh("git init -q -b main && echo a > a.fk && git add . && git commit -q -m a && git branch x", up))
+    test_assert_int("upstream", 0, sh("git init -q -b main && git config user.name T && git config user.email t@e && git config commit.gpgsign false && echo a > a.fk && git add . && git commit -q -m a && git branch x", up))
     pilot root = temp("sortie-git-down-")
     test_assert_int("clone", 0, sh("git clone -q \"" + up + "\" . && git branch x", root))
     git_open(root, root)
