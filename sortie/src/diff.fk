@@ -211,17 +211,20 @@ task dl_conflicts(lines: List<word>) -> List<int> {
     pilot mut i = 0
     repeat while i < n {
         pilot first: word = lines[i]
-        if first.starts_with("<<<<<<<") {
+        -- git's marker size (7 unless conflict-marker-size says otherwise):
+        -- the other markers of this block must have the same width
+        pilot w = dl_run(first, 60)
+        if w >= 7 and dl_marker(first, 60, w) {
             pilot mut base = 0 - 1
             pilot mut sep = 0 - 1
             pilot mut j = i + 1
             pilot mut broken = false
             repeat while j < n and not broken {
                 pilot l: word = lines[j]
-                if l.starts_with(">>>>>>>") { break }
-                if l.starts_with("<<<<<<<") { broken = true }
-                else if l.starts_with("|||||||") and base < 0 and sep < 0 { base = j }
-                else if l.starts_with("=======") and sep < 0 { sep = j }
+                if dl_marker(l, 62, w) { break }
+                if dl_marker(l, 60, w) { broken = true }
+                else if dl_marker(l, 124, w) and base < 0 and sep < 0 { base = j }
+                else if sep < 0 and dl_run(l, 61) == w and l.length() == w { sep = j }
                 if not broken { j += 1 }
             }
             if not broken and j < n and sep > 0 {
@@ -234,4 +237,18 @@ task dl_conflicts(lines: List<word>) -> List<int> {
         } else { i += 1 }
     }
     give back out
+}
+
+-- How many times byte ch repeats at the start of l.
+task dl_run(l: word, ch: int) -> int {
+    pilot mut k = 0
+    repeat while k < l.length() and l.byte_at(k) == ch { k += 1 }
+    give back k
+}
+
+-- Whether l is a w-wide marker of ch: exactly w of them, then the end of
+-- the line or a space and a label.
+task dl_marker(l: word, ch: int, w: int) -> bool {
+    if dl_run(l, ch) != w { give back false }
+    give back l.length() == w or l.byte_at(w) == 32
 }

@@ -159,6 +159,13 @@ task t5() -> void {
     pilot broken = dl_lines("<<<<<<< a\nno end\n=======\n<<<<<<< b\nx\n=======\ny\n>>>>>>> c")
     test_assert_word("an unclosed block is skipped", "3,-1,5,7", word_marks(dl_conflicts(broken)))
     test_assert_int("no separator, no block", 0, dl_conflicts(dl_lines("<<<<<<< a\nx\n>>>>>>> b")).length())
+    -- a longer run of = inside a block is text, not the separator
+    pilot long = dl_lines("<<<<<<< a\n==========\nmine\n=======\ntheirs\n>>>>>>> b")
+    test_assert_word("longer run is text", "0,-1,3,5", word_marks(dl_conflicts(long)))
+    -- conflict-marker-size = 9: every marker is 9 wide
+    pilot wide = dl_lines("<<<<<<<<< a\nmine\n=======\n=========\ntheirs\n>>>>>>>>> b")
+    test_assert_word("wider markers", "0,-1,3,5", word_marks(dl_conflicts(wide)))
+    test_assert_int("marker glued to text is not one", 0, dl_conflicts(dl_lines("<<<<<<<x\na\n=======\nb\n>>>>>>> c")).length())
 }
 
 task hs(h: List<int>) -> word {
