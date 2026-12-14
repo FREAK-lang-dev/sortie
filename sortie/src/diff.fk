@@ -164,3 +164,37 @@ task dl_hunk_at(hunks: List<int>, l: int, b_count: int) -> int {
     }
     give back 0 - 1
 }
+
+-- Merge conflict blocks in lines, 4 ints each: the "<<<<<<<" line, the
+-- "|||||||" line (-1 without a base section), the "=======" line and the
+-- ">>>>>>>" line. A block missing its separator or end is left out.
+task dl_conflicts(lines: List<word>) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = lines.length()
+    pilot mut i = 0
+    repeat while i < n {
+        pilot first: word = lines[i]
+        if first.starts_with("<<<<<<<") {
+            pilot mut base = 0 - 1
+            pilot mut sep = 0 - 1
+            pilot mut j = i + 1
+            pilot mut broken = false
+            repeat while j < n and not broken {
+                pilot l: word = lines[j]
+                if l.starts_with(">>>>>>>") { break }
+                if l.starts_with("<<<<<<<") { broken = true }
+                else if l.starts_with("|||||||") and base < 0 and sep < 0 { base = j }
+                else if l.starts_with("=======") and sep < 0 { sep = j }
+                if not broken { j += 1 }
+            }
+            if not broken and j < n and sep > 0 {
+                out.push(i)
+                out.push(base)
+                out.push(sep)
+                out.push(j)
+                i = j + 1
+            } else { i += 1 }
+        } else { i += 1 }
+    }
+    give back out
+}
