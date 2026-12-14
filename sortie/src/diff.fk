@@ -228,7 +228,11 @@ task dl_conflicts(lines: List<word>) -> List<int> {
             repeat while j < n and not broken {
                 pilot l: word = lines[j]
                 if dl_marker(l, 62, w) { break }
-                if dl_marker(l, 60, w) { broken = true }
+                -- another block opening inside this one (of any width, as
+                -- a nested conflict with a wider marker size has): neither
+                -- this block's end nor its separator can be trusted
+                pilot w2 = dl_run(l, 60)
+                if w2 >= 7 and dl_marker(l, 60, w2) { broken = true }
                 else if dl_marker(l, 124, w) and base < 0 and sep < 0 { base = j }
                 else if sep < 0 and dl_run(l, 61) == w and l.length() == w { sep = j }
                 if not broken { j += 1 }
