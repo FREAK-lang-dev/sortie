@@ -14,6 +14,7 @@ use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_s
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
+use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_for, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_unstage, git_discard, git_commit, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
@@ -4320,6 +4321,7 @@ fixed pilot PL_WSYMBOL = 8
 fixed pilot PL_BRANCH = 9
 -- file history: the file's commits; a pick opens that commit's diff
 fixed pilot PL_LOG = 10
+fixed pilot PL_FIX = 11
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -4380,6 +4382,8 @@ task pl_refresh() -> void {
         for each i in 0..best.length() { pl_items.push(best[i]) }
     } else if ap[35] == PL_SYMBOL or ap[35] == PL_WSYMBOL {
         pl_symbols()
+    } else if ap[35] == PL_FIX {
+        for each i in 0..fx_count() { pl_items.push(i) }
     } else if ap[35] == PL_LOG {
         pilot q = pl_text().trim()
         for each i in 0..git_log_rows() {
@@ -4998,6 +5002,12 @@ task pl_accept() -> void {
             pl_close()
             open_at(radar_path(d), radar_line(d) + 1)
         } else { pl_close() }
+    } else if mode == PL_FIX {
+        if ap[36] < pl_items.length() {
+            pilot fix = pl_items[ap[36]]
+            pl_close()
+            apply_fix(fix)
+        } else { pl_close() }
     } else if mode == PL_LOG {
         if ap[36] < pl_items.length() {
             pilot row = pl_items[ap[36]]
@@ -5228,6 +5238,7 @@ task paint_palette() -> void {
     if mode == PL_SYMBOL { prompt = "Go to symbol in this file" }
     if mode == PL_WSYMBOL { prompt = "Go to symbol in the folder" }
     if mode == PL_LOG { prompt = "History of " + tree_base(lh[1]) + ": pick a commit to see its change" }
+    if mode == PL_FIX { prompt = "Quick fix: " + problem_msg_at(qf[1]) }
     if mode == PL_BRANCH { prompt = "Switch to branch (on " + git_branch() + "), or type a new name" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
@@ -5255,6 +5266,9 @@ task paint_palette() -> void {
             pilot d = pl_items[i]
             name = radar_name(d)
             where_at = sym_kind(radar_kind(d)) + "   " + tree_base(radar_path(d)) + ":" + word_from_int(radar_line(d) + 1)
+        } else if mode == PL_FIX {
+            name = fx_label_of(pl_items[i])
+            where_at = ""
         } else if mode == PL_LOG {
             pilot t = git_log_row_text(pl_items[i])
             name = t
@@ -5790,6 +5804,123 @@ task replace_in_files() -> void {
     run_search()
     after_files_changed("")
     touched()
+}
+
+-- ── quick fixes ─────────────────────────────────────────────────────────
+
+-- [tab id, line, changes] the offered fixes were made for
+pilot mut qf: List<int> = [0 - 1, 0 - 1, 0 - 1]
+
+-- Every whole name in a text, each once (close-name candidates).
+task names_in(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut seen: List<word> = []
+    pilot n = text.length()
+    pilot mut i = 0
+    repeat while i < n {
+        if ident_byte(text.byte_at(i)) {
+            pilot mut j = i
+            repeat while j < n and ident_byte(text.byte_at(j)) { j += 1 }
+            pilot b = text.byte_at(i)
+            if not (b >= 48 and b <= 57) and j - i >= 2 { out.push(text.substring(i, j - i)) }
+            i = j
+        } else { i += 1 }
+    }
+    give back out
+}
+
+-- Fixes for a name freak check doesn't know: import it from the project
+-- module that defines it, or change it to a close name.
+task unknown_fixes(name: word, line: int, text: word) -> void {
+    pilot mine = tb_canon[ap[1]]
+    pilot proj = project_of(mine)
+    if proj != "" {
+        pilot t = fs::read_ticket(tree_join(proj, "hangar.toml"))
+        pilot mut toml = ""
+        if fs::result_ok(t) { toml = fs::result_word(t) }
+        fs::result_release(t)
+        for each d in 0..radar_count() {
+            if radar_name(d) == name and radar_kind(d) <= 5 and radar_path(d) != "" and not same_path(radar_path(d), mine) {
+                pilot key = fx_module_key(toml, rel_in(canon(radar_path(d)), proj))
+                if key != "" { fx_import(sh_text(), key, name) }
+            }
+        }
+    }
+    pilot mut cands: List<word> = []
+    for each d in 0..radar_count() {
+        if radar_kind(d) <= 6 { cands.push(radar_name(d)) }
+    }
+    pilot here = names_in(sh_text())
+    for each k in 0..here.length() { cands.push(here[k]) }
+    pilot near = fx_close_names(name, cands, 3)
+    for each m in 0..near.length() { fx_rename_on_line(line, text, name, near[m]) }
+}
+
+-- The fixes for the problems on a line of the open file.
+task fixes_at(line: int) -> void {
+    fx_clear()
+    qf[0] = 0 - 1
+    if ap[1] < 0 or not tab_is_freak() or line < 0 or line >= sh_line_count() { give back }
+    pilot mine = tb_canon[ap[1]]
+    pilot text = sh_line(line)
+    for each i in 0..hq_problem_count() {
+        if hq_problem_line(i) - 1 == line and same_path(hq_problem_path(i), mine) {
+            pilot msg = hq_problem_msg(i)
+            fx_operator(msg, line, text)
+            fx_binding_type(msg, line, text)
+            pilot unknown = fx_unknown(msg)
+            if unknown != "" { unknown_fixes(unknown, line, text) }
+        }
+    }
+    qf[0] = tb_id[ap[1]]
+    qf[1] = line
+    qf[2] = sh_changes()
+}
+
+-- Alt+Enter: the fixes for the cursor's line; one is applied at once.
+task quick_fix() -> void {
+    if ap[1] < 0 { give back }
+    fixes_at(sh_cursor_line())
+    if fx_count() == 0 {
+        if problem_msg_at(sh_cursor_line()) == "" { status("No problem on this line.") }
+        else { status("No quick fix for this problem.") }
+        give back
+    }
+    pl_open(PL_FIX)
+}
+
+-- Applies fix f: its edits, last first, as one undo step.
+task apply_fix(f: int) -> void {
+    if ap[1] < 0 or qf[0] != tb_id[ap[1]] or qf[2] != sh_changes() or f < 0 or f >= fx_count() {
+        status("The file changed; Alt+Enter again for fresh fixes.")
+        give back
+    }
+    pilot mut picks: List<int> = []
+    for each e in 0..fx_edit_count() {
+        if fx_edit_fix(e) == f {
+            -- keep them sorted by place, last first
+            picks.push(e)
+            pilot mut j = picks.length() - 1
+            repeat while j > 0 and (fx_edit_line(picks[j - 1]) < fx_edit_line(e) or (fx_edit_line(picks[j - 1]) == fx_edit_line(e) and fx_edit_col(picks[j - 1]) < fx_edit_col(e))) {
+                picks[j] = picks[j - 1]
+                j -= 1
+            }
+            picks[j] = e
+        }
+    }
+    pilot label = fx_label_of(f)
+    sh_single()
+    sh_break_group()
+    for each k in 0..picks.length() {
+        pilot e = picks[k]
+        pilot l = fx_edit_line(e)
+        pilot c = fx_edit_col(e)
+        if fx_edit_len(e) > 0 { sh_raw_delete(l, c, l, c + fx_edit_len(e)) }
+        if fx_edit_text(e) != "" { sh_raw_insert(l, c, fx_edit_text(e)) }
+    }
+    sh_break_group()
+    touched()
+    status(label + " (Ctrl+Z undoes).")
 }
 
 -- ── rename symbol ───────────────────────────────────────────────────────
@@ -6599,7 +6730,7 @@ task menu_items(m: int) -> List<word> {
         give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
-        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
+        give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
         give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
@@ -6614,7 +6745,7 @@ task menu_items(m: int) -> List<word> {
         give back ["quick_start|Quick Start for C# Developers|", "about|About Sortie|"]
     }
     if ap[56] == CTX_EDITOR {
-        give back ["cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "-", "select_all|Select All|Ctrl+A"]
+        give back ["cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "-", "select_all|Select All|Ctrl+A"]
     }
     if ap[56] == CTX_ROOT {
         give back ["new_file|New File...|Ctrl+Alt+N", "new_folder|New Folder...|", "-", "fpaste|Paste|Ctrl+V", "-", "copy_path|Copy Path|Shift+Alt+C", "reveal|" + reveal_label() + "|Shift+Alt+R", "open_term|Open in Terminal|", "-", "refresh|Refresh Explorer|"]
@@ -6625,7 +6756,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "signature_help" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
+    if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "git_commit" or act == "git_push" or act == "git_pull" or act == "git_fetch" or act == "git_branch" or act == "git_new_branch" or act == "git_stash" or act == "git_stash_pop" { give back git_ready() }
     if act == "git_log" { give back git_ready() }
@@ -7507,6 +7638,7 @@ task do_action(act: word) -> void {
     else if act == "goto_line" { pl_open(PL_LINE) }
     else if act == "goto_def" { goto_definition() }
     else if act == "rename_symbol" { rename_symbol_start() }
+    else if act == "quick_fix" { quick_fix() }
     else if act == "signature_help" { sig_show() }
     else if act == "scm" { open_scm() }
     else if act == "diff_close" { diff_close() }
@@ -7995,6 +8127,11 @@ task file_key(key: int) -> bool {
     }
     if s and a and not c and key == 3 {
         do_action("copy_path")
+        give back true
+    }
+    -- Alt+Enter: quick fixes for the cursor's line
+    if key == K_ENTER and alt() and not c and editor_has_focus() and df[0] == 0 {
+        quick_fix()
         give back true
     }
     -- F2 in a .fk file renames the name at the cursor
