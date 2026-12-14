@@ -53,6 +53,10 @@ pilot mut gq_kind: List<int> = []
 pilot mut gq_tag: List<word> = []
 pilot mut gq_in: List<word> = []
 pilot mut gq_has_in: List<int> = []
+-- 1: run only if the git command before it succeeded (commit after stage)
+pilot mut gq_need: List<int> = []
+-- [the next queued job gets need = 1]
+pilot mut gq_next_need: List<int> = [0]
 pilot mut gq_argc: List<int> = []
 pilot mut gq_argv: List<word> = []
 
@@ -192,6 +196,7 @@ task git_drop_queue() -> void {
     gq_tag.clear()
     gq_in.clear()
     gq_has_in.clear()
+    gq_need.clear()
     gq_argc.clear()
     gq_argv.clear()
 }
@@ -225,6 +230,8 @@ task git_queue(kind: int, tag: word, args: List<word>, input: word, has_input: b
     gq_tag.push(tag)
     gq_in.push(input)
     if has_input { gq_has_in.push(1) } else { gq_has_in.push(0) }
+    gq_need.push(gq_next_need[0])
+    gq_next_need[0] = 0
     gq_argc.push(args.length())
     for each i in 0..args.length() { gq_argv.push(args[i]) }
     if kind == GK_RUN { gt_i[5] = 1 }
@@ -242,6 +249,7 @@ task git_next() -> void {
     pilot tag: word = gq_tag[0]
     pilot input: word = gq_in[0]
     pilot has_in = gq_has_in[0] == 1
+    pilot need = gq_need[0] == 1
     pilot n = gq_argc[0]
     pilot mut args: List<word> = []
     for each i in 0..n { args.push(gq_argv[i]) }
@@ -250,6 +258,7 @@ task git_next() -> void {
     pilot mut t2: List<word> = []
     pilot mut i2: List<word> = []
     pilot mut h2: List<int> = []
+    pilot mut n2: List<int> = []
     pilot mut c2: List<int> = []
     pilot mut a2: List<word> = []
     for each j in 1..gq_kind.length() {
@@ -257,6 +266,7 @@ task git_next() -> void {
         t2.push(gq_tag[j])
         i2.push(gq_in[j])
         h2.push(gq_has_in[j])
+        n2.push(gq_need[j])
         c2.push(gq_argc[j])
     }
     for each j in n..gq_argv.length() { a2.push(gq_argv[j]) }
@@ -266,9 +276,19 @@ task git_next() -> void {
         gq_tag.push(t2[j])
         gq_in.push(i2[j])
         gq_has_in.push(h2[j])
+        gq_need.push(n2[j])
         gq_argc.push(c2[j])
     }
     for each j in 0..a2.length() { gq_argv.push(a2[j]) }
+    if need and gt_i[6] != 0 {
+        -- what it depended on failed: skipped, reported as failed
+        git_log_line("Skipped git " + args.join(" ") + ": the command before it failed.")
+        pilot mut more = false
+        for each i in 0..gq_kind.length() { if gq_kind[i] == GK_RUN { more = true } }
+        if not more { gt_i[5] = 0 }
+        git_event(kind, tag, 1)
+        give back
+    }
     pilot exe = git_exe()
     if exe == "" {
         gt_i[0] = 3
@@ -949,6 +969,14 @@ task git_commit(message: word, all: bool, amend: bool) -> void {
 -- Pushes the branch that is checked out when the push runs (a branch
 -- switch queued before it counts); a branch with no upstream yet gets one
 -- of the same name on the default remote (git 2.37 or newer).
+-- Stages files, then commits only if staging worked (the message stays
+-- in the box when it didn't).
+task git_stage_then_commit(rels: List<word>, message: word) -> void {
+    git_stage(rels)
+    gq_next_need[0] = 1
+    git_commit(message, false, false)
+}
+
 task git_push() -> void {
     pilot mut args: List<word> = ["-c", "push.autoSetupRemote=true", "push"]
     git_run(args, "push")

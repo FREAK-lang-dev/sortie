@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, GK_BASE}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
 -- runs a shell line in a folder and waits; gives back the exit code
@@ -146,6 +146,13 @@ task t3() -> void {
     test_assert_int("commit worked", 0, git_last_exit())
     test_assert_word("c committed", "", git_letter_of(root + "/c.fk"))
     test_assert_word("a still changed (not staged)", "M", git_letter_of(root + "/a.fk"))
+    -- a commit that waits on a failed stage doesn't run
+    pilot head = sh_out("git rev-parse HEAD", root)
+    pilot mut missing: List<word> = ["no-such-file.fk"]
+    git_stage_then_commit(missing, "should not land")
+    git_wait()
+    test_assert("the stage failed", git_last_exit() != 0)
+    test_assert_word("no commit after it", head, sh_out("git rev-parse HEAD", root))
     git_log("", 10)
     git_wait()
     test_assert("log has rows", git_log_rows() >= 2)
