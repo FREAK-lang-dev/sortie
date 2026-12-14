@@ -7179,7 +7179,8 @@ task right_press(x: int, y: int) -> void {
             ap[54] = 0 - 1
             ap[56] = CTX_ROOT
         }
-    } else if x >= ed_x() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 {
+    } else if x >= ed_x() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 {
+        -- (over the diff view there is no editor menu: the file is hidden)
         ap[56] = CTX_EDITOR
         ap[12] = 0
         -- a right click outside the selection moves the caret there first
