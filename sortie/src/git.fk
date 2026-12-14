@@ -1144,7 +1144,7 @@ task git_switch_to(i: int) -> void {
         give back
     }
     if at < 0 {
-        pilot mut args: List<word> = ["switch", "--track", name]
+        pilot mut args: List<word> = ["switch", "-c", local, "--track", want]
         git_run(args, "switch")
         give back
     }
@@ -1156,7 +1156,7 @@ task git_switch_to(i: int) -> void {
         give back
     }
     -- (git refuses, and says so, if other exists tracking something else)
-    pilot mut args2: List<word> = ["switch", "-c", other, "--track", name]
+    pilot mut args2: List<word> = ["switch", "-c", other, "--track", want]
     git_run(args2, "switch")
 }
 
