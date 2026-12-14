@@ -617,7 +617,13 @@ task git_split_rename(s: word) -> List<word> {
     pilot mut quoted = false
     repeat while i < s.length() {
         pilot b = s.byte_at(i)
-        if b == 34 and (i == 0 or s.byte_at(i - 1) != 92) { quoted = not quoted }
+        -- inside quotes a backslash escapes the next byte (\\ is one
+        -- backslash, so a quote after it still closes)
+        if quoted and b == 92 {
+            i += 2
+            continue
+        }
+        if b == 34 { quoted = not quoted }
         if not quoted and b == 32 and i + 4 <= s.length() and s.substring(i, 4) == " -> " {
             out.push(git_unquote(s.substring(0, i)))
             out.push(git_unquote(s.substring(i + 4, s.length() - i - 4)))

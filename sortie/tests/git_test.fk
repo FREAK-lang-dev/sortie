@@ -60,6 +60,10 @@ task t1() -> void {
     test_assert_word("arrow inside quotes", "a -> b", q[0])
     test_assert_word("after the real arrow", "c", q[1])
     test_assert_word("no rename", "x", git_split_rename("x")[1])
+    -- "a\\" is a name ending in a backslash: the quote after it closes
+    pilot e = git_split_rename("\"a\\\\\" -> b")
+    test_assert_word("escaped backslash before the closing quote", "a\\", e[0])
+    test_assert_word("then the new name", "b", e[1])
     test_assert_word("age minutes", "5 minutes ago", git_age(1000, 1300))
     test_assert_word("age one day", "1 day ago", git_age(1000, 1000 + 86400))
     test_assert("feature/x is a name", git_branch_name_ok("feature/x"))
