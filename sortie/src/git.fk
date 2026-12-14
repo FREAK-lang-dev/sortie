@@ -531,7 +531,9 @@ task git_took_root(out: word, errs: word, code: int) -> void {
     -- only git's line end comes off: a folder name may end in spaces
     pilot mut raw = out
     if raw.ends_with("\n") { raw = raw.substring(0, raw.length() - 1) }
-    if raw.ends_with("\r") { raw = raw.substring(0, raw.length() - 1) }
+    -- (a CR before it is git for Windows' line end; elsewhere a folder
+    -- name can end in one)
+    if hq_windows() and raw.ends_with("\r") { raw = raw.substring(0, raw.length() - 1) }
     pilot top = git_norm(raw)
     gt_s[3] = top
     -- the folder's place inside the repository
