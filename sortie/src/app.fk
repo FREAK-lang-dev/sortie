@@ -14,6 +14,7 @@ use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_s
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
+use self::git::{git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -108,8 +109,8 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  its replace text, the query its results are for, why that regex isn't
 --  valid ("" when it is), the open tabs the session file last saved, the
 --  folder the search results are for, the .gitignore those results
---  couldn't read ("" none)]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  couldn't read ("" none), the folder git looks at]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- the window, kept between sortie_step calls
@@ -339,6 +340,7 @@ task save_active() -> void {
         tb_clash[a] = 0
         status("Saved " + tb_name[a])
         pilot was_prefs = prefs_saved(path)
+        git_refresh()
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     } else {
@@ -1161,6 +1163,7 @@ task click_editor(x: int, y: int) -> void {
 -- Re-reads the tree; the picked row follows its file, wherever the new
 -- listing puts it (none if it's gone).
 task refresh_tree() -> void {
+    git_refresh()
     pilot mut picked = ""
     if ap[10] >= 0 and ap[10] < tree_count() { picked = tree_path(ap[10]) }
     tree_refresh()
@@ -1527,6 +1530,52 @@ task paint_act_tip() -> void {
     sumi_text_snapped(ACT_W + 14, y + 18, tip, 12, 0, C_TEXT, 255)
 }
 
+-- ── git ─────────────────────────────────────────────────────────────────
+
+-- git follows the project folder: a new folder (or none) starts over
+task git_follow_folder() -> void {
+    if tree_root() == ap_w[18] { give back }
+    ap_w[18] = tree_root()
+    if tree_root() == "" { git_open("", "") } else { git_open(tree_root(), canon(tree_root())) }
+}
+
+-- Acts on git jobs that ended: a command the user asked for says how it
+-- went in the status bar.
+task git_events() -> void {
+    pilot mut e = git_take_event()
+    repeat while e[0] != 0 {
+        if e[0] == GK_RUN { git_ran(git_event_tag(), e[1]) }
+        e = git_take_event()
+    }
+}
+
+task git_ran(label: word, code: int) -> void {
+    if code == 0 {
+        status("git " + label + ": done")
+        give back
+    }
+    -- the last line git printed usually says why
+    pilot lines = git_last_output()
+    pilot mut why = ""
+    pilot mut i = lines.length() - 1
+    repeat while i >= 0 and why == "" {
+        pilot l: word = lines[i]
+        why = l.trim()
+        i -= 1
+    }
+    if why == "" { why = "exit code " + word_from_int(code) }
+    status("git " + label + " failed: " + why)
+}
+
+-- the colour of a git status letter ("" none: 0)
+task git_color(letter: word) -> int {
+    if letter == "M" { give back 0xE2C08D }
+    if letter == "A" or letter == "U" or letter == "R" { give back 0x73C991 }
+    if letter == "D" { give back C_ERR }
+    if letter == "!" { give back 0xE4676B }
+    give back 0
+}
+
 task file_color(name: word) -> int {
     if name.ends_with(".fk") { give back C_ACCENT }
     if name.ends_with(".koma") { give back 0xC099FF }
@@ -1585,11 +1634,23 @@ task paint_sidebar() -> void {
                 ln(ix + 2, cy - 4, ix + 6, cy, 20, C_DIM)
                 ln(ix + 6, cy, ix + 2, cy + 4, 20, C_DIM)
             }
-            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, C_TEXT, 255)
+            -- a folder holding changes takes the strongest one's colour
+            pilot mut dc = C_TEXT
+            pilot dl = git_letter_of(tree_path(row))
+            if dl != "" {
+                dc = git_color(dl)
+                sumi_rect(x0 + sw - 20, cy - 3, 6, 6, 3, dc, 255)
+            }
+            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, dc, 255)
         } else {
             sumi_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
             pilot mut tc = 0xBFC3D9
             if active { tc = 0xFFFFFF }
+            pilot gl = git_letter_of(tree_path(row))
+            if gl != "" {
+                tc = git_color(gl)
+                sumi_text_snapped(x0 + sw - 22, y + 16, gl, 12, 0, tc, 255)
+            }
             sumi_text_snapped(ix + 16, y + 16, name, 13, 0, tc, 255)
         }
         row += 1
@@ -1617,6 +1678,8 @@ task paint_tabs() -> void {
         sumi_rect(x + 14, MB_H + 15, 6, 6, 2, file_color(name), 255)
         pilot mut tc = C_DIM
         if active { tc = C_TEXT }
+        pilot gc = git_color(git_letter_of(tb_canon[i]))
+        if gc != 0 { tc = gc }
         sumi_text_snapped(x + 26, MB_H + 23, name, 13, 0, tc, 255)
         -- close mark, or a dot for unsaved changes
         pilot cx = x + tw - 18
@@ -6021,6 +6084,9 @@ task sortie_frame(p: Cockpit) -> bool {
     ap[25] = ui::get_height(window)
     ap[0] = ap[0] + 1
     pilot moved = hq_poll()
+    git_follow_folder()
+    if git_poll() { git_events() }
+    git_tick()
     if deck_poll() { deck_done() }
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
