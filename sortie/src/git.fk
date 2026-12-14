@@ -288,6 +288,12 @@ task git_next() -> void {
     pilot mut cwd = gt_s[1]
     if gt_s[3] != "" { cwd = gt_s[3] }
     if cwd != "" { process::command_cwd(t, cwd) }
+    -- the folder's own repository, whatever Sortie was started from
+    process::command_unset_env(t, "GIT_DIR")
+    process::command_unset_env(t, "GIT_WORK_TREE")
+    process::command_unset_env(t, "GIT_INDEX_FILE")
+    process::command_unset_env(t, "GIT_OBJECT_DIRECTORY")
+    process::command_unset_env(t, "GIT_COMMON_DIR")
     -- never wait for a password or an editor: there is no terminal
     process::command_env(t, "GIT_TERMINAL_PROMPT", "0")
     process::command_env(t, "GIT_MERGE_AUTOEDIT", "no")
