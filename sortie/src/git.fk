@@ -1,0 +1,1248 @@
+-- sortie::git: Sortie's line to the git command.
+--
+-- Git runs as a child process, one job at a time from a queue, polled once
+-- a frame (git_poll), so the window never waits on it. When a job ends its
+-- output is read into the state here:
+--   GK_ROOT      rev-parse: is the folder in a repository, and where
+--   GK_STATUS    status --porcelain: branch, ahead/behind, changed files
+--   GK_BASE      show :<file>: the staged text of a file, for change marks
+--   GK_RUN       a command the user asked for (commit, push, stage...):
+--                its output goes to the git log lines, then status runs
+--   GK_BRANCHES  the branch list, for the branch picker
+--   GK_BLAME     blame --porcelain of one file
+--   GK_LOG       log of the repository or of one file
+--   GK_SHOW      a file's text at some commit, for the diff view
+-- Every job that ends leaves an event (git_take_event) so the window can
+-- act on it: open the branch picker, repaint the blame, and so on.
+
+use self::hq::{hq_windows, hq_in_dir, hq_runnable, hq_find}
+
+fixed pilot GK_ROOT = 1
+fixed pilot GK_STATUS = 2
+fixed pilot GK_BASE = 3
+fixed pilot GK_RUN = 4
+fixed pilot GK_BRANCHES = 5
+fixed pilot GK_BLAME = 6
+fixed pilot GK_LOG = 7
+fixed pilot GK_SHOW = 8
+
+-- output limit per stream: a status of a huge tree or a big file's blame
+fixed pilot GT_LIMIT = 67108864
+-- status runs again this often while the window is open
+fixed pilot GT_STATUS_MS = 4000
+-- staged texts kept for change marks
+fixed pilot GT_BASES = 16
+-- git log lines kept
+fixed pilot GT_LOG_KEEP = 2000
+
+-- [git executable, folder as Sortie names it, the folder canonical, the
+--  repository's top folder (canonical, "/" separators), the folder's path
+--  inside it ("sub/" or ""), branch, upstream, what the last user command
+--  was, why the root check failed]
+pilot mut gt_s: List<word> = ["", "", "", "", "", "", "", "", ""]
+-- [0 repo (0 unknown, 1 yes, 2 no, 3 git missing), 1 ahead, 2 behind,
+--  3 status runs done (changes when the file list may have changed),
+--  4 last status start ms, 5 a user command is queued or running,
+--  6 the last user command's exit code, 7 user commands done,
+--  8 HEAD has no commit yet, 9 detached HEAD]
+pilot mut gt_i: List<int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+-- queued jobs: kind, tag (a path or a label), stdin text, has stdin, and
+-- their arguments flat (gq_argc of them each)
+pilot mut gq_kind: List<int> = []
+pilot mut gq_tag: List<word> = []
+pilot mut gq_in: List<word> = []
+pilot mut gq_has_in: List<int> = []
+pilot mut gq_argc: List<int> = []
+pilot mut gq_argv: List<word> = []
+
+-- the running job: [live, ticket, kind, stdin still to close]
+pilot mut gj: List<int> = [0, 0, 0, 0]
+pilot mut gj_tag: List<word> = [""]
+
+-- finished jobs the window hasn't looked at: kind, tag, exit code
+pilot mut ge_kind: List<int> = []
+pilot mut ge_tag: List<word> = []
+pilot mut ge_exit: List<int> = []
+
+-- changed files and the folders holding them, paths from the top folder.
+-- gs_xy is git's two status letters ("M ", " M", "??", "UU"...), or for a
+-- folder "/" and the letter of its strongest change.
+pilot mut gs_rel: List<word> = []
+pilot mut gs_xy: List<word> = []
+pilot mut gs_orig: List<word> = []
+-- open hash table over gs_rel: index + 1, 0 empty
+pilot mut gs_hash: List<int> = []
+
+-- staged texts: path from the top, text, 1 when the file is in the index,
+-- status run it was read after
+pilot mut gb_rel: List<word> = []
+pilot mut gb_text: List<word> = []
+pilot mut gb_ok: List<int> = []
+pilot mut gb_gen: List<int> = []
+
+-- lines from user commands, oldest first
+pilot mut gl_lines: List<word> = []
+
+pilot mut gbr_names: List<word> = []
+pilot mut gbr_remote: List<int> = []
+
+-- blame of gbl_rel[0], per line: commit index into gbc_*
+pilot mut gbl_rel: List<word> = [""]
+pilot mut gbl_line: List<int> = []
+pilot mut gbc_hash: List<word> = []
+pilot mut gbc_author: List<word> = []
+pilot mut gbc_time: List<int> = []
+pilot mut gbc_summary: List<word> = []
+
+-- log rows: commit hash ("" for a graph-only row), the shown text
+pilot mut glog_hash: List<word> = []
+pilot mut glog_text: List<word> = []
+pilot mut glog_for: List<word> = [""]
+
+-- the last GK_SHOW: tag, text, ok
+pilot mut gsh: List<word> = ["", ""]
+pilot mut gsh_ok: List<int> = [0]
+
+task gt_now() -> int { give back time::now_ms() }
+
+-- ── finding git ─────────────────────────────────────────────────────────
+
+-- $SORTIE_GIT, then PATH. Windows starts children by full path, so the
+-- PATH search happens here.
+task git_exe() -> word {
+    if gt_s[0] != "" { give back gt_s[0] }
+    pilot forced = hq_runnable(process::env("SORTIE_GIT"))
+    if forced != "" {
+        gt_s[0] = forced
+        give back forced
+    }
+    pilot mut name = "git"
+    pilot mut sep = ":"
+    if hq_windows() {
+        name = "git.exe"
+        sep = ";"
+    }
+    pilot dirs = process::env("PATH").split(sep)
+    pilot mut found = ""
+    for each i in 0..dirs.length() {
+        pilot d: word = dirs[i]
+        if found == "" { found = hq_in_dir(d.trim().replace("\"", ""), name) }
+    }
+    gt_s[0] = found
+    give back found
+}
+
+-- ── the folder ──────────────────────────────────────────────────────────
+
+-- Forgets everything about the last folder and asks git about this one.
+-- folder is the project folder as Sortie names its paths; canon_folder is
+-- the same folder with links resolved.
+task git_open(folder: word, canon_folder: word) -> void {
+    git_drop_queue()
+    if gj[0] == 1 {
+        process::command_terminate(gj[1])
+        process::command_release(gj[1])
+        gj[0] = 0
+    }
+    gt_s[1] = folder
+    gt_s[2] = canon_folder
+    gt_s[3] = ""
+    gt_s[4] = ""
+    gt_s[5] = ""
+    gt_s[6] = ""
+    gt_s[8] = ""
+    for each i in 0..gt_i.length() { gt_i[i] = 0 }
+    git_forget_status()
+    gb_rel.clear()
+    gb_text.clear()
+    gb_ok.clear()
+    gb_gen.clear()
+    gbr_names.clear()
+    gbr_remote.clear()
+    git_forget_blame()
+    glog_hash.clear()
+    glog_text.clear()
+    glog_for[0] = ""
+    ge_kind.clear()
+    ge_tag.clear()
+    ge_exit.clear()
+    if folder == "" { give back }
+    git_queue2(GK_ROOT, "", "rev-parse", "--show-toplevel")
+}
+
+task git_forget_status() -> void {
+    gs_rel.clear()
+    gs_xy.clear()
+    gs_orig.clear()
+    gs_hash.clear()
+}
+
+task git_forget_blame() -> void {
+    gbl_rel[0] = ""
+    gbl_line.clear()
+    gbc_hash.clear()
+    gbc_author.clear()
+    gbc_time.clear()
+    gbc_summary.clear()
+}
+
+task git_drop_queue() -> void {
+    gq_kind.clear()
+    gq_tag.clear()
+    gq_in.clear()
+    gq_has_in.clear()
+    gq_argc.clear()
+    gq_argv.clear()
+}
+
+-- 0 not known yet, 1 a repository, 2 not one, 3 git isn't installed
+task git_state() -> int { give back gt_i[0] }
+task git_ready() -> bool { give back gt_i[0] == 1 }
+task git_top() -> word { give back gt_s[3] }
+task git_branch() -> word { give back gt_s[5] }
+task git_upstream() -> word { give back gt_s[6] }
+task git_ahead() -> int { give back gt_i[1] }
+task git_behind() -> int { give back gt_i[2] }
+task git_generation() -> int { give back gt_i[3] }
+task git_busy() -> bool { give back gt_i[5] == 1 }
+task git_last_exit() -> int { give back gt_i[6] }
+task git_runs_done() -> int { give back gt_i[7] }
+task git_unborn() -> bool { give back gt_i[8] == 1 }
+task git_detached() -> bool { give back gt_i[9] == 1 }
+task git_root_problem() -> word { give back gt_s[8] }
+
+-- ── the queue ───────────────────────────────────────────────────────────
+
+task git_queue(kind: int, tag: word, args: List<word>, input: word, has_input: bool) -> void {
+    -- one waiting status (or base of a file) is enough
+    if kind == GK_STATUS or kind == GK_BASE or kind == GK_BRANCHES {
+        for each i in 0..gq_kind.length() {
+            if gq_kind[i] == kind and gq_tag[i] == tag { give back }
+        }
+    }
+    gq_kind.push(kind)
+    gq_tag.push(tag)
+    gq_in.push(input)
+    if has_input { gq_has_in.push(1) } else { gq_has_in.push(0) }
+    gq_argc.push(args.length())
+    for each i in 0..args.length() { gq_argv.push(args[i]) }
+    if kind == GK_RUN { gt_i[5] = 1 }
+}
+
+task git_queue2(kind: int, tag: word, a: word, b: word) -> void {
+    pilot mut args: List<word> = [a, b]
+    git_queue(kind, tag, args, "", false)
+}
+
+-- Starts the next queued job when none runs.
+task git_next() -> void {
+    if gj[0] == 1 or gq_kind.length() == 0 { give back }
+    pilot kind = gq_kind[0]
+    pilot tag: word = gq_tag[0]
+    pilot input: word = gq_in[0]
+    pilot has_in = gq_has_in[0] == 1
+    pilot n = gq_argc[0]
+    pilot mut args: List<word> = []
+    for each i in 0..n { args.push(gq_argv[i]) }
+    -- take the job off the queue
+    pilot mut k2: List<int> = []
+    pilot mut t2: List<word> = []
+    pilot mut i2: List<word> = []
+    pilot mut h2: List<int> = []
+    pilot mut c2: List<int> = []
+    pilot mut a2: List<word> = []
+    for each j in 1..gq_kind.length() {
+        k2.push(gq_kind[j])
+        t2.push(gq_tag[j])
+        i2.push(gq_in[j])
+        h2.push(gq_has_in[j])
+        c2.push(gq_argc[j])
+    }
+    for each j in n..gq_argv.length() { a2.push(gq_argv[j]) }
+    git_drop_queue()
+    for each j in 0..k2.length() {
+        gq_kind.push(k2[j])
+        gq_tag.push(t2[j])
+        gq_in.push(i2[j])
+        gq_has_in.push(h2[j])
+        gq_argc.push(c2[j])
+    }
+    for each j in 0..a2.length() { gq_argv.push(a2[j]) }
+    pilot exe = git_exe()
+    if exe == "" {
+        gt_i[0] = 3
+        gt_s[8] = "git isn't installed (or not on PATH)"
+        git_drop_queue()
+        gt_i[5] = 0
+        git_event(kind, tag, 0 - 1)
+        give back
+    }
+    pilot t = process::command_new(exe)
+    -- plain output: unquoted UTF-8 paths, no colours, no pager
+    process::command_arg(t, "-c")
+    process::command_arg(t, "core.quotePath=false")
+    process::command_arg(t, "-c")
+    process::command_arg(t, "color.ui=false")
+    for each i in 0..args.length() { process::command_arg(t, args[i]) }
+    pilot mut cwd = gt_s[1]
+    if gt_s[3] != "" { cwd = gt_s[3] }
+    if cwd != "" { process::command_cwd(t, cwd) }
+    -- never wait for a password or an editor: there is no terminal
+    process::command_env(t, "GIT_TERMINAL_PROMPT", "0")
+    process::command_env(t, "GIT_MERGE_AUTOEDIT", "no")
+    process::command_env(t, "GIT_EDITOR", "true")
+    process::command_env(t, "GIT_PAGER", "cat")
+    -- Sortie's own status runs don't take the index lock from the user's git
+    if kind != GK_RUN { process::command_env(t, "GIT_OPTIONAL_LOCKS", "0") }
+    process::command_stdin_pipe(t)
+    pilot started = process::command_spawn(t, 0, GT_LIMIT, GT_LIMIT)
+    gj[0] = 1
+    gj[1] = t
+    gj[2] = kind
+    gj[3] = 0
+    gj_tag[0] = tag
+    if has_in {
+        pilot sent = process::command_write(t, input)
+        gj[3] = 1
+    } else { process::command_close_stdin(t) }
+    if kind == GK_STATUS { gt_i[4] = gt_now() }
+    if kind == GK_RUN {
+        gt_s[7] = "git " + args.join(" ")
+        git_log_line("> " + gt_s[7])
+    }
+}
+
+-- Moves git along: closes stdin once written, reads a finished job, starts
+-- the next. Gives back true when something changed.
+task git_poll() -> bool {
+    pilot mut changed = false
+    if gj[0] == 1 {
+        pilot t = gj[1]
+        if gj[3] == 1 and process::command_stdin_pending(t) == 0 {
+            process::command_close_stdin(t)
+            gj[3] = 0
+        }
+        if process::command_poll(t) != 1 {
+            git_finish()
+            changed = true
+        }
+    }
+    git_next()
+    give back changed
+}
+
+-- Runs status now and then while the folder is a repository.
+task git_tick() -> void {
+    if gt_i[0] != 1 { give back }
+    if gt_now() - gt_i[4] < GT_STATUS_MS { give back }
+    if gj[0] == 1 or gq_kind.length() > 0 { give back }
+    git_refresh()
+}
+
+task git_refresh() -> void {
+    if gt_i[0] != 1 { give back }
+    gt_i[4] = gt_now()
+    pilot mut args: List<word> = ["status", "--porcelain=v1", "-b", "--untracked-files=all"]
+    git_queue(GK_STATUS, "", args, "", false)
+}
+
+-- Waits for every queued job (tests; the window polls instead).
+task git_wait() -> void {
+    pilot mut rounds = 0
+    repeat while (gj[0] == 1 or gq_kind.length() > 0) and rounds < 6000 {
+        pilot moved = git_poll()
+        if gj[0] == 1 { time::sleep(5) }
+        rounds += 1
+    }
+}
+
+task git_event(kind: int, tag: word, code: int) -> void {
+    ge_kind.push(kind)
+    ge_tag.push(tag)
+    ge_exit.push(code)
+}
+
+-- The oldest finished job as [kind, exit code] (kind 0: none); its tag is
+-- git_event_tag() until the next take.
+pilot mut ge_last: List<word> = [""]
+task git_take_event() -> List<int> {
+    pilot mut out: List<int> = [0, 0]
+    if ge_kind.length() == 0 { give back out }
+    out[0] = ge_kind[0]
+    out[1] = ge_exit[0]
+    ge_last[0] = ge_tag[0]
+    pilot mut k: List<int> = []
+    pilot mut t: List<word> = []
+    pilot mut e: List<int> = []
+    for each i in 1..ge_kind.length() {
+        k.push(ge_kind[i])
+        t.push(ge_tag[i])
+        e.push(ge_exit[i])
+    }
+    ge_kind.clear()
+    ge_tag.clear()
+    ge_exit.clear()
+    for each i in 0..k.length() {
+        ge_kind.push(k[i])
+        ge_tag.push(t[i])
+        ge_exit.push(e[i])
+    }
+    give back out
+}
+task git_event_tag() -> word { give back ge_last[0] }
+
+task git_text(buf: ByteBuffer) -> word {
+    pilot text = buf.to_word()
+    buf.release()
+    give back text
+}
+
+task git_finish() -> void {
+    pilot t = gj[1]
+    pilot kind = gj[2]
+    pilot tag: word = gj_tag[0]
+    pilot out = git_text(process::command_stdout_bytes(t))
+    pilot errs = git_text(process::command_stderr_bytes(t))
+    pilot st = process::command_status(t)
+    pilot mut code = process::command_exit_code(t)
+    if st == 3 or st == 8 { code = 0 - 1 }
+    pilot why = process::command_error(t)
+    process::command_release(t)
+    gj[0] = 0
+    gj[3] = 0
+    if kind == GK_ROOT { git_took_root(out, errs, code) }
+    else if kind == GK_STATUS { if code == 0 { git_took_status(out) } }
+    else if kind == GK_BASE { git_took_base(tag, out, code) }
+    else if kind == GK_RUN {
+        git_log_text(out)
+        git_log_text(errs)
+        if code < 0 { git_log_line("Couldn't start git: " + why) }
+        gt_i[6] = code
+        gt_i[7] = gt_i[7] + 1
+        pilot mut more = false
+        for each i in 0..gq_kind.length() { if gq_kind[i] == GK_RUN { more = true } }
+        if not more { gt_i[5] = 0 }
+        git_refresh()
+    }
+    else if kind == GK_BRANCHES { if code == 0 { git_took_branches(out) } }
+    else if kind == GK_BLAME { if code == 0 { git_took_blame(tag, out) } else { git_forget_blame() } }
+    else if kind == GK_LOG { if code == 0 { git_took_log(tag, out) } }
+    else if kind == GK_SHOW {
+        gsh[0] = tag
+        gsh[1] = out
+        if code == 0 { gsh_ok[0] = 1 } else { gsh_ok[0] = 0 }
+    }
+    git_event(kind, tag, code)
+}
+
+-- ── the root ────────────────────────────────────────────────────────────
+
+task git_took_root(out: word, errs: word, code: int) -> void {
+    if code != 0 {
+        gt_i[0] = 2
+        gt_s[8] = errs.trim()
+        if code < 0 { gt_s[8] = "git couldn't start" }
+        give back
+    }
+    pilot top = git_norm(out.trim())
+    gt_s[3] = top
+    -- the folder's place inside the repository
+    gt_s[4] = ""
+    pilot f = git_norm(gt_s[2])
+    if f.length() > top.length() and git_starts(f + "/", top + "/") { gt_s[4] = f.substring(top.length() + 1, f.length() - top.length() - 1) + "/" }
+    gt_i[0] = 1
+    git_refresh()
+}
+
+-- "/" separators, no trailing separator, no \\?\ prefix
+task git_norm(p: word) -> word {
+    pilot mut s = p
+    if s.starts_with("\\\\?\\") { s = s.substring(4, s.length() - 4) }
+    if hq_windows() { s = s.replace("\\", "/") }
+    repeat while s.length() > 1 and s.ends_with("/") and not s.ends_with(":/") { s = s.substring(0, s.length() - 1) }
+    give back s
+}
+
+-- prefix test that ignores case on Windows
+task git_starts(s: word, prefix: word) -> bool {
+    if hq_windows() { give back s.to_lower().starts_with(prefix.to_lower()) }
+    give back s.starts_with(prefix)
+}
+
+-- The path from the top folder for a path Sortie uses (a tree path under
+-- the folder, or a canonical tab path), or "" when it is outside.
+task git_rel(path: word) -> word {
+    if gt_i[0] != 1 or path == "" { give back "" }
+    pilot p = git_norm(path)
+    pilot f = git_norm(gt_s[1])
+    if f != "" and git_starts(p, f + "/") { give back gt_s[4] + p.substring(f.length() + 1, p.length() - f.length() - 1) }
+    pilot c = git_norm(gt_s[2])
+    if c != "" and git_starts(p, c + "/") { give back gt_s[4] + p.substring(c.length() + 1, p.length() - c.length() - 1) }
+    pilot top = gt_s[3]
+    if git_starts(p, top + "/") { give back p.substring(top.length() + 1, p.length() - top.length() - 1) }
+    give back ""
+}
+
+-- A path from the top folder as a full path ("/" separators).
+task git_abs(rel: word) -> word {
+    if gt_s[3] == "" { give back rel }
+    give back gt_s[3] + "/" + rel
+}
+
+-- ── status ──────────────────────────────────────────────────────────────
+
+task git_hash(s: word) -> int {
+    pilot mut h = 5381
+    pilot k = s
+    for each i in 0..k.length() { h = (h * 33 + k.byte_at(i)) % 1000000007 }
+    if hq_windows() {
+        h = 5381
+        pilot low = s.to_lower()
+        for each i in 0..low.length() { h = (h * 33 + low.byte_at(i)) % 1000000007 }
+    }
+    give back h
+}
+
+task git_same(a: word, b: word) -> bool {
+    if hq_windows() { give back a.to_lower() == b.to_lower() }
+    give back a == b
+}
+
+task git_find_rel(rel: word) -> int {
+    pilot n = gs_hash.length()
+    if n == 0 or rel == "" { give back 0 - 1 }
+    pilot mut at = git_hash(rel) % n
+    repeat while gs_hash[at] != 0 {
+        pilot idx = gs_hash[at] - 1
+        pilot have: word = gs_rel[idx]
+        if git_same(have, rel) { give back idx }
+        at = (at + 1) % n
+    }
+    give back 0 - 1
+}
+
+-- C-quoted path ("a\"b") as plain text
+task git_unquote(s: word) -> word {
+    if not (s.starts_with("\"") and s.ends_with("\"") and s.length() >= 2) { give back s }
+    pilot body = s.substring(1, s.length() - 2)
+    pilot buf = ByteBuffer::new()
+    pilot mut i = 0
+    repeat while i < body.length() {
+        pilot b = body.byte_at(i)
+        if b == 92 and i + 1 < body.length() {
+            pilot c = body.byte_at(i + 1)
+            if c >= 48 and c <= 55 and i + 3 < body.length() {
+                buf.write_byte((c - 48) * 64 + (body.byte_at(i + 2) - 48) * 8 + (body.byte_at(i + 3) - 48))
+                i += 4
+            } else {
+                if c == 110 { buf.write_byte(10) }
+                else if c == 116 { buf.write_byte(9) }
+                else if c == 114 { buf.write_byte(13) }
+                else if c == 97 { buf.write_byte(7) }
+                else if c == 98 { buf.write_byte(8) }
+                else if c == 102 { buf.write_byte(12) }
+                else if c == 118 { buf.write_byte(11) }
+                else { buf.write_byte(c) }
+                i += 2
+            }
+        } else {
+            buf.write_byte(b)
+            i += 1
+        }
+    }
+    pilot out = buf.to_word()
+    buf.release()
+    give back out
+}
+
+-- Splits "old -> new" of a rename (either may be quoted).
+task git_split_rename(s: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut i = 0
+    pilot mut quoted = false
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if b == 34 and (i == 0 or s.byte_at(i - 1) != 92) { quoted = not quoted }
+        if not quoted and b == 32 and i + 4 <= s.length() and s.substring(i, 4) == " -> " {
+            out.push(git_unquote(s.substring(0, i)))
+            out.push(git_unquote(s.substring(i + 4, s.length() - i - 4)))
+            give back out
+        }
+        i += 1
+    }
+    out.push("")
+    out.push(git_unquote(s))
+    give back out
+}
+
+-- How strong a change is, for a folder's colour: conflict > changed >
+-- added > deleted
+task git_rank(xy: word) -> int {
+    pilot c = git_letter(xy)
+    if c == "!" { give back 4 }
+    if c == "M" or c == "R" { give back 3 }
+    if c == "A" or c == "U" { give back 2 }
+    if c == "D" { give back 1 }
+    give back 0
+}
+
+task git_took_status(out: word) -> void {
+    git_forget_status()
+    gt_s[5] = ""
+    gt_s[6] = ""
+    gt_i[1] = 0
+    gt_i[2] = 0
+    gt_i[8] = 0
+    gt_i[9] = 0
+    pilot lines = out.split("\n")
+    pilot mut dir_rel: List<word> = []
+    pilot mut dir_xy: List<word> = []
+    for each i in 0..lines.length() {
+        pilot mut line: word = lines[i]
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        if line.starts_with("## ") { git_took_head(line.substring(3, line.length() - 3)) }
+        else if line.length() > 3 {
+            pilot xy = line.substring(0, 2)
+            pilot both = git_split_rename(line.substring(3, line.length() - 3))
+            pilot rel: word = both[1]
+            gs_rel.push(rel)
+            gs_xy.push(xy)
+            gs_orig.push(both[0])
+            -- every folder above it
+            pilot mut cut = rel.length() - 1
+            repeat while cut > 0 {
+                if rel.byte_at(cut) == 47 {
+                    pilot d = rel.substring(0, cut)
+                    dir_rel.push(d)
+                    dir_xy.push(xy)
+                }
+                cut -= 1
+            }
+        }
+    }
+    pilot files = gs_rel.length()
+    -- the table first (files), then folders merge into it
+    git_rehash(files + dir_rel.length())
+    for each i in 0..dir_rel.length() {
+        pilot d: word = dir_rel[i]
+        pilot have = git_find_rel(d)
+        pilot mut letter = git_letter(dir_xy[i])
+        if have < 0 {
+            gs_rel.push(d)
+            gs_xy.push("/" + letter)
+            gs_orig.push("")
+            git_hash_add(gs_rel.length() - 1)
+        } else if have >= files {
+            pilot cur: word = gs_xy[have]
+            if git_rank(dir_xy[i]) > git_rank(cur.substring(1, 1) + " ") { gs_xy[have] = "/" + letter }
+        }
+    }
+    gt_i[3] = gt_i[3] + 1
+}
+
+task git_rehash(entries: int) -> void {
+    gs_hash.clear()
+    pilot mut size = 64
+    repeat while size < entries * 2 + 1 { size = size * 2 }
+    for each i in 0..size { gs_hash.push(0) }
+    for each i in 0..gs_rel.length() { git_hash_add(i) }
+}
+
+task git_hash_add(idx: int) -> void {
+    pilot n = gs_hash.length()
+    pilot mut at = git_hash(gs_rel[idx]) % n
+    repeat while gs_hash[at] != 0 { at = (at + 1) % n }
+    gs_hash[at] = idx + 1
+}
+
+-- "main...origin/main [ahead 1, behind 2]", "No commits yet on main",
+-- "HEAD (no branch)"
+task git_took_head(h: word) -> void {
+    pilot mut s = h
+    if s.starts_with("No commits yet on ") {
+        gt_i[8] = 1
+        s = s.substring(18, s.length() - 18)
+    } else if s.starts_with("Initial commit on ") {
+        gt_i[8] = 1
+        s = s.substring(18, s.length() - 18)
+    }
+    if s.starts_with("HEAD (no branch)") {
+        gt_i[9] = 1
+        gt_s[5] = "HEAD"
+        give back
+    }
+    pilot mut info = ""
+    pilot br = hq_find(s, " [")
+    if br >= 0 {
+        info = s.substring(br + 2, s.length() - br - 2)
+        s = s.substring(0, br)
+    }
+    pilot dots = hq_find(s, "...")
+    if dots >= 0 {
+        gt_s[5] = s.substring(0, dots)
+        gt_s[6] = s.substring(dots + 3, s.length() - dots - 3)
+    } else { gt_s[5] = s }
+    gt_i[1] = git_count_after(info, "ahead ")
+    gt_i[2] = git_count_after(info, "behind ")
+}
+
+task git_count_after(s: word, label: word) -> int {
+    pilot at = hq_find(s, label)
+    if at < 0 { give back 0 }
+    pilot mut i = at + label.length()
+    pilot mut n = 0
+    repeat while i < s.length() and s.byte_at(i) >= 48 and s.byte_at(i) <= 57 {
+        n = n * 10 + s.byte_at(i) - 48
+        i += 1
+    }
+    give back n
+}
+
+-- The two status letters for a path Sortie uses ("" unchanged); a folder
+-- gives "/" and its strongest change's letter.
+task git_status_of(path: word) -> word {
+    pilot idx = git_find_rel(git_rel(path))
+    if idx < 0 { give back "" }
+    give back gs_xy[idx]
+}
+
+-- One letter for the explorer and tabs: M changed, A added, U untracked,
+-- D deleted, R renamed, ! conflict ("" none).
+task git_letter(xy: word) -> word {
+    if xy == "" { give back "" }
+    if xy.starts_with("/") { give back xy.substring(1, xy.length() - 1) }
+    if xy == "??" { give back "U" }
+    if xy == "!!" { give back "" }
+    pilot x = xy.substring(0, 1)
+    pilot y = xy.substring(1, 1)
+    if x == "U" or y == "U" or xy == "AA" or xy == "DD" { give back "!" }
+    if y == "D" or (x == "D" and y == " ") { give back "D" }
+    if x == "R" { give back "R" }
+    if x == "A" { give back "A" }
+    if x == "M" or y == "M" or x == "T" or y == "T" or x == "C" { give back "M" }
+    give back ""
+}
+
+task git_letter_of(path: word) -> word { give back git_letter(git_status_of(path)) }
+
+-- the changed files (folders left out), for the source control view
+task git_file_count() -> int {
+    pilot mut n = 0
+    for each i in 0..gs_xy.length() {
+        pilot xy: word = gs_xy[i]
+        if not xy.starts_with("/") { n += 1 }
+    }
+    give back n
+}
+task git_entry_count() -> int { give back gs_rel.length() }
+task git_entry_rel(i: int) -> word { give back gs_rel[i] }
+task git_entry_xy(i: int) -> word { give back gs_xy[i] }
+task git_entry_orig(i: int) -> word { give back gs_orig[i] }
+
+-- staged: a change in the index column; unstaged: in the work tree column
+-- (untracked files count as unstaged); conflicts are their own group
+task git_is_conflict(xy: word) -> bool { give back git_letter(xy) == "!" }
+task git_is_staged(xy: word) -> bool {
+    if xy.starts_with("/") or xy == "??" or git_is_conflict(xy) { give back false }
+    give back xy.substring(0, 1) != " "
+}
+task git_is_unstaged(xy: word) -> bool {
+    if xy.starts_with("/") or git_is_conflict(xy) { give back false }
+    if xy == "??" { give back true }
+    give back xy.substring(1, 1) != " "
+}
+
+-- ── staged text of a file (change marks) ───────────────────────────────
+
+-- Asks for the staged text of a file (path as Sortie names it), unless it
+-- is cached from the latest status run. Gives back the path from the top,
+-- "" when the file isn't in the repository.
+task git_want_base(path: word) -> word {
+    pilot rel = git_rel(path)
+    if rel == "" { give back "" }
+    pilot at = git_base_index(rel)
+    if at >= 0 and gb_gen[at] == gt_i[3] { give back rel }
+    pilot mut args: List<word> = ["show", ":" + rel]
+    -- an untracked file has nothing staged: skip the job
+    pilot xy = git_status_of(path)
+    if xy == "??" {
+        git_took_base(rel, "", 1)
+        give back rel
+    }
+    git_queue(GK_BASE, rel, args, "", false)
+    give back rel
+}
+
+task git_base_index(rel: word) -> int {
+    for each i in 0..gb_rel.length() {
+        if git_same(gb_rel[i], rel) { give back i }
+    }
+    give back 0 - 1
+}
+
+task git_took_base(rel: word, text: word, code: int) -> void {
+    pilot mut at = git_base_index(rel)
+    if at < 0 {
+        if gb_rel.length() >= GT_BASES {
+            -- drop the oldest
+            pilot mut r: List<word> = []
+            pilot mut t: List<word> = []
+            pilot mut o: List<int> = []
+            pilot mut g: List<int> = []
+            for each i in 1..gb_rel.length() {
+                r.push(gb_rel[i])
+                t.push(gb_text[i])
+                o.push(gb_ok[i])
+                g.push(gb_gen[i])
+            }
+            gb_rel.clear()
+            gb_text.clear()
+            gb_ok.clear()
+            gb_gen.clear()
+            for each i in 0..r.length() {
+                gb_rel.push(r[i])
+                gb_text.push(t[i])
+                gb_ok.push(o[i])
+                gb_gen.push(g[i])
+            }
+        }
+        gb_rel.push(rel)
+        gb_text.push("")
+        gb_ok.push(0)
+        gb_gen.push(0)
+        at = gb_rel.length() - 1
+    }
+    gb_text[at] = text
+    if code == 0 { gb_ok[at] = 1 } else { gb_ok[at] = 0 }
+    gb_gen[at] = gt_i[3]
+}
+
+-- The staged text of a file ("" and false when none or not read yet).
+task git_base_ready(rel: word) -> bool {
+    pilot at = git_base_index(rel)
+    give back at >= 0 and gb_ok[at] == 1
+}
+task git_base_known(rel: word) -> bool { give back git_base_index(rel) >= 0 }
+task git_base_text(rel: word) -> word {
+    pilot at = git_base_index(rel)
+    if at < 0 { give back "" }
+    give back gb_text[at]
+}
+-- how often this file's base was read: a change means marks are stale
+task git_base_gen(rel: word) -> int {
+    pilot at = git_base_index(rel)
+    if at < 0 { give back 0 - 1 }
+    give back gb_gen[at]
+}
+
+-- ── user commands ───────────────────────────────────────────────────────
+
+task git_log_line(line: word) -> void {
+    gl_lines.push(line)
+    if gl_lines.length() > GT_LOG_KEEP + 200 {
+        pilot mut keep: List<word> = []
+        for each i in (gl_lines.length() - GT_LOG_KEEP)..gl_lines.length() { keep.push(gl_lines[i]) }
+        gl_lines.clear()
+        for each i in 0..keep.length() { gl_lines.push(keep[i]) }
+    }
+}
+
+task git_log_text(text: word) -> void {
+    if text == "" { give back }
+    pilot lines = text.replace("\r\n", "\n").split("\n")
+    pilot mut n = lines.length()
+    if text.ends_with("\n") { n -= 1 }
+    for each i in 0..n {
+        pilot l: word = lines[i]
+        -- progress lines redraw themselves with \r: keep the last state
+        pilot parts = l.split("\r")
+        pilot mut last: word = parts[parts.length() - 1]
+        if last == "" and parts.length() > 1 { last = parts[parts.length() - 2] }
+        git_log_line(last)
+    }
+}
+
+task git_log_count() -> int { give back gl_lines.length() }
+task git_log_at(i: int) -> word { give back gl_lines[i] }
+task git_last_command() -> word { give back gt_s[7] }
+
+-- The output lines of the last user command (from its "> git" line).
+task git_last_output() -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut at = gl_lines.length() - 1
+    repeat while at >= 0 {
+        pilot l: word = gl_lines[at]
+        if l.starts_with("> git ") { break }
+        at -= 1
+    }
+    for each i in (at + 1)..gl_lines.length() { out.push(gl_lines[i]) }
+    give back out
+}
+
+-- Runs a git command the user asked for; output goes to the log, then
+-- status runs again.
+task git_run(args: List<word>, label: word) -> void {
+    git_queue(GK_RUN, label, args, "", false)
+}
+
+task git_run_input(args: List<word>, label: word, input: word) -> void {
+    git_queue(GK_RUN, label, args, input, true)
+}
+
+task git_stage(rels: List<word>) -> void {
+    pilot mut args: List<word> = ["add", "-A", "--"]
+    for each i in 0..rels.length() { args.push(rels[i]) }
+    git_run(args, "stage")
+}
+
+task git_unstage(rels: List<word>) -> void {
+    pilot mut args: List<word> = []
+    if gt_i[8] == 1 {
+        -- no HEAD to reset to yet: take the files out of the index
+        args.push("rm")
+        args.push("--cached")
+        args.push("-r")
+        args.push("-q")
+    } else {
+        args.push("reset")
+        args.push("-q")
+        args.push("HEAD")
+    }
+    args.push("--")
+    for each i in 0..rels.length() { args.push(rels[i]) }
+    git_run(args, "unstage")
+}
+
+-- Throws away work tree changes: tracked files go back to the staged
+-- text, untracked ones are deleted.
+task git_discard(rels: List<word>, untracked: List<word>) -> void {
+    if rels.length() > 0 {
+        pilot mut args: List<word> = ["checkout", "--"]
+        for each i in 0..rels.length() { args.push(rels[i]) }
+        git_run(args, "discard")
+    }
+    if untracked.length() > 0 {
+        pilot mut args2: List<word> = ["clean", "-f", "-q", "--"]
+        for each i in 0..untracked.length() { args2.push(untracked[i]) }
+        git_run(args2, "discard")
+    }
+}
+
+-- Commits the staged changes; the message goes in through stdin, so any
+-- text works. all: stage tracked changes first (commit -a).
+task git_commit(message: word, all: bool, amend: bool) -> void {
+    pilot mut args: List<word> = ["commit", "-F", "-"]
+    if all { args.push("-a") }
+    if amend { args.push("--amend") }
+    git_run_input(args, "commit", message)
+}
+
+task git_push() -> void {
+    pilot mut args: List<word> = ["push"]
+    -- a branch with no upstream yet gets one on origin
+    if gt_s[6] == "" and gt_s[5] != "" and gt_s[5] != "HEAD" {
+        args.push("-u")
+        args.push("origin")
+        args.push(gt_s[5])
+    }
+    git_run(args, "push")
+}
+
+task git_pull() -> void {
+    pilot mut args: List<word> = ["pull", "--no-edit"]
+    git_run(args, "pull")
+}
+
+task git_fetch() -> void {
+    pilot mut args: List<word> = ["fetch", "--all", "--prune"]
+    git_run(args, "fetch")
+}
+
+-- ── branches and stash ──────────────────────────────────────────────────
+
+task git_list_branches() -> void {
+    pilot mut args: List<word> = ["branch", "-a", "--format=%(refname)"]
+    git_queue(GK_BRANCHES, "", args, "", false)
+}
+
+-- refs/heads/x is a local branch x; refs/remotes/origin/x is origin's x
+-- (its symbolic HEAD is left out)
+task git_took_branches(out: word) -> void {
+    gbr_names.clear()
+    gbr_remote.clear()
+    pilot lines = out.split("\n")
+    for each i in 0..lines.length() {
+        pilot l: word = lines[i].trim()
+        if l.starts_with("refs/heads/") {
+            gbr_names.push(l.substring(11, l.length() - 11))
+            gbr_remote.push(0)
+        } else if l.starts_with("refs/remotes/") and not l.ends_with("/HEAD") {
+            gbr_names.push(l.substring(13, l.length() - 13))
+            gbr_remote.push(1)
+        }
+    }
+}
+
+task git_branch_count() -> int { give back gbr_names.length() }
+task git_branch_name(i: int) -> word { give back gbr_names[i] }
+task git_branch_is_remote(i: int) -> bool { give back gbr_remote[i] == 1 }
+
+-- Switches to branch i of the list. A remote's branch ("origin/x") gets a
+-- local x that tracks it, unless a local x exists already.
+task git_switch_to(i: int) -> void {
+    pilot name: word = gbr_names[i]
+    if gbr_remote[i] == 0 {
+        git_switch(name)
+        give back
+    }
+    pilot slash = hq_find(name, "/")
+    pilot local = name.substring(slash + 1, name.length() - slash - 1)
+    for each j in 0..gbr_names.length() {
+        if gbr_remote[j] == 0 and gbr_names[j] == local {
+            git_switch(local)
+            give back
+        }
+    }
+    pilot mut args: List<word> = ["switch", "--track", name]
+    git_run(args, "switch")
+}
+
+task git_switch(name: word) -> void {
+    pilot mut args: List<word> = ["switch", name]
+    git_run(args, "switch")
+}
+
+task git_create_branch(name: word) -> void {
+    pilot mut args: List<word> = ["switch", "-c", name]
+    git_run(args, "branch")
+}
+
+task git_stash(message: word) -> void {
+    pilot mut args: List<word> = ["stash", "push", "--include-untracked"]
+    if message != "" {
+        args.push("-m")
+        args.push(message)
+    }
+    git_run(args, "stash")
+}
+
+task git_stash_pop() -> void {
+    pilot mut args: List<word> = ["stash", "pop"]
+    git_run(args, "stash")
+}
+
+-- A branch name git accepts (a quick check; git has the last word).
+task git_branch_name_ok(name: word) -> bool {
+    if name == "" or name.starts_with("-") or name.starts_with("/") or name.ends_with("/") or name.ends_with(".") or name.ends_with(".lock") { give back false }
+    if name.contains("..") or name.contains("//") or name.contains("@\{") or name == "@" { give back false }
+    for each i in 0..name.length() {
+        pilot b = name.byte_at(i)
+        if b <= 32 or b == 127 or b == 126 or b == 94 or b == 58 or b == 63 or b == 42 or b == 91 or b == 92 { give back false }
+    }
+    give back true
+}
+
+-- ── blame ───────────────────────────────────────────────────────────────
+
+-- Blames a file as the editor shows it: the text goes in on stdin
+-- (--contents -), so unsaved lines show as "Not committed yet".
+task git_blame(path: word, text: word) -> void {
+    pilot rel = git_rel(path)
+    if rel == "" { give back }
+    pilot mut args: List<word> = ["blame", "--porcelain", "--contents", "-", "--", rel]
+    git_queue(GK_BLAME, rel, args, text, true)
+}
+
+task git_took_blame(rel: word, out: word) -> void {
+    git_forget_blame()
+    gbl_rel[0] = rel
+    pilot lines = out.split("\n")
+    pilot mut cur = 0 - 1
+    pilot mut i = 0
+    repeat while i < lines.length() {
+        pilot l: word = lines[i]
+        if l.starts_with("\t") {
+            gbl_line.push(cur)
+        } else if l.length() >= 40 and git_is_hex_start(l) {
+            -- "<hash> <orig line> <final line> [<group size>]"
+            pilot sp = hq_find(l, " ")
+            pilot h = l.substring(0, sp)
+            cur = git_commit_index(h)
+        } else if cur >= 0 {
+            if l.starts_with("author ") { gbc_author[cur] = l.substring(7, l.length() - 7) }
+            else if l.starts_with("author-time ") { gbc_time[cur] = git_int(l.substring(12, l.length() - 12)) }
+            else if l.starts_with("summary ") { gbc_summary[cur] = l.substring(8, l.length() - 8) }
+        }
+        i += 1
+    }
+}
+
+task git_is_hex_start(l: word) -> bool {
+    pilot sp = hq_find(l, " ")
+    if sp != 40 and sp != 64 { give back false }
+    for each i in 0..sp {
+        pilot b = l.byte_at(i)
+        if not ((b >= 48 and b <= 57) or (b >= 97 and b <= 102)) { give back false }
+    }
+    give back true
+}
+
+task git_int(s: word) -> int {
+    pilot mut n = 0
+    for each i in 0..s.length() {
+        pilot b = s.byte_at(i)
+        if b >= 48 and b <= 57 { n = n * 10 + b - 48 }
+    }
+    give back n
+}
+
+task git_commit_index(h: word) -> int {
+    for each i in 0..gbc_hash.length() {
+        if gbc_hash[i] == h { give back i }
+    }
+    gbc_hash.push(h)
+    gbc_author.push("")
+    gbc_time.push(0)
+    gbc_summary.push("")
+    give back gbc_hash.length() - 1
+}
+
+task git_blame_rel() -> word { give back gbl_rel[0] }
+task git_blame_lines() -> int { give back gbl_line.length() }
+
+-- [hash, author, summary] of line l, or empties
+task git_blame_at(l: int) -> List<word> {
+    pilot mut out: List<word> = ["", "", ""]
+    if l < 0 or l >= gbl_line.length() { give back out }
+    pilot c = gbl_line[l]
+    if c < 0 { give back out }
+    out[0] = gbc_hash[c]
+    out[1] = gbc_author[c]
+    out[2] = gbc_summary[c]
+    give back out
+}
+
+task git_blame_time(l: int) -> int {
+    if l < 0 or l >= gbl_line.length() { give back 0 }
+    pilot c = gbl_line[l]
+    if c < 0 { give back 0 }
+    give back gbc_time[c]
+}
+
+-- a commit hash of all zeros: lines not committed yet
+task git_uncommitted(h: word) -> bool {
+    if h == "" { give back false }
+    for each i in 0..h.length() { if h.byte_at(i) != 48 { give back false } }
+    give back true
+}
+
+-- "3 days ago" style age of a unix time
+task git_age(at_s: int, now_s: int) -> word {
+    pilot d = now_s - at_s
+    if at_s <= 0 { give back "" }
+    if d < 60 { give back "just now" }
+    if d < 3600 { give back git_plural(d / 60, "minute") + " ago" }
+    if d < 86400 { give back git_plural(d / 3600, "hour") + " ago" }
+    if d < 86400 * 30 { give back git_plural(d / 86400, "day") + " ago" }
+    if d < 86400 * 365 { give back git_plural(d / (86400 * 30), "month") + " ago" }
+    give back git_plural(d / (86400 * 365), "year") + " ago"
+}
+
+task git_plural(n: int, what: word) -> word {
+    if n == 1 { give back "1 " + what }
+    give back word_from_int(n) + " " + what + "s"
+}
+
+-- ── log ─────────────────────────────────────────────────────────────────
+
+-- The repository's history as a graph (path ""), or one file's history
+-- (following renames).
+task git_log(path: word, most: int) -> void {
+    pilot mut rel = ""
+    if path != "" {
+        rel = git_rel(path)
+        if rel == "" { give back }
+    }
+    pilot mut args: List<word> = ["log", "-n", word_from_int(most), "--format=<<%H>>%h  %s  (%an, %ar)%d"]
+    if rel == "" { args.push("--graph") } else {
+        args.push("--follow")
+        args.push("--")
+        args.push(rel)
+    }
+    git_queue(GK_LOG, rel, args, "", false)
+}
+
+task git_took_log(rel: word, out: word) -> void {
+    glog_hash.clear()
+    glog_text.clear()
+    glog_for[0] = rel
+    pilot lines = out.split("\n")
+    for each i in 0..lines.length() {
+        pilot l: word = lines[i]
+        if l != "" {
+            pilot a = hq_find(l, "<<")
+            pilot b = hq_find(l, ">>")
+            if a >= 0 and b > a {
+                glog_hash.push(l.substring(a + 2, b - a - 2))
+                glog_text.push(l.substring(0, a) + l.substring(b + 2, l.length() - b - 2))
+            } else {
+                glog_hash.push("")
+                glog_text.push(l)
+            }
+        }
+    }
+}
+
+task git_log_rows() -> int { give back glog_hash.length() }
+task git_log_row_hash(i: int) -> word { give back glog_hash[i] }
+task git_log_row_text(i: int) -> word { give back glog_text[i] }
+task git_log_for() -> word { give back glog_for[0] }
+
+-- ── a file at a commit ──────────────────────────────────────────────────
+
+-- Reads rel at rev ("HEAD", a hash, or "" for the staged text) into the
+-- show slot; tag says what the window asked it for.
+task git_show(rev: word, rel: word, tag: word) -> void {
+    pilot mut args: List<word> = ["show", rev + ":" + rel]
+    git_queue(GK_SHOW, tag, args, "", false)
+}
+
+task git_shown_tag() -> word { give back gsh[0] }
+task git_shown_text() -> word { give back gsh[1] }
+task git_shown_ok() -> bool { give back gsh_ok[0] == 1 }
+
+-- ── staging one hunk ────────────────────────────────────────────────────
+
+-- Stages one hunk: base lines a0..a0+alen of the staged text become the
+-- editor's lines b0..b0+blen. The patch has no context lines, so it
+-- applies with --unidiff-zero. base_nl / cur_nl: the text ends with a
+-- newline (a last line without one gets git's "No newline" mark).
+task git_stage_hunk(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool) -> void {
+    pilot patch = git_hunk_patch(rel, base, cur, a0, alen, b0, blen, base_nl, cur_nl)
+    pilot mut args: List<word> = ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"]
+    git_run_input(args, "stage hunk", patch)
+}
+
+task git_hunk_patch(rel: word, base: List<word>, cur: List<word>, a0: int, alen: int, b0: int, blen: int, base_nl: bool, cur_nl: bool) -> word {
+    pilot mut parts: List<word> = []
+    parts.push("diff --git a/" + rel + " b/" + rel)
+    parts.push("--- a/" + rel)
+    parts.push("+++ b/" + rel)
+    -- a zero-length range names the line before it (0 at the very top);
+    -- only this hunk applies, so the new side starts where the old did
+    pilot mut astart = a0 + 1
+    if alen == 0 { astart = a0 }
+    pilot mut bstart = a0 + 1
+    if blen == 0 { bstart = a0 }
+    parts.push("@@ -" + word_from_int(astart) + "," + word_from_int(alen) + " +" + word_from_int(bstart) + "," + word_from_int(blen) + " @@")
+    for each i in a0..(a0 + alen) {
+        parts.push("-" + base[i])
+        if i == base.length() - 1 and not base_nl { parts.push("\\ No newline at end of file") }
+    }
+    for each i in b0..(b0 + blen) {
+        parts.push("+" + cur[i])
+        if i == cur.length() - 1 and not cur_nl { parts.push("\\ No newline at end of file") }
+    }
+    give back parts.join("\n") + "\n"
+}
