@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at}
+use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts}
 
 task hunks_text(h: List<int>) -> word {
     pilot mut parts: List<word> = []
@@ -152,10 +152,20 @@ task t4() -> void {
     test_assert("fast (" + word_from_int(ms) + " ms)", ms < 2000)
 }
 
+-- conflict blocks, with and without a base section; broken ones skipped
+task t5() -> void {
+    pilot a = dl_lines("x\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> b\ny\n<<<<<<< HEAD\nm\n||||||| base\nb\n=======\nt\n>>>>>>> b\n")
+    test_assert_word("two blocks", "1,-1,3,5,7,9,11,13", word_marks(dl_conflicts(a)))
+    pilot broken = dl_lines("<<<<<<< a\nno end\n=======\n<<<<<<< b\nx\n=======\ny\n>>>>>>> c")
+    test_assert_word("an unclosed block is skipped", "3,-1,5,7", word_marks(dl_conflicts(broken)))
+    test_assert_int("no separator, no block", 0, dl_conflicts(dl_lines("<<<<<<< a\nx\n>>>>>>> b")).length())
+}
+
 task main() -> void {
     t1()
     t2()
     t3()
     t4()
+    t5()
     say "diff tests passed"
 }
