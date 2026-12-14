@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span}
+use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_name_ok, radar_block_of}
 
 task sample() -> word {
     pilot lb = char_to_word(123)
@@ -86,9 +86,41 @@ task t4() -> void {
     test_assert_word("closure param with arrow", "g: (int) -> int", span_of("task ap(g: (int) -> int, x: int)", 0))
 }
 
+task occ(text: word, name: word, dotted: bool) -> word {
+    pilot o = radar_occurrences(text, name, dotted)
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < o.length() {
+        parts.push(word_from_int(o[i]) + ":" + word_from_int(o[i + 1]))
+        i += 2
+    }
+    give back parts.join(" ")
+}
+
+-- rename: whole names only, not in comments or string text
+task t5() -> void {
+    pilot text = "use self::util::\{add\}\ntask add(a: int) -> int \{\n    -- add more\n    say \"add \{add}\"\n    give back adder + add(a) + x.add\n\}"
+    test_assert_word("occurrences", "0:17 1:5 3:14 4:22", occ(text, "add", false))
+    test_assert_word("dotted counts for methods", "0:17 1:5 3:14 4:22 4:33", occ(text, "add", true))
+    test_assert_word("escaped quote stays in the string", "0:13", occ("say \"\\\" a\" + a", "a", false))
+    test_assert_word("nothing for no name", "", occ(text, "", false))
+    test_assert("plain name ok", radar_name_ok("add_two"))
+    test_assert("keyword refused", not radar_name_ok("pilot"))
+    test_assert("reserved word refused", not radar_name_ok("got"))
+    test_assert("digit first refused", not radar_name_ok("2x"))
+    test_assert("dash refused", not radar_name_ok("a-b"))
+    pilot src = "-- doc\ntask a() -> void \{\n    pilot x = 1\n\}\n\ntask b() -> void \{\n    pilot x = 2\n\}\n"
+    pilot blk = radar_block_of(src, 2)
+    test_assert_int("block starts at its task", 1, blk[0])
+    test_assert_int("block ends before the next", 5, blk[1])
+    pilot blk2 = radar_block_of(src, 7)
+    test_assert_int("second block", 5, blk2[0])
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
+    t5()
 }
