@@ -2208,6 +2208,12 @@ task diff_open() -> bool { give back df[0] > 0 }
 -- / right text); other sides are read from git (rev "" is the staged text,
 -- "HEAD", or a commit). A side git doesn't have (a new file) is empty.
 task diff_start(title: word, left_label: word, right_label: word, path: word, rel: word, left_rev: word, left_text: word, right_rev: word, right_text: word) -> void {
+    diff_start_from(title, left_label, right_label, path, rel, rel, left_rev, left_text, right_rev, right_text)
+}
+
+-- diff_start with the left side read under its own name (left_rel), for a
+-- renamed file.
+task diff_start_from(title: word, left_label: word, right_label: word, path: word, left_rel: word, rel: word, left_rev: word, left_text: word, right_rev: word, right_text: word) -> void {
     df[4] = df[4] + 1
     df[2] = 0
     df[1] = 2
@@ -2229,7 +2235,7 @@ task diff_start(title: word, left_label: word, right_label: word, path: word, re
     df_hrow.clear()
     pk[0] = 0
     pilot tok = word_from_int(df[4])
-    if left_rev == "-" { diff_side(0, left_text) } else { git_show(left_rev, rel, "dfL" + tok) }
+    if left_rev == "-" { diff_side(0, left_text) } else { git_show(left_rev, left_rel, "dfL" + tok) }
     if right_rev == "-" { diff_side(1, right_text) } else { git_show(right_rev, rel, "dfR" + tok) }
     ap[12] = 0
     sumi_redraw()
@@ -2527,7 +2533,11 @@ task diff_entry(e: int, staged: bool) -> void {
     if staged {
         pilot mut from = "HEAD"
         if git_unborn() { from = "-" }
-        diff_start(name + "  (HEAD vs staged)", "HEAD", "staged", path, rel, from, "", "", "")
+        -- a staged rename or copy: HEAD has the file under its old name
+        pilot mut from_rel = rel
+        pilot xy = git_entry_xy(e)
+        if (xy.starts_with("R") or xy.starts_with("C")) and git_entry_orig(e) != "" { from_rel = git_entry_orig(e) }
+        diff_start_from(name + "  (HEAD vs staged)", "HEAD", "staged", path, from_rel, rel, from, "", "", "")
         give back
     }
     pilot cur = file_now(path)
