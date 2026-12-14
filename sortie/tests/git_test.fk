@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_base_fresh, git_refresh, git_stage, git_init, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_tag_req, git_tag_rel, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_base_fresh, git_refresh, git_stage, git_init, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_log_row_path, git_log_row_old, git_tag_req, git_tag_rel, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
 -- the fixture repository, not one the test runner was started in: none
@@ -184,6 +184,17 @@ task t3() -> void {
     git_log(root + "/c.fk", 10, 2)
     git_wait()
     test_assert_int("c's history: one commit", 1, git_log_rows())
+    test_assert_word("c's name in it", "c.fk", git_log_row_path(0))
+    -- a renamed file: each row has the names its commit and parent used
+    fs::write(root + "/h1.fk", "h\ni\nj\nk\n")
+    test_assert_int("commit h1", 0, sh("git add h1.fk && git commit -q -m h1 && git mv h1.fk h2.fk && git commit -q -m h2", root))
+    git_log(root + "/h2.fk", 10, 3)
+    git_wait()
+    test_assert_int("both commits, across the rename", 2, git_log_rows())
+    test_assert_word("rename: new name", "h2.fk", git_log_row_path(0))
+    test_assert_word("rename: name in the parent", "h1.fk", git_log_row_old(0))
+    test_assert_word("before it: old name", "h1.fk", git_log_row_path(1))
+    test_assert_word("added: same name", "h1.fk", git_log_row_old(1))
 
     -- stage only the first hunk of a.fk
     pilot base = dl_lines(git_base_text(rel))

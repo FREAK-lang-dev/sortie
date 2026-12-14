@@ -115,6 +115,10 @@ pilot mut gbc_summary: List<word> = []
 pilot mut glog_hash: List<word> = []
 pilot mut glog_text: List<word> = []
 pilot mut glog_for: List<word> = [""]
+-- a file's log: its name in each commit and in that commit's parent (they
+-- differ where the commit renamed it; "" when git didn't say)
+pilot mut glog_path: List<word> = []
+pilot mut glog_old: List<word> = []
 
 -- the last GK_SHOW: tag, text, ok
 pilot mut gsh: List<word> = ["", ""]
@@ -180,6 +184,8 @@ task git_open(folder: word, canon_folder: word) -> void {
     git_forget_blame()
     glog_hash.clear()
     glog_text.clear()
+    glog_path.clear()
+    glog_old.clear()
     glog_for[0] = ""
     ge_kind.clear()
     ge_tag.clear()
@@ -1378,6 +1384,8 @@ task git_log(path: word, most: int, req: int) -> void {
     pilot mut args: List<word> = ["log", "-n", word_from_int(most), "--format=<<%H>>%h  %s  (%an, %ar)%d"]
     if rel == "" { args.push("--graph") } else {
         args.push("--follow")
+        -- each commit's own name for the file (it follows renames)
+        args.push("--name-status")
         args.push("--")
         args.push(rel)
     }
@@ -1387,11 +1395,19 @@ task git_log(path: word, most: int, req: int) -> void {
 task git_took_log(rel: word, out: word) -> void {
     glog_hash.clear()
     glog_text.clear()
+    glog_path.clear()
+    glog_old.clear()
     glog_for[0] = rel
     pilot lines = out.split("\n")
     for each i in 0..lines.length() {
         pilot l: word = lines[i]
-        if l != "" {
+        if rel != "" and not l.starts_with("<<") {
+            -- a file log's name-status line for the row above it: "M\tpath"
+            -- or "R100\told\tnew" (renames and copies)
+            if l != "" and glog_path.length() > 0 { git_took_log_names(l) }
+        } else if l != "" {
+            glog_path.push("")
+            glog_old.push("")
             pilot a = hq_find(l, "<<")
             pilot b = hq_find(l, ">>")
             if a >= 0 and b > a {
@@ -1405,7 +1421,26 @@ task git_took_log(rel: word, out: word) -> void {
     }
 }
 
+-- The name-status line l of the last log row: names in the commit and
+-- in its parent.
+task git_took_log_names(l: word) -> void {
+    pilot parts = l.split("\t")
+    if parts.length() < 2 { give back }
+    pilot last = glog_path.length() - 1
+    pilot kind: word = parts[0]
+    if (kind.starts_with("R") or kind.starts_with("C")) and parts.length() >= 3 {
+        glog_old[last] = git_unquote(parts[1])
+        glog_path[last] = git_unquote(parts[2])
+    } else {
+        glog_path[last] = git_unquote(parts[1])
+        glog_old[last] = glog_path[last]
+    }
+}
+
 task git_log_rows() -> int { give back glog_hash.length() }
+-- row i's file name in its commit / in the commit's parent ("" unknown)
+task git_log_row_path(i: int) -> word { give back glog_path[i] }
+task git_log_row_old(i: int) -> word { give back glog_old[i] }
 task git_log_row_hash(i: int) -> word { give back glog_hash[i] }
 task git_log_row_text(i: int) -> word { give back glog_text[i] }
 task git_log_for() -> word { give back glog_for[0] }
