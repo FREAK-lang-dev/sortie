@@ -6241,6 +6241,24 @@ task rename_symbol_apply(to: word) -> void {
         status(to + " is already defined in " + tree_base(radar_path(clash)) + ":" + word_from_int(radar_line(clash) + 1) + ".")
         give back
     }
+    -- a local: the new name mustn't be one the task already uses (its own
+    -- local, or a task or global it calls), or the renamed spots would
+    -- mean that instead
+    if rn_i[2] >= 0 and ap[1] >= 0 and tb_id[ap[1]] == rn_i[0] {
+        pilot used = radar_occurrences(sh_text(), to, false)
+        pilot mut u = 0
+        repeat while u < used.length() {
+            if used[u] >= rn_i[1] and used[u] < rn_i[2] {
+                status(to + " is already used in this task (line " + word_from_int(used[u] + 1) + ").")
+                give back
+            }
+            u += 2
+        }
+        if clash >= 0 and radar_path(clash) != "" and radar_kind(clash) != 6 and radar_kind(clash) != 7 {
+            status(to + " is defined in " + tree_base(radar_path(clash)) + ":" + word_from_int(radar_line(clash) + 1) + "; renaming the local to it would hide that.")
+            give back
+        }
+    }
     pl_close()
     -- reload clean open files that changed on disk first
     ap[67] = 0
