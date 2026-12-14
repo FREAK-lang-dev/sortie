@@ -9,7 +9,7 @@ use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_
 use self::iro::{iro_tokens, iro_brackets}
 use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
-use self::radar::{radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
@@ -3655,6 +3655,11 @@ task key_global(key: int) -> bool {
         if ap[1] >= 0 { next_change(not s) }
         give back true
     }
+    if key == K_ESCAPE and ap[12] == 0 and ap[35] == 0 and ap[38] == 0 and sig_hide() { give back true }
+    if c and s and key == 39 and editor_has_focus() {
+        sig_show()
+        give back true
+    }
     if key == K_ESCAPE and pk[0] == 1 and ap[12] == 0 and ap[35] == 0 and ap[38] == 0 {
         pk[0] = 0
         give back true
@@ -6130,6 +6135,129 @@ task wrap_text(text: word, width: int, max_lines: int) -> List<word> {
 
 -- The hover card: the definition and docs of the name under a still mouse,
 -- and the problem on that line if there is one.
+-- ── signature help ──────────────────────────────────────────────────────
+
+-- [tab id, line, col] of the call whose signature Esc hid (until the
+-- cursor leaves it), then [shown]
+pilot mut sg: List<int> = [0 - 1, 0 - 1, 0 - 1, 0]
+-- lines above the cursor's that signature help looks back over for the
+-- call's "(" (arguments spread over lines)
+fixed pilot SIG_LOOK_BACK = 6
+
+-- The call the cursor is in: [definition, parameter, line, col of its "("],
+-- or [] when it isn't in a call radar has a signature for.
+task sig_call() -> List<int> {
+    pilot mut none: List<int> = []
+    if ap[1] < 0 or not tab_is_freak() { give back none }
+    pilot l = sh_cursor_line()
+    pilot mut first = l - SIG_LOOK_BACK
+    if first < 0 { first = 0 }
+    pilot mut parts: List<word> = []
+    pilot mut starts: List<int> = []
+    pilot mut at = 0
+    for each i in first..l {
+        starts.push(at)
+        pilot t = sh_line(i)
+        parts.push(t)
+        at = at + t.length() + 1
+    }
+    starts.push(at)
+    parts.push(sh_line(l).substring(0, sh_cursor_col()))
+    pilot text = parts.join("\n")
+    pilot mut arg: List<int> = []
+    pilot paren = radar_call_paren(text, arg)
+    if paren < 0 { give back none }
+    pilot name = radar_call_name(text, paren)
+    if name == "" { give back none }
+    pilot d = radar_find(name, tb_canon[ap[1]])
+    if d < 0 or (radar_kind(d) != 1 and radar_kind(d) != 6) { give back none }
+    -- which line the "(" is on
+    pilot mut k = starts.length() - 1
+    repeat while k > 0 and starts[k] > paren { k -= 1 }
+    give back [d, arg[0], first + k, paren - starts[k]]
+}
+
+-- Esc hides the signature until the cursor leaves that call.
+task sig_hide() -> bool {
+    if sg[3] == 0 { give back false }
+    pilot c = sig_call()
+    if c.length() == 0 { give back false }
+    sg[0] = tb_id[ap[1]]
+    sg[1] = c[2]
+    sg[2] = c[3]
+    sg[3] = 0
+    give back true
+}
+
+-- Ctrl+Shift+Space: shows it again.
+task sig_show() -> void {
+    sg[0] = 0 - 1
+    if sig_call().length() == 0 { status("The cursor isn't in a call Sortie knows.") }
+}
+
+-- The signature of the call being typed, above the cursor line, with the
+-- parameter the cursor is on picked out.
+task paint_signature() -> void {
+    sg[3] = 0
+    if not editor_has_focus() or df[0] > 0 or ap[35] > 0 or ap[19] == 1 { give back }
+    pilot c = sig_call()
+    if c.length() == 0 { give back }
+    if sg[0] == tb_id[ap[1]] and sg[1] == c[2] and sg[2] == c[3] { give back }
+    sg[0] = 0 - 1
+    pilot d = c[0]
+    pilot sig = radar_sig(d)
+    pilot span = radar_param_span(sig, c[1])
+    pilot mut rows: List<word> = []
+    pilot doc = radar_doc(d)
+    if doc != "" and radar_kind(d) != 6 {
+        pilot wrapped = wrap_text(doc, 78, 2)
+        for each k in 0..wrapped.length() { rows.push(wrapped[k]) }
+    }
+    pilot cw = cell_w()
+    pilot l = sh_cursor_line()
+    pilot mut w = sumi_text_width(sig, FS, MONO)
+    for each i in 0..rows.length() {
+        pilot rw = sumi_text_width(rows[i], 12, 0)
+        if rw > w { w = rw }
+    }
+    w = w + 24
+    if w > ap[24] - 16 { w = ap[24] - 16 }
+    pilot h = 26 + rows.length() * 18
+    -- start under the call's name when it is on the cursor's line
+    pilot mut col = sh_cursor_col()
+    if c[2] == l { col = c[3] - radar_name(d).length() }
+    if col < 0 { col = 0 }
+    pilot mut x = text_x() - ap[5] + sh_cells(sh_line(l), col) * cw - 8
+    pilot mut y = ed_y() + fold_row_of(l) * LH - ap[4] - h - 2
+    if y < ed_y() {
+        -- no room above: below, unless the completion list is there
+        if ap[38] == 1 { give back }
+        y = ed_y() + (fold_row_of(l) + 1) * LH - ap[4] + 2
+    }
+    if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
+    if x < ed_x() { x = ed_x() }
+    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
+    sumi_clip(x, y, w, h)
+    pilot ty = y + 18
+    if span[0] < 0 {
+        sumi_text_snapped(x + 12, ty, sig, FS, MONO, C_TEXT, 255)
+    } else {
+        pilot before = sig.substring(0, span[0])
+        pilot mid = sig.substring(span[0], span[1])
+        pilot after = sig.substring(span[0] + span[1], sig.length() - span[0] - span[1])
+        pilot bw = sumi_text_width(before, FS, MONO)
+        pilot mw = sumi_text_width(mid, FS, MONO)
+        sumi_text_snapped(x + 12, ty, before, FS, MONO, C_DIM, 255)
+        sumi_rect(x + 12 + bw - 2, ty - 14, mw + 4, 19, 3, C_MATCH, 255)
+        sumi_text_snapped(x + 12 + bw, ty, mid, FS, MONO, C_ACCENT, 255)
+        sumi_text_snapped(x + 12 + bw + mw, ty, after, FS, MONO, C_DIM, 255)
+    }
+    for each i in 0..rows.length() { sumi_text_snapped(x + 12, ty + 20 + i * 18, rows[i], 12, 0, C_DIM, 255) }
+    sumi_unclip()
+    sg[3] = 1
+}
+
 task paint_hover() -> void {
     if ap[1] < 0 or ap[35] > 0 or ap[38] == 1 or ap[19] == 1 { give back }
     if now() - ap[40] < HOVER_MS { give back }
@@ -7701,6 +7829,7 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_editor()
     paint_peek()
     paint_panel()
+    paint_signature()
     paint_completion()
     paint_hover()
     paint_palette()
