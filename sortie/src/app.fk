@@ -2540,8 +2540,19 @@ task diff_entry(e: int, staged: bool) -> void {
         diff_start_from(name + "  (HEAD vs staged)", "HEAD", "staged", path, from_rel, rel, from, "", "", "")
         give back
     }
-    pilot cur = file_now(path)
+    -- the list shows the files on disk, so this compares the disk's text
+    -- (Git > Open Changes compares the editor's unsaved text instead)
+    pilot cur = disk_text(path)
     diff_start(name + "  (staged vs working tree)", "staged", "working tree", path, rel, "", "", "-", cur)
+}
+
+-- A file's text on disk ("" if it can't be read, as for a deleted file).
+task disk_text(path: word) -> word {
+    pilot r = fs::read_ticket(path)
+    pilot mut text = ""
+    if fs::result_ok(r) { text = fs::result_word(r) }
+    fs::result_release(r)
+    give back text
 }
 
 -- A file's text as Sortie shows it: the open tab's, else the disk's ("" if
