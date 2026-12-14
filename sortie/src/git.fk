@@ -45,7 +45,8 @@ fixed pilot GT_LOG_KEEP = 2000
 --  was, why the root check failed, why the last status refresh failed
 --  ("" when it worked: the file list is current)]
 pilot mut gt_s: List<word> = ["", "", "", "", "", "", "", "", "", ""]
--- [0 repo (0 unknown, 1 yes, 2 no, 3 git missing), 1 ahead, 2 behind,
+-- [0 repo (0 unknown, 1 yes, 2 no, 3 git missing, 4 the check timed out
+--  and is tried again), 1 ahead, 2 behind,
 --  3 status runs done (changes when the file list may have changed),
 --  4 last status start ms, 5 a user command is queued or running,
 --  6 the last user command's exit code, 7 user commands done,
@@ -396,11 +397,20 @@ task git_poll() -> bool {
 
 -- Runs status now and then while the folder is a repository.
 task git_tick() -> void {
+    if gt_i[0] == 4 {
+        if gj[0] == 1 or gq_kind.length() > 0 or gt_now() - gt_i[4] < GT_ROOT_RETRY_MS { give back }
+        gt_i[4] = gt_now()
+        git_queue2(GK_ROOT, "", "rev-parse", "--show-toplevel")
+        give back
+    }
     if gt_i[0] != 1 { give back }
     if gt_now() - gt_i[4] < GT_STATUS_MS { give back }
     if gj[0] == 1 or gq_kind.length() > 0 { give back }
     git_refresh()
 }
+
+-- How long after a timed-out repository check it is tried again.
+fixed pilot GT_ROOT_RETRY_MS = 5000
 
 task git_refresh() -> void {
     if gt_i[0] != 1 { give back }
@@ -485,7 +495,14 @@ task git_finish() -> void {
     gj[0] = 0
     gj[3] = 0
     gj[4] = 0
-    if kind == GK_ROOT { git_took_root(out, errs, code) }
+    if kind == GK_ROOT {
+        -- a probe that ran out of time says nothing about the folder: it
+        -- is asked again (git_tick) instead of being called no repository
+        if why == "stopped" and code != 0 {
+            gt_i[0] = 4
+            gt_i[4] = gt_now()
+        } else { git_took_root(out, errs, code) }
+    }
     else if kind == GK_STATUS {
         if code == 0 {
             gt_s[9] = ""
