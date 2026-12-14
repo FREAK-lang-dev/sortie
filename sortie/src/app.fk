@@ -1583,6 +1583,15 @@ task git_follow_folder() -> void {
     if tree_root() == ap_w[18] { give back }
     ap_w[18] = tree_root()
     if tree_root() == "" { git_open("", "") } else { git_open(tree_root(), canon(tree_root())) }
+    -- nothing from the old repository carries over: its staged text (whose
+    -- generation numbers start again), an open change, a comparison still
+    -- waiting on jobs that git_open just dropped
+    cm_clear()
+    cm_rel[0] = ""
+    cm_rel[1] = ""
+    cm_base.clear()
+    pk[0] = 0
+    if df[0] > 0 and df[1] != 0 { diff_close() }
 }
 
 -- Acts on git jobs that ended: a command the user asked for says how it
