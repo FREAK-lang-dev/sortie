@@ -1593,6 +1593,8 @@ task git_follow_folder() -> void {
     cm_base.clear()
     pk[0] = 0
     if df[0] > 0 and df[1] != 0 { diff_close() }
+    -- blame asks again in the new repository (the toggle stays as it was)
+    blame_forget()
 }
 
 -- Acts on git jobs that ended: a command the user asked for says how it
@@ -2076,6 +2078,15 @@ task paint_conflict_actions(k: int, x: int, y: int) -> void {
 
 -- ── line blame, history, log ───────────────────────────────────────────
 
+-- Forgets what blame asked for and got, so the next tick asks again.
+task blame_forget() -> void {
+    lb[1] = 0 - 1
+    lb[2] = 0 - 1
+    lb[4] = 0 - 1
+    lb[5] = 0 - 1
+    lb[7] = 0
+}
+
 -- line blame: [on, tab id asked for, edit count asked at, ms asked, tab id
 -- of the result, edit count of the result, newest request number, no
 -- retry before this ms (after a failure)]
@@ -2119,9 +2130,7 @@ task blame_took(code: int, tag: word) -> void {
 
 task toggle_blame() -> void {
     lb[0] = 1 - lb[0]
-    lb[4] = 0 - 1
-    lb[1] = 0 - 1
-    lb[7] = 0
+    blame_forget()
     if lb[0] == 1 { status("Line blame on: who last changed the cursor's line shows at its end.") }
     else { status("Line blame off.") }
 }
