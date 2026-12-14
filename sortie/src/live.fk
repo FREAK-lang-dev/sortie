@@ -271,7 +271,7 @@ task lv_is_module(toml: word, rel: word) -> bool {
     pilot want = rel.replace("\\", "/")
     for each i in 0..lines.length() {
         pilot line = lines[i].trim()
-        if line.starts_with("[") { in_modules = line == "[modules]" }
+        if line.starts_with("[") { in_modules = lv_toml_table(line) == "[modules]" }
         else if in_modules and not line.starts_with("#") {
             pilot eq = hq_find(line, "=")
             if eq > 0 {
@@ -283,6 +283,13 @@ task lv_is_module(toml: word, rel: word) -> bool {
         }
     }
     give back false
+}
+
+-- A TOML table header without a trailing # comment: "[modules]".
+task lv_toml_table(line: word) -> word {
+    pilot hash = hq_find(line, "#")
+    if hash < 0 { give back line.trim() }
+    give back line.substring(0, hash).trim()
 }
 
 -- A TOML value as text: a quoted string up to its closing quote (a # in

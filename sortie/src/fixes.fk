@@ -4,7 +4,7 @@
 -- on the cursor's line.
 
 use self::hq::{hq_find}
-use self::live::{lv_toml_value}
+use self::live::{lv_toml_value, lv_toml_table}
 
 pilot mut fx_label: List<word> = []
 -- edits: the fix they belong to, line, byte col, bytes replaced
@@ -269,7 +269,7 @@ task fx_module_key(toml: word, rel: word) -> word {
     pilot mut in_modules = false
     for each i in 0..lines.length() {
         pilot line = lines[i].trim()
-        if line.starts_with("[") { in_modules = line == "[modules]" }
+        if line.starts_with("[") { in_modules = lv_toml_table(line) == "[modules]" }
         else if in_modules and not line.starts_with("#") {
             pilot eq = hq_find(line, "=")
             if eq > 0 {

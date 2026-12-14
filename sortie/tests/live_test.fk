@@ -40,6 +40,8 @@ task t2() -> void {
     test_assert("a trailing comment", lv_is_module("[modules]\nnet = \"src/net.fk\" # the network\n", "src/net.fk"))
     test_assert("a # inside the quotes is the path's", lv_is_module("[modules]\nab = \"src/a#b.fk\"\n", "src/a#b.fk"))
     test_assert("a comment after a bare value", lv_is_module("[modules]\nnet = src/net.fk # bare\n", "src/net.fk"))
+    test_assert("a comment after the table header", lv_is_module("[modules]  # the libraries\nnet = \"src/net.fk\"\n", "src/net.fk"))
+    test_assert("another table after it", not lv_is_module("[modules] # m\n[project] # p\nnet = \"src/net.fk\"\n", "src/net.fk"))
     test_assert("a commented-out line", not lv_is_module("[modules]\n# net = \"src/net.fk\"\n", "src/net.fk"))
 }
 
