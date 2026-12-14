@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_stage, git_stage_then_commit, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE}
 use self::diff::{dl_diff, dl_lines}
 
 -- runs a shell line in a folder and waits; gives back the exit code
@@ -315,6 +315,41 @@ task t4() -> void {
     test_assert_word("folder", "/U", git_status_of(root + "/deep/er"))
 }
 
+-- a remote's branch: a local branch of the same name that tracks something
+-- else is left alone, and the new one is named after the remote
+task t6() -> void {
+    pilot up = temp("sortie-git-up-")
+    test_assert_int("upstream", 0, sh("git init -q -b main && echo a > a.fk && git add . && git commit -q -m a && git branch x", up))
+    pilot root = temp("sortie-git-down-")
+    test_assert_int("clone", 0, sh("git clone -q \"" + up + "\" . && git branch x", root))
+    git_open(root, root)
+    git_wait()
+    git_list_branches()
+    git_wait()
+    pilot mut at = 0 - 1
+    for each i in 0..git_branch_count() {
+        if git_branch_is_remote(i) and git_branch_name(i) == "origin/x" { at = i }
+    }
+    test_assert("origin/x listed", at >= 0)
+    git_switch_to(at)
+    git_wait()
+    test_assert_word("a new local branch", "origin-x", git_branch())
+    test_assert_word("tracking origin/x", "origin/x", sh_out("git rev-parse --abbrev-ref origin-x@\{upstream\}", root))
+    test_assert_word("x untouched", "", sh_out("git config branch.x.merge || true", root))
+    -- asked again: the branch made the first time is reused
+    git_switch("main")
+    git_wait()
+    git_list_branches()
+    git_wait()
+    for each i in 0..git_branch_count() {
+        if git_branch_is_remote(i) and git_branch_name(i) == "origin/x" { at = i }
+    }
+    git_switch_to(at)
+    git_wait()
+    test_assert_int("switched", 0, git_last_exit())
+    test_assert_word("same branch again", "origin-x", git_branch())
+}
+
 -- the patch text: context lines, CRLF ends, quoted names
 task t5() -> void {
     pilot mut a: List<word> = ["x"]
@@ -338,5 +373,6 @@ task main() -> void {
     t3()
     t4()
     t5()
+    t6()
     say "git tests passed"
 }

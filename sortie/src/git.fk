@@ -96,6 +96,8 @@ pilot mut gl_lines: List<word> = []
 
 pilot mut gbr_names: List<word> = []
 pilot mut gbr_remote: List<int> = []
+-- a local branch's upstream ("refs/remotes/origin/x", or "")
+pilot mut gbr_up: List<word> = []
 
 -- blame of gbl_rel[0], per line: commit index into gbc_*
 pilot mut gbl_rel: List<word> = [""]
@@ -1063,7 +1065,7 @@ task git_fetch() -> void {
 -- ── branches and stash ──────────────────────────────────────────────────
 
 task git_list_branches() -> void {
-    pilot mut args: List<word> = ["branch", "-a", "--format=%(refname)"]
+    pilot mut args: List<word> = ["branch", "-a", "--format=%(refname)%09%(upstream)"]
     git_queue(GK_BRANCHES, "", args, "", false)
 }
 
@@ -1072,15 +1074,25 @@ task git_list_branches() -> void {
 task git_took_branches(out: word) -> void {
     gbr_names.clear()
     gbr_remote.clear()
+    gbr_up.clear()
     pilot lines = out.split("\n")
     for each i in 0..lines.length() {
-        pilot l: word = lines[i].trim()
+        pilot full: word = lines[i].trim()
+        pilot tab = hq_find(full, "\t")
+        pilot mut l = full
+        pilot mut up = ""
+        if tab >= 0 {
+            l = full.substring(0, tab)
+            up = full.substring(tab + 1, full.length() - tab - 1)
+        }
         if l.starts_with("refs/heads/") {
             gbr_names.push(l.substring(11, l.length() - 11))
             gbr_remote.push(0)
+            gbr_up.push(up)
         } else if l.starts_with("refs/remotes/") and not l.ends_with("/HEAD") {
             gbr_names.push(l.substring(13, l.length() - 13))
             gbr_remote.push(1)
+            gbr_up.push("")
         }
     }
 }
@@ -1090,7 +1102,8 @@ task git_branch_name(i: int) -> word { give back gbr_names[i] }
 task git_branch_is_remote(i: int) -> bool { give back gbr_remote[i] == 1 }
 
 -- Switches to branch i of the list. A remote's branch ("origin/x") gets a
--- local x that tracks it, unless a local x exists already.
+-- local x that tracks it; a local x that tracks it already is reused. When
+-- the local x tracks something else, the new one is "origin-x" instead.
 task git_switch_to(i: int) -> void {
     pilot name: word = gbr_names[i]
     if gbr_remote[i] == 0 {
@@ -1099,14 +1112,35 @@ task git_switch_to(i: int) -> void {
     }
     pilot slash = hq_find(name, "/")
     pilot local = name.substring(slash + 1, name.length() - slash - 1)
-    for each j in 0..gbr_names.length() {
-        if gbr_remote[j] == 0 and gbr_names[j] == local {
-            git_switch(local)
-            give back
-        }
+    pilot want = "refs/remotes/" + name
+    pilot at = git_local_branch(local)
+    if at >= 0 and gbr_up[at] == want {
+        git_switch(local)
+        give back
     }
-    pilot mut args: List<word> = ["switch", "--track", name]
-    git_run(args, "switch")
+    if at < 0 {
+        pilot mut args: List<word> = ["switch", "--track", name]
+        git_run(args, "switch")
+        give back
+    }
+    -- local is taken by a branch with another upstream
+    pilot other = name.substring(0, slash) + "-" + local
+    pilot at2 = git_local_branch(other)
+    if at2 >= 0 and gbr_up[at2] == want {
+        git_switch(other)
+        give back
+    }
+    -- (git refuses, and says so, if other exists tracking something else)
+    pilot mut args2: List<word> = ["switch", "-c", other, "--track", name]
+    git_run(args2, "switch")
+}
+
+-- The list index of local branch name, or -1.
+task git_local_branch(name: word) -> int {
+    for each j in 0..gbr_names.length() {
+        if gbr_remote[j] == 0 and gbr_names[j] == name { give back j }
+    }
+    give back 0 - 1
 }
 
 task git_switch(name: word) -> void {
