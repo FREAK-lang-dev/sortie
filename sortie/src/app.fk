@@ -8313,9 +8313,9 @@ task ask_accept() -> void {
         discard_now()
     } else if kind == ASK_COMMIT_ALL {
         if not git_ready() or commit_all_key() != commit_all_asked[0] {
-            -- the changes moved on since the question: ask about these
-            status("The changes are different now; check them again.")
-            scm_commit()
+            -- the changes moved on since the question: nothing is staged
+            -- or committed on that answer (Commit asks again)
+            status("The changes are different now; nothing was committed. Check them and commit again.")
         } else {
             pilot mut all = scm_rels(2)
             pilot merge = scm_rels(3)
