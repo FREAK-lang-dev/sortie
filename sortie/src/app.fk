@@ -2436,12 +2436,13 @@ task diff_step(forward: bool) -> void {
 }
 
 -- Whether menu action act would change (or select in) the file hidden
--- under the diff view. Cut and Paste are fine while a sidebar field, the
--- command bar or an input line has focus: they act there.
+-- under the diff view. Paste is fine while a sidebar field, the command
+-- bar or an input line has focus: it lands there. The menu's Cut always
+-- acts on the editor (Ctrl+X in a field cuts the field), so it's off.
 task diff_read_only(act: word) -> bool {
     if df[0] == 0 { give back false }
-    if act == "cut" or act == "paste" { give back ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus() }
-    give back act == "undo" or act == "redo" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "rename_symbol" or act == "quick_fix"
+    if act == "paste" { give back ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus() }
+    give back act == "cut" or act == "undo" or act == "redo" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "rename_symbol" or act == "quick_fix"
 }
 
 -- Keys while the diff view shows: scrolling, Alt+F5 changes, Esc closes.
