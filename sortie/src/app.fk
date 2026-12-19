@@ -130,6 +130,9 @@ pilot mut ap_hist: List<word> = []
 -- (x0, x1, slot each; slot -1 the + button, -2 the kill button)
 pilot mut tm_open: List<int> = []
 pilot mut tm_typed: List<word> = ["", "", "", "", "", ""]
+-- a split terminal: [left slot, right slot] shown side by side while the
+-- terminal on show is one of them ([-1, -1] none)
+pilot mut tm_pair: List<int> = [0 - 1, 0 - 1]
 pilot mut tm_x: List<int> = []
 -- the window, kept between sortie_step calls
 pilot mut ap_cockpit: List<Cockpit> = []
@@ -5360,6 +5363,10 @@ task key_global(key: int) -> bool {
         open_scm()
         give back true
     }
+    if c and s and key == 32 {
+        do_action("split_terminal")
+        give back true
+    }
     if c and s and key == 22 and tab_is_markdown() and editor_has_focus() {
         toggle_preview()
         give back true
@@ -5526,6 +5533,32 @@ task out_color(line: word) -> int {
     give back C_TEXT
 }
 
+-- The first line shown of terminal slot: the panel's scroll for the one on
+-- show, the last lines for the other half of a split.
+task term_first_row(slot: int, rows: int) -> int {
+    if slot == ap[73] { give back ap[33] }
+    pilot mut first = hq_term_line_count(slot) - rows
+    if first < 0 { first = 0 }
+    give back first
+}
+
+-- One terminal's lines from `first` and its input row, in a pane w wide.
+task paint_term_pane(slot: int, x0: int, by: int, w: int, rows: int, first: int) -> void {
+    pilot mark = term_mark()
+    pilot mut i = first
+    repeat while i < hq_term_line_count(slot) and i < first + rows + 1 {
+        pilot line = hq_term_line(slot, i)
+        pilot y = by + (i - first) * OUT_LH
+        pilot mut color = C_TEXT
+        if line.starts_with(mark) { color = C_ACCENT }
+        else if line.starts_with("(") { color = C_DIM }
+        if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
+        if line != "" and slot == ap[73] { paint_link(line, x0 + 16, y) }
+        i += 1
+    }
+    paint_input_row(slot, x0, by + rows * OUT_LH + 2, w)
+}
+
 task paint_panel() -> void {
     if ap[30] != 1 { give back }
     settle_panel()
@@ -5566,21 +5599,24 @@ task paint_panel() -> void {
         }
         if hq_input_open() { paint_input_row(0, x0, by + rows * OUT_LH + 2, w) }
     } else if ap[32] == 2 {
-        pilot mut i = ap[33]
-        pilot mark = term_mark()
-        pilot ts = ap[73]
-        repeat while i < hq_term_line_count(ts) and i < ap[33] + rows + 1 {
-            pilot line = hq_term_line(ts, i)
-            pilot y = by + (i - ap[33]) * OUT_LH
-            pilot mut color = C_TEXT
-            if line.starts_with(mark) { color = C_ACCENT }
-            else if line.starts_with("(") { color = C_DIM }
-            if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
-            if line != "" { paint_link(line, x0 + 16, y) }
-            i += 1
-        }
+        pilot other = term_partner()
         if tm_open.length() == 0 { sumi_text_snapped(x0 + 16, by + 14, "No terminals open. The + above (or Terminal > New Terminal) opens one.", 12, 0, C_DIM, 255) }
-        else { paint_input_row(ts, x0, by + rows * OUT_LH + 2, w) }
+        else if other < 0 { paint_term_pane(ap[73], x0, by, w, rows, ap[33]) }
+        else {
+            -- the split keeps its left / right order whichever has focus
+            pilot half = w / 2
+            pilot left = tm_pair[0]
+            pilot right_slot = tm_pair[1]
+            sumi_unclip()
+            sumi_clip(x0, by, half - 1, h - PANEL_HEAD - 4)
+            paint_term_pane(left, x0, by, half - 1, rows, term_first_row(left, rows))
+            sumi_unclip()
+            sumi_clip(x0 + half, by, w - half, h - PANEL_HEAD - 4)
+            paint_term_pane(right_slot, x0 + half, by, w - half, rows, term_first_row(right_slot, rows))
+            sumi_unclip()
+            sumi_clip(x0, by, w, h - PANEL_HEAD - 4)
+            sumi_rect(x0 + half - 1, by - 4, 1, h - PANEL_HEAD, 0, C_BORDER, 255)
+        }
     } else {
         if n == 0 {
             sumi_text_snapped(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
@@ -5749,6 +5785,17 @@ task press_panel(x: int, y: int) -> void {
         give back
     }
     pilot by = y0 + PANEL_HEAD + 4
+    -- a click in the other half of a split moves focus there
+    if ap[32] == 2 and term_partner() >= 0 {
+        pilot half = (ap[24] - ed_x()) / 2
+        pilot mut want = tm_pair[0]
+        if x >= ed_x() + half { want = tm_pair[1] }
+        if want != ap[73] {
+            term_show(want)
+            ap[12] = 4
+            give back
+        }
+    }
     if ap[32] != 1 and y >= by and y < by + panel_rows() * OUT_LH {
         pilot row = (y - by) / OUT_LH + ap[33]
         if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0) { give back }
@@ -5892,6 +5939,7 @@ task term_new(cwd: word) -> void {
 task term_kill() -> void {
     if tm_open.length() == 0 { give back }
     pilot slot = ap[73]
+    if slot == tm_pair[0] or slot == tm_pair[1] { term_unsplit() }
     hq_term_stop(slot)
     hq_term_clear(slot)
     pilot mut at = 0
@@ -5927,6 +5975,38 @@ task term_step(step: int) -> void {
     term_show(tm_open[(at + step + n) % n])
 }
 
+-- The split's other terminal when the one on show is half of a split,
+-- else -1.
+task term_partner() -> int {
+    if tm_pair[0] < 0 or not tm_has(tm_pair[0]) or not tm_has(tm_pair[1]) { give back 0 - 1 }
+    if ap[73] == tm_pair[0] { give back tm_pair[1] }
+    if ap[73] == tm_pair[1] { give back tm_pair[0] }
+    give back 0 - 1
+}
+
+-- Terminal > Split Terminal (Ctrl+Shift+5): a new shell beside the one on
+-- show; a second split replaces the first.
+task term_split() -> void {
+    if tm_open.length() == 0 {
+        term_new("")
+        give back
+    }
+    pilot left = ap[73]
+    pilot before = tm_open.length()
+    term_new("")
+    if tm_open.length() == before { give back }
+    tm_pair[0] = left
+    tm_pair[1] = ap[73]
+    sumi_redraw()
+}
+
+-- Terminal > Unsplit: the two terminals go back to plain tabs.
+task term_unsplit() -> void {
+    tm_pair[0] = 0 - 1
+    tm_pair[1] = 0 - 1
+    sumi_redraw()
+}
+
 -- Terminal tabs in the panel header between x and right: "1 bash" per
 -- shell, then + (new) and the kill button.
 task paint_term_tabs(x: int, y0: int, right: int) -> void {
@@ -5937,7 +6017,8 @@ task paint_term_tabs(x: int, y0: int, right: int) -> void {
         pilot mut name = "shell"
         if hq_label_of(slot) != "" { name = tree_base(hq_label_of(slot)) }
         if name.ends_with(".exe") { name = name.substring(0, name.length() - 4) }
-        pilot label = word_from_int(i + 1) + " " + name
+        pilot mut label = word_from_int(i + 1) + " " + name
+        if slot == tm_pair[1] and tm_has(tm_pair[0]) { label = label + "  |" }
         pilot tw = sumi_text_width(label, 12, 0) + 16
         if tx + tw + 60 > right { break }
         pilot on = slot == ap[73]
@@ -6114,7 +6195,10 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
     if slot >= 2 { sign = term_mark().trim() }
     sumi_text_snapped(x0 + 4, y + 14, sign, FS, MONO, mark, 255)
     pilot tx = x0 + 16
-    if ap_w[at] == "" {
+    -- the other half of a split keeps its typed line in tm_typed
+    pilot mut typed: word = ap_w[at]
+    if slot >= 2 and slot != ap[73] { typed = tm_typed[slot] }
+    if typed == "" {
         pilot mut hint = "Click here to type input for the program"
         if focused { hint = "Input for the program: Enter sends, Ctrl+D ends input, Esc goes back to the editor" }
         if slot >= 2 {
@@ -6126,9 +6210,9 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
         if focused { sumi_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
         give back
     }
-    sumi_text_snapped(tx, y + 14, ap_w[at], FS, MONO, C_TEXT, 255)
+    sumi_text_snapped(tx, y + 14, typed, FS, MONO, C_TEXT, 255)
     if focused {
-        pilot cx = tx + sumi_text_width(ap_w[at], FS, MONO)
+        pilot cx = tx + sumi_text_width(typed, FS, MONO)
         sumi_rect(cx + 1, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255)
     }
 }
@@ -8683,7 +8767,7 @@ task menu_items(m: int) -> List<word> {
         give back ["run|Run (" + run_label() + ")|F5", "stop|Stop|Shift+F5", "-", "pick_run|Select Run Configuration...|", "edit_runs|Edit Run Configurations|", "-", "run_task|Run Task...|", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T", "test_file|Run This Test File|", "testing|Show Testing|"]
     }
     if m == 6 {
-        give back ["terminal|Show Terminal|Ctrl+Shift+J", "new_terminal|New Terminal|", "-", "next_terminal|Next Terminal|Alt+Right", "prev_terminal|Previous Terminal|Alt+Left", "-", "stop_terminal|Stop Shell|Ctrl+C", "kill_terminal|Kill Terminal|"]
+        give back ["terminal|Show Terminal|Ctrl+Shift+J", "new_terminal|New Terminal|", "-", "next_terminal|Next Terminal|Alt+Right", "prev_terminal|Previous Terminal|Alt+Left", "-", "stop_terminal|Stop Shell|Ctrl+C", "kill_terminal|Kill Terminal|", "-", "split_terminal|Split Terminal|Ctrl+Shift+5", "unsplit_terminal|Unsplit Terminal|"]
     }
     if m == 7 {
         give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "git_stop|Stop Git Command|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_diff|Open Changes|", "git_blame|Toggle Line Blame|", "git_history|File History...|", "git_log|Show Log|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "next_conflict|Next Conflict|"]
@@ -8720,6 +8804,8 @@ task menu_enabled(act: word) -> bool {
     if act == "stop" { give back hq_busy(0) }
     if act == "stop_terminal" { give back hq_term_live(ap[73]) and tm_has(ap[73]) }
     if act == "kill_terminal" { give back tm_open.length() > 0 }
+    if act == "split_terminal" { give back tm_open.length() < 4 }
+    if act == "unsplit_terminal" { give back tm_pair[0] >= 0 }
     if act == "next_terminal" or act == "prev_terminal" { give back tm_open.length() > 1 }
     give back true
 }
@@ -9597,6 +9683,8 @@ task do_action(act: word) -> void {
     else if act == "stop_terminal" { hq_term_stop(ap[73]) }
     else if act == "new_terminal" { term_new("") }
     else if act == "kill_terminal" { term_kill() }
+    else if act == "split_terminal" { term_split() }
+    else if act == "unsplit_terminal" { term_unsplit() }
     else if act == "next_terminal" { term_step(1) }
     else if act == "prev_terminal" { term_step(0 - 1) }
     else if act == "goto_file" { pl_open(PL_FILES) }
