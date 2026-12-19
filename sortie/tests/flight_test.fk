@@ -173,6 +173,17 @@ task t7() -> void {
     test_assert_int("empty manifest", 0, fp_test_count() + fp_dep_count())
 }
 
+-- text after a header's ] makes it no header (its keys count nowhere)
+task t9() -> void {
+    pilot mut t = "[run.demo] typo\n"
+    t = t + "file = \"a.fk\"\n"
+    t = t + "[run.ok]   # fine\n"
+    test_assert_int("errors", 1, fp_load(t))
+    test_assert_word("which line", "line 1: a table header isn't closed, or has more than a # comment after its ]", fp_error(0))
+    test_assert_int("only the good one", 1, fp_run_count())
+    test_assert_word("good one", "ok", fp_run_name(0))
+}
+
 -- freak test's result lines
 task t8() -> void {
     pilot r = fp_test_result("TEST one [tests/one_test.fk]: passed")
@@ -197,4 +208,5 @@ task main() {
     t6()
     t7()
     t8()
+    t9()
 }

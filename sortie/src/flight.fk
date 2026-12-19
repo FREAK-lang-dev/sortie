@@ -302,7 +302,8 @@ task fp_split_args(s: word) -> List<word> {
 -- ── lines and headers ───────────────────────────────────────────────────
 
 -- A header line's name: "[run.game]" gives "run.game", "[task.\"a b\"]"
--- gives "task.a b"; "" when line isn't a header.
+-- gives "task.a b"; "" when line isn't a header. After the ] only spaces
+-- and a # comment may follow ("[run.a] typo" isn't a header).
 task fp_header(line: word) -> word {
     pilot t = line.trim()
     if not t.starts_with("[") { give back "" }
@@ -310,7 +311,11 @@ task fp_header(line: word) -> word {
     pilot mut i = 1
     repeat while i < t.length() {
         pilot b = t.byte_at(i)
-        if b == 93 { give back out }
+        if b == 93 {
+            pilot rest = t.substring(i + 1, t.length() - i - 1).trim()
+            if rest == "" or rest.starts_with("#") { give back out }
+            give back ""
+        }
         if b == 34 or b == 39 {
             fv_items.clear()
             pilot e = fp_string(t, i)
@@ -389,7 +394,7 @@ task fp_load(text: word) -> int {
             pilot h = fp_header(t)
             sec = 3
             if h == "" {
-                fp_note(n + 1, "a table header isn't closed")
+                fp_note(n + 1, "a table header isn't closed, or has more than a # comment after its ]")
             } else if h.starts_with("run.") and h.length() > 4 {
                 pilot name = h.substring(4, h.length() - 4)
                 if fp_run_index(name) >= 0 { fp_note(n + 1, "there is already a run configuration called " + name) }
