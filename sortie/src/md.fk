@@ -328,9 +328,10 @@ task md_word_byte(b: int) -> bool {
 -- The index of needle in s from `from` on (-1 none).
 task md_find(s: word, needle: word, from: int) -> int {
     pilot n = needle.length()
+    pilot first = needle.byte_at(0)
     pilot mut i = from
     repeat while i + n <= s.length() {
-        if s.substring(i, n) == needle { give back i }
+        if s.byte_at(i) == first and s.substring(i, n) == needle { give back i }
         i += 1
     }
     give back 0 - 1
@@ -360,6 +361,13 @@ task md_inline(text: word) -> void {
     pilot mut cur = ""
     pilot mut i = 0
     pilot n = text.length()
+    -- searches that found nothing find nothing later on either (each
+    -- starts further right), so they aren't repeated: a paragraph of
+    -- 8,000 [ or ` stays linear. Backtick run lengths with no closing run:
+    pilot mut dead_ticks: List<int> = []
+    pilot mut no_label_end = false
+    pilot mut no_url_end = false
+    pilot mut no_angle_end = false
     repeat while i < n {
         pilot b = text.byte_at(i)
         -- \x: x as it is
@@ -372,7 +380,8 @@ task md_inline(text: word) -> void {
         if b == 96 {
             pilot mut ticks = 1
             repeat while i + ticks < n and text.byte_at(i + ticks) == 96 { ticks += 1 }
-            pilot end = md_find_ticks(text, ticks, i + ticks)
+            pilot mut end = 0 - 1
+            if not dead_ticks.contains(ticks) { end = md_find_ticks(text, ticks, i + ticks) }
             if end > 0 {
                 md_push_run(style, cur, "")
                 cur = ""
@@ -380,15 +389,24 @@ task md_inline(text: word) -> void {
                 i = end + ticks
                 continue
             }
+            -- an unclosed run is text, whole (its tail isn't a shorter run)
+            if not dead_ticks.contains(ticks) { dead_ticks.push(ticks) }
+            cur = cur + text.substring(i, ticks)
+            i += ticks
+            continue
         }
         -- [text](url) and ![alt](url)
         if b == 91 or (b == 33 and i + 1 < n and text.byte_at(i + 1) == 91) {
             pilot image = b == 33
             pilot mut open = i
             if image { open = i + 1 }
-            pilot close = md_find(text, "](", open)
+            pilot mut close = 0 - 1
+            if not no_label_end { close = md_find(text, "](", open) }
+            if close < 0 { no_label_end = true }
             if close > open {
-                pilot end = md_find(text, ")", close + 2)
+                pilot mut end = 0 - 1
+                if not no_url_end { end = md_find(text, ")", close + 2) }
+                if end < 0 { no_url_end = true }
                 if end > close {
                     md_push_run(style, cur, "")
                     cur = ""
@@ -407,8 +425,9 @@ task md_inline(text: word) -> void {
             }
         }
         -- <https://...>
-        if b == 60 {
+        if b == 60 and not no_angle_end {
             pilot end = md_find(text, ">", i + 1)
+            if end < 0 { no_angle_end = true }
             if end > i {
                 pilot inner = text.substring(i + 1, end - i - 1)
                 if inner.starts_with("http://") or inner.starts_with("https://") or inner.starts_with("mailto:") {

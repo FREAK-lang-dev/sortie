@@ -136,6 +136,15 @@ task t6() -> void {
     md_inline("`a``b`")
     test_assert_int("one code run", 1, md_runs())
     test_assert_word("longer run inside", "a``b", md_run_text(0))
+    md_inline("``x` y")
+    test_assert_int("unclosed runs are text", 1, md_runs())
+    test_assert_word("kept whole", "``x` y", md_run_text(0))
+    -- unmatched openers don't rescan the rest each time
+    pilot mut many = ""
+    repeat 20000 times { many = many + "[<" }
+    many = many + " x`"
+    md_inline(many)
+    test_assert_word("all text", many, md_run_text(0))
 }
 
 task main() {
