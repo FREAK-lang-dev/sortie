@@ -5133,8 +5133,19 @@ task open_hangar() -> void {
 -- Runs `freak <args>` (args start with "hangar") in the project folder.
 task hangar_job(args: List<word>) -> void {
     hangar_load(false)
+    hangar_job_in(hg_dir[0], args)
+}
+
+-- The same for project proj, which a prompt captured when it opened: if
+-- the Hangar view moved on to another project since, nothing runs.
+task hangar_job_in(proj: word, args: List<word>) -> void {
+    hangar_load(false)
     if hg_dir[0] == "" {
         status("Open a project (a folder with a hangar.toml) first.")
+        give back
+    }
+    if not same_path(hg_dir[0], proj) {
+        status("The active project changed to " + tree_base(hg_dir[0]) + ", so nothing was changed in " + tree_base(proj) + ".")
         give back
     }
     pilot unsaved = save_all(false)
@@ -5224,7 +5235,8 @@ task press_hangar(x: int, y: int) -> void {
     if hq_busy(0) and hq_kind_of(0) == 8 { give back }
     pilot rx = ACT_W + side_w() - 74
     if x >= rx + 48 {
-        ask_box(ASK_HANGAR_REMOVE, hg_name[i], "Remove " + hg_name[i] + " from " + tree_base(hg_dir[0]) + "'s hangar.toml?")
+        -- the project rides along: Enter must not remove it from another
+        ask_box(ASK_HANGAR_REMOVE, hg_name[i] + "\t" + hg_dir[0], "Remove " + hg_name[i] + " from " + tree_base(hg_dir[0]) + "'s hangar.toml?")
         give back
     }
     if x >= rx - 6 {
@@ -10019,7 +10031,8 @@ task name_accept() -> void {
         pilot mut args: List<word> = ["hangar", "add"]
         if kind == NAME_HANGAR_SEARCH { args[1] = "search" }
         for each i in 0..words.length() { args.push(words[i]) }
-        hangar_job(args)
+        -- ap_w[7]: the project the box opened for
+        hangar_job_in(ap_w[7], args)
         give back
     }
     if kind == NAME_SYMBOL {
@@ -10098,8 +10111,12 @@ task ask_accept() -> void {
     pilot target = ap_w[7]
     pl_close()
     if kind == ASK_HANGAR_REMOVE {
-        pilot mut args: List<word> = ["hangar", "remove", target]
-        hangar_job(args)
+        -- "name<TAB>project"
+        pilot parts = target.split("\t")
+        if parts.length() < 2 { give back }
+        pilot name: word = parts[0]
+        pilot mut args: List<word> = ["hangar", "remove", name]
+        hangar_job_in(target.substring(name.length() + 1, target.length() - name.length() - 1), args)
         give back
     }
     if kind == ASK_TRASH {
