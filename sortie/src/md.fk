@@ -1,0 +1,444 @@
+-- sortie::md: Markdown for the preview pane. md_parse splits a document
+-- into blocks (headings, paragraphs, list items, quotes, code lines, rules,
+-- table rows); md_inline splits a block's text into styled runs (bold,
+-- italic, code, links, strike). The window lays the runs out and paints
+-- them; nothing here measures text.
+
+-- block kinds
+fixed pilot MD_HEADING = 1
+fixed pilot MD_PARA = 2
+fixed pilot MD_CODE = 3
+fixed pilot MD_BULLET = 4
+fixed pilot MD_NUMBER = 5
+fixed pilot MD_QUOTE = 6
+fixed pilot MD_RULE = 7
+fixed pilot MD_TABLE = 8
+fixed pilot MD_BLANK = 9
+
+-- run styles (bits): 1 bold, 2 italic, 4 code, 8 link, 16 strike
+fixed pilot MS_BOLD = 1
+fixed pilot MS_ITALIC = 2
+fixed pilot MS_CODE = 4
+fixed pilot MS_LINK = 8
+fixed pilot MS_STRIKE = 16
+
+-- per block: kind, level (heading 1-6, list depth from 0, code: 1 the
+-- fence's first line, 2 its last, 3 both; table: 1 header row), text (a
+-- table row's cells joined by tabs), its first source line (0-based), and
+-- the number of a numbered item ("" otherwise)
+pilot mut mb_kind: List<int> = []
+pilot mut mb_level: List<int> = []
+pilot mut mb_text: List<word> = []
+pilot mut mb_line: List<int> = []
+pilot mut mb_num: List<word> = []
+
+-- the runs of the last md_inline call: style bits, text, link target
+pilot mut mi_style: List<int> = []
+pilot mut mi_text: List<word> = []
+pilot mut mi_url: List<word> = []
+
+task md_count() -> int { give back mb_kind.length() }
+task md_kind(i: int) -> int { give back mb_kind[i] }
+task md_level(i: int) -> int { give back mb_level[i] }
+task md_text(i: int) -> word { give back mb_text[i] }
+task md_line(i: int) -> int { give back mb_line[i] }
+task md_num(i: int) -> word { give back mb_num[i] }
+
+task md_runs() -> int { give back mi_style.length() }
+task md_run_style(i: int) -> int { give back mi_style[i] }
+task md_run_text(i: int) -> word { give back mi_text[i] }
+task md_run_url(i: int) -> word { give back mi_url[i] }
+
+task md_add(kind: int, level: int, text: word, line: int, num: word) -> void {
+    mb_kind.push(kind)
+    mb_level.push(level)
+    mb_text.push(text)
+    mb_line.push(line)
+    mb_num.push(num)
+}
+
+-- Leading spaces, a tab counting as 4.
+task md_indent(line: word) -> int {
+    pilot mut n = 0
+    for each i in 0..line.length() {
+        pilot b = line.byte_at(i)
+        if b == 32 { n += 1 }
+        else if b == 9 { n += 4 }
+        else { give back n }
+    }
+    give back n
+}
+
+-- "#", "##", ... followed by a space: the level (0 when not a heading).
+task md_heading_level(t: word) -> int {
+    pilot mut n = 0
+    repeat while n < t.length() and t.byte_at(n) == 35 { n += 1 }
+    if n == 0 or n > 6 { give back 0 }
+    if n == t.length() or t.byte_at(n) == 32 { give back n }
+    give back 0
+}
+
+-- Three or more of one of - * _ (spaces between allowed), nothing else.
+task md_is_rule(t: word) -> bool {
+    if t.length() < 3 { give back false }
+    pilot c = t.byte_at(0)
+    if c != 45 and c != 42 and c != 95 { give back false }
+    pilot mut n = 0
+    for each i in 0..t.length() {
+        pilot b = t.byte_at(i)
+        if b == c { n += 1 }
+        else if b != 32 { give back false }
+    }
+    give back n >= 3
+}
+
+-- "- ", "* ", "+ " list markers: the item's text after the marker (and an
+-- unticked or ticked box shown as one), else "".
+task md_bullet_text(t: word) -> word {
+    if t.length() < 2 { give back "" }
+    pilot c = t.byte_at(0)
+    if (c == 45 or c == 42 or c == 43) and t.byte_at(1) == 32 {
+        pilot rest = t.substring(2, t.length() - 2).trim()
+        if rest == "" { give back " " }
+        give back rest
+    }
+    give back ""
+}
+
+-- "12. " or "3) ": the number's length (0 when not a numbered item).
+task md_number_len(t: word) -> int {
+    pilot mut n = 0
+    repeat while n < t.length() and t.byte_at(n) >= 48 and t.byte_at(n) <= 57 { n += 1 }
+    if n == 0 or n > 9 or n + 1 >= t.length() { give back 0 }
+    pilot p = t.byte_at(n)
+    if (p == 46 or p == 41) and t.byte_at(n + 1) == 32 { give back n }
+    give back 0
+}
+
+-- A table row "| a | b |" as its cells joined by tabs ("" when line isn't one).
+task md_table_cells(t: word) -> word {
+    if not t.starts_with("|") or t.length() < 2 { give back "" }
+    pilot mut inner = t.substring(1, t.length() - 1)
+    if inner.ends_with("|") { inner = inner.substring(0, inner.length() - 1) }
+    pilot parts = inner.split("|")
+    pilot mut cells: List<word> = []
+    for each i in 0..parts.length() {
+        pilot p: word = parts[i]
+        cells.push(p.trim())
+    }
+    give back cells.join("\t")
+}
+
+-- "| --- | :-: |": the line under a table's header.
+task md_table_rule(cells: word) -> bool {
+    if cells == "" { give back false }
+    pilot parts = cells.split("\t")
+    for each i in 0..parts.length() {
+        pilot p: word = parts[i]
+        if p == "" { give back false }
+        for each k in 0..p.length() {
+            pilot b = p.byte_at(k)
+            if b != 45 and b != 58 and b != 32 { give back false }
+        }
+    }
+    give back true
+}
+
+-- Splits a document into blocks (md_count and friends read them).
+task md_parse(text: word) -> void {
+    mb_kind.clear()
+    mb_level.clear()
+    mb_text.clear()
+    mb_line.clear()
+    mb_num.clear()
+    pilot lines = text.replace("\r\n", "\n").split("\n")
+    pilot mut para = ""
+    pilot mut para_line = 0
+    pilot mut fence = ""
+    pilot mut fence_at = 0 - 1
+    pilot mut table = false
+    for each n in 0..lines.length() {
+        pilot raw: word = lines[n]
+        pilot t = raw.trim()
+        -- inside a fence: lines as they are, until the closing fence
+        if fence != "" {
+            if t.starts_with(fence) {
+                if fence_at >= 0 and fence_at < mb_kind.length() {
+                    -- mark the fence's first and last lines (one line: both)
+                    pilot last = mb_kind.length() - 1
+                    if last >= fence_at {
+                        mb_level[fence_at] = mb_level[fence_at] + 1
+                        mb_level[last] = mb_level[last] + 2
+                    }
+                }
+                fence = ""
+                fence_at = 0 - 1
+            } else {
+                md_add(MD_CODE, 0, raw.replace("\t", "    "), n, "")
+            }
+            continue
+        }
+        if t.starts_with("```") or t.starts_with("~~~") {
+            if para != "" {
+                md_add(MD_PARA, 0, para, para_line, "")
+                para = ""
+            }
+            fence = t.substring(0, 3)
+            fence_at = mb_kind.length()
+            table = false
+            continue
+        }
+        if t == "" {
+            if para != "" {
+                md_add(MD_PARA, 0, para, para_line, "")
+                para = ""
+            }
+            if mb_kind.length() > 0 and mb_kind[mb_kind.length() - 1] != MD_BLANK { md_add(MD_BLANK, 0, "", n, "") }
+            table = false
+            continue
+        }
+        -- four spaces in, after a blank line: an indented code line
+        pilot ind = md_indent(raw)
+        if ind >= 4 and para == "" and (mb_kind.length() == 0 or mb_kind[mb_kind.length() - 1] == MD_BLANK or mb_kind[mb_kind.length() - 1] == MD_CODE) and md_bullet_text(t) == "" and md_number_len(t) == 0 {
+            md_add(MD_CODE, 3, raw.substring(4, raw.length() - 4).replace("\t", "    "), n, "")
+            continue
+        }
+        pilot hl = md_heading_level(t)
+        pilot bt = md_bullet_text(t)
+        pilot nl = md_number_len(t)
+        pilot cells = md_table_cells(t)
+        pilot special = hl > 0 or md_is_rule(t) or bt != "" or nl > 0 or t.starts_with(">") or cells != ""
+        if special and para != "" {
+            -- "text" then "---" under it is a heading in Markdown
+            if md_is_rule(t) and t.byte_at(0) == 45 {
+                md_add(MD_HEADING, 2, para, para_line, "")
+                para = ""
+                continue
+            }
+            md_add(MD_PARA, 0, para, para_line, "")
+            para = ""
+        }
+        if hl > 0 {
+            pilot mut h = t.substring(hl, t.length() - hl).trim()
+            -- closing #s are decoration
+            repeat while h.ends_with("#") { h = h.substring(0, h.length() - 1) }
+            md_add(MD_HEADING, hl, h.trim(), n, "")
+        } else if md_is_rule(t) {
+            md_add(MD_RULE, 0, "", n, "")
+        } else if bt != "" {
+            md_add(MD_BULLET, ind / 2, bt.trim(), n, "")
+        } else if nl > 0 {
+            md_add(MD_NUMBER, ind / 2, t.substring(nl + 2, t.length() - nl - 2).trim(), n, t.substring(0, nl))
+        } else if t.starts_with(">") {
+            md_add(MD_QUOTE, 0, t.substring(1, t.length() - 1).trim(), n, "")
+        } else if cells != "" {
+            if table and md_table_rule(cells) {
+                -- the row above was the header
+                mb_level[mb_kind.length() - 1] = 1
+            } else {
+                md_add(MD_TABLE, 0, cells, n, "")
+            }
+            table = true
+        } else if para == "" {
+            para = t
+            para_line = n
+        } else if raw.ends_with("  ") {
+            -- two trailing spaces: a line break, kept as a newline
+            para = para + "\n" + t
+        } else {
+            -- a lazy line under a list item continues the item
+            para = para + " " + t
+        }
+    }
+    if para != "" { md_add(MD_PARA, 0, para, para_line, "") }
+    if fence != "" and fence_at >= 0 and fence_at < mb_kind.length() {
+        mb_level[fence_at] = mb_level[fence_at] + 1
+        mb_level[mb_kind.length() - 1] = mb_level[mb_kind.length() - 1] + 2
+    }
+}
+
+-- ── inline runs ─────────────────────────────────────────────────────────
+
+-- Whether style has bit, with it, and with it flipped (no bitwise
+-- operators: plain arithmetic on the bits).
+task md_has(style: int, bit: int) -> bool { give back (style / bit) % 2 == 1 }
+task md_with(style: int, bit: int) -> int {
+    if md_has(style, bit) { give back style }
+    give back style + bit
+}
+task md_flip(style: int, bit: int) -> int {
+    if md_has(style, bit) { give back style - bit }
+    give back style + bit
+}
+
+task md_push_run(style: int, text: word, url: word) -> void {
+    if text == "" { give back }
+    -- one run per style: a run like the last one joins it
+    pilot last = mi_style.length() - 1
+    if last >= 0 and mi_style[last] == style and mi_url[last] == url {
+        mi_text[last] = mi_text[last] + text
+        give back
+    }
+    mi_style.push(style)
+    mi_text.push(text)
+    mi_url.push(url)
+}
+
+task md_word_byte(b: int) -> bool {
+    give back (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b >= 128
+}
+
+-- The index of needle in s from `from` on (-1 none).
+task md_find(s: word, needle: word, from: int) -> int {
+    pilot n = needle.length()
+    pilot mut i = from
+    repeat while i + n <= s.length() {
+        if s.substring(i, n) == needle { give back i }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+-- Splits text into styled runs (md_runs and friends read them).
+task md_inline(text: word) -> void {
+    mi_style.clear()
+    mi_text.clear()
+    mi_url.clear()
+    pilot mut style = 0
+    pilot mut cur = ""
+    pilot mut i = 0
+    pilot n = text.length()
+    repeat while i < n {
+        pilot b = text.byte_at(i)
+        -- \x: x as it is
+        if b == 92 and i + 1 < n and not md_word_byte(text.byte_at(i + 1)) and text.byte_at(i + 1) != 32 {
+            cur = cur + text.substring(i + 1, 1)
+            i += 2
+            continue
+        }
+        -- `code`: up to the same run of backticks
+        if b == 96 {
+            pilot mut ticks = 1
+            repeat while i + ticks < n and text.byte_at(i + ticks) == 96 { ticks += 1 }
+            pilot fence = text.substring(i, ticks)
+            pilot end = md_find(text, fence, i + ticks)
+            if end > 0 {
+                md_push_run(style, cur, "")
+                cur = ""
+                md_push_run(MS_CODE, text.substring(i + ticks, end - i - ticks).trim(), "")
+                i = end + ticks
+                continue
+            }
+        }
+        -- [text](url) and ![alt](url)
+        if b == 91 or (b == 33 and i + 1 < n and text.byte_at(i + 1) == 91) {
+            pilot image = b == 33
+            pilot mut open = i
+            if image { open = i + 1 }
+            pilot close = md_find(text, "](", open)
+            if close > open {
+                pilot end = md_find(text, ")", close + 2)
+                if end > close {
+                    md_push_run(style, cur, "")
+                    cur = ""
+                    pilot label = text.substring(open + 1, close - open - 1)
+                    pilot url = text.substring(close + 2, end - close - 2).trim()
+                    if image {
+                        pilot mut alt = label
+                        if alt == "" { alt = url }
+                        md_push_run(md_with(style, MS_ITALIC), "[image: " + alt + "]", "")
+                    } else {
+                        md_inline_label(label, style, url)
+                    }
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        -- <https://...>
+        if b == 60 {
+            pilot end = md_find(text, ">", i + 1)
+            if end > i {
+                pilot inner = text.substring(i + 1, end - i - 1)
+                if inner.starts_with("http://") or inner.starts_with("https://") or inner.starts_with("mailto:") {
+                    md_push_run(style, cur, "")
+                    cur = ""
+                    md_push_run(md_with(style, MS_LINK), inner, inner)
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        -- ** or __: bold; * or _: italic; ~~: strike
+        if (b == 42 or b == 95) and i + 1 < n and text.byte_at(i + 1) == b {
+            pilot before_ok = b == 42 or i == 0 or not md_word_byte(text.byte_at(i - 1))
+            if before_ok {
+                md_push_run(style, cur, "")
+                cur = ""
+                style = md_flip(style, MS_BOLD)
+                i += 2
+                continue
+            }
+        }
+        if b == 42 or b == 95 {
+            pilot prev_word = i > 0 and md_word_byte(text.byte_at(i - 1))
+            pilot next_word = i + 1 < n and md_word_byte(text.byte_at(i + 1))
+            -- snake_case stays as it is; a lone * between spaces too
+            pilot opens = not md_has(style, MS_ITALIC) and i + 1 < n and text.byte_at(i + 1) != 32 and (b == 42 or not prev_word)
+            pilot closes = md_has(style, MS_ITALIC) and i > 0 and text.byte_at(i - 1) != 32 and (b == 42 or not next_word)
+            if opens or closes {
+                md_push_run(style, cur, "")
+                cur = ""
+                style = md_flip(style, MS_ITALIC)
+                i += 1
+                continue
+            }
+        }
+        if b == 126 and i + 1 < n and text.byte_at(i + 1) == 126 {
+            md_push_run(style, cur, "")
+            cur = ""
+            style = md_flip(style, MS_STRIKE)
+            i += 2
+            continue
+        }
+        cur = cur + text.substring(i, 1)
+        i += 1
+    }
+    md_push_run(style, cur, "")
+}
+
+-- A link's label: its own bold/italic/code inside, all as link runs.
+task md_inline_label(label: word, style: int, url: word) -> void {
+    pilot mut st: List<int> = []
+    pilot mut tx: List<word> = []
+    pilot mut ur: List<word> = []
+    for each i in 0..mi_style.length() {
+        st.push(mi_style[i])
+        tx.push(mi_text[i])
+        ur.push(mi_url[i])
+    }
+    md_inline(label)
+    pilot mut ls: List<int> = []
+    pilot mut lt: List<word> = []
+    for each i in 0..mi_style.length() {
+        ls.push(mi_style[i])
+        lt.push(mi_text[i])
+    }
+    mi_style.clear()
+    mi_text.clear()
+    mi_url.clear()
+    for each i in 0..st.length() {
+        mi_style.push(st[i])
+        mi_text.push(tx[i])
+        mi_url.push(ur[i])
+    }
+    if lt.length() == 0 { md_push_run(md_with(style, MS_LINK), url, url) }
+    for each i in 0..lt.length() {
+        pilot mut st2 = md_with(style, MS_LINK)
+        if md_has(ls[i], MS_BOLD) { st2 = md_with(st2, MS_BOLD) }
+        if md_has(ls[i], MS_ITALIC) { st2 = md_with(st2, MS_ITALIC) }
+        if md_has(ls[i], MS_CODE) { st2 = md_with(st2, MS_CODE) }
+        if md_has(ls[i], MS_STRIKE) { st2 = md_with(st2, MS_STRIKE) }
+        md_push_run(st2, lt[i], url)
+    }
+}
