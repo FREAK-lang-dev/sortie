@@ -252,8 +252,10 @@ task md_parse(text: word) -> void {
         }
         if hl > 0 {
             pilot mut h = t.substring(hl, t.length() - hl).trim()
-            -- closing #s are decoration
-            repeat while h.ends_with("#") { h = h.substring(0, h.length() - 1) }
+            -- closing #s after a space are decoration; "# C#" keeps its #
+            pilot mut k = 0
+            repeat while k < h.length() and h.byte_at(h.length() - 1 - k) == 35 { k += 1 }
+            if k > 0 and (k == h.length() or h.byte_at(h.length() - 1 - k) == 32 or h.byte_at(h.length() - 1 - k) == 9) { h = h.substring(0, h.length() - k) }
             md_add(MD_HEADING, hl, h.trim(), n, "")
         } else if md_is_rule(t) {
             md_add(MD_RULE, 0, "", n, "")
