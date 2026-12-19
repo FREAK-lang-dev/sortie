@@ -85,7 +85,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Tasks (tasks.json) | `sortie.toml` `[task.NAME]` tables; Run > Run Task... |
 | Test Explorer | Testing view (flask icon): Run All, run one test, a gutter arrow on `main()` |
 | NuGet package manager | Hangar view (crate icon): add, update, remove, search |
-| Several terminals | + in the terminal tabs; Alt+Left / Alt+Right switch |
+| Several terminals, Ctrl+Shift+5 split | + in the terminal tabs, Alt+Left / Alt+Right switch; Ctrl+Shift+5 splits |
 | Markdown preview (Ctrl+K V) | same, or Ctrl+Shift+V |
 
 ## Run configurations and tasks

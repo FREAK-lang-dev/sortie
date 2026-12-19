@@ -29,6 +29,9 @@ Terminals
 - Up to four terminals, each in its own tab with its own shell: + opens
   another, the X kills one, Alt+Left / Alt+Right switches. Terminal > New
   Terminal, Next / Previous Terminal and Kill Terminal.
+- Split Terminal (Ctrl+Shift+5, or the Terminal menu) shows a new shell
+  beside the current one; click a half to type there. Unsplit Terminal
+  puts them back in tabs.
 
 Viewers
 - Markdown preview beside the editor (Ctrl+K V, Ctrl+Shift+V, or View >
