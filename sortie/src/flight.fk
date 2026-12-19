@@ -651,9 +651,12 @@ task fp_test_result(line: word) -> List<word> {
     pilot open_at = fp_first(line, " [")
     pilot close_at = fp_last(line, "]: ")
     if open_at < 5 or close_at < open_at { give back out }
+    pilot outcome = line.substring(close_at + 3, line.length() - close_at - 3).trim()
+    -- "TEST x [p]: " with nothing after isn't a result
+    if outcome == "" { give back out }
     out.push(line.substring(5, open_at - 5))
     out.push(line.substring(open_at + 2, close_at - open_at - 2))
-    out.push(line.substring(close_at + 3, line.length() - close_at - 3).trim())
+    out.push(outcome)
     give back out
 }
 

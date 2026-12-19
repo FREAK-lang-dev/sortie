@@ -221,6 +221,7 @@ task t8() -> void {
     test_assert_word("build failed", "build_failed", b[2])
     test_assert_int("other line", 0, fp_test_result("  build: passed (3413 ms), exit 0").length())
     test_assert_int("no outcome", 0, fp_test_result("TEST x").length())
+    test_assert_int("empty outcome", 0, fp_test_result("TEST x [tests/x_test.fk]:   ").length())
 }
 
 task main() {
