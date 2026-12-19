@@ -1180,8 +1180,9 @@ task click_editor(x: int, y: int) -> void {
         touched()
         give back
     }
-    -- the run arrow on a test's main(): runs that test
-    if x >= ed_x() + 4 and x < ed_x() + 20 and x < text_x() and p[0] == test_main_line() {
+    -- the run arrow on a test's main(): runs that test (right of the
+    -- change marks, which take the first 7 px)
+    if x >= ed_x() + 7 and x < ed_x() + 20 and x < text_x() and test_arrow_on(p[0], problem_sev_at(active_problems(), p[0])) {
         test_run_one(tg[3])
         ap[9] = 0
         give back
@@ -4280,7 +4281,7 @@ task paint_editor() -> void {
         if i < cm_marks.length() and cm_marks[i] > 0 { paint_change_mark(cm_marks[i], x0, y) }
         if sev == 1 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
         if sev == 2 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
-        if sev == 0 and i == test_main_line() { paint_run_arrow(x0 + 8, y + 4, test_color(tx_state[tg[3]])) }
+        if test_arrow_on(i, sev) { paint_run_arrow(x0 + 8, y + 4, test_color(tx_state[tg[3]])) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
@@ -4964,6 +4965,12 @@ task tests_job_ended() -> void {
         tests_stop_marks()
     }
     if tx_run[0] != 0 { tests_stop_marks() }
+}
+
+-- The run arrow shows on line `line` (with problem severity sev there):
+-- it is the test's main() and no problem mark takes its place.
+task test_arrow_on(line: int, sev: int) -> bool {
+    give back sev == 0 and line == test_main_line()
 }
 
 -- The line of main() in the open file when it is one of the tests (-1
