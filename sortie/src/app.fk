@@ -4762,7 +4762,7 @@ task edit_plan() -> void {
             }
             fs::result_release(r)
         }
-        pilot w = fs::write_checked(path, fp_template(entry))
+        pilot w = fs::write_checked(path, fp_template(entry, hq_windows()))
         pilot ok_w = fs::result_ok(w)
         if not ok_w { status("Couldn't write " + path + ": " + fs::result_error(w)) }
         fs::result_release(w)

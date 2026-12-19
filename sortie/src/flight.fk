@@ -516,8 +516,10 @@ task fp_task_index(name: word) -> int {
 task fp_error_count() -> int { give back fp_err.length() }
 task fp_error(i: int) -> word { give back fp_err[i] }
 
--- What Run > Edit Run Configurations writes into a new sortie.toml.
-task fp_template(entry: word) -> word {
+-- What Run > Edit Run Configurations writes into a new sortie.toml. The
+-- entry goes in as a TOML string, and in the check task's command also
+-- quoted for the shell (cmd.exe when windows) so spaces stay one argument.
+task fp_template(entry: word, windows: bool) -> word {
     pilot mut file = entry
     if file == "" { file = "src/main.fk" }
     pilot mut t = "# Sortie run configurations and tasks.\n"
@@ -525,16 +527,37 @@ task fp_template(entry: word) -> word {
     t = t + "# (\"default\" is plain freak run). Run > Run Task... runs a task in the\n"
     t = t + "# output panel. Paths are relative to this file's folder.\n\n"
     t = t + "[run.debug]\n"
-    t = t + "file = \"" + file + "\"\n"
+    t = t + "file = " + fp_toml_string(file) + "\n"
     t = t + "args = [\"--verbose\"]\n"
     t = t + "env = \{ FREAK_LOG = \"debug\" }\n"
     t = t + "cwd = \".\"\n"
     t = t + "flags = [\"--O0\"]\n\n"
     t = t + "[task.check]\n"
-    t = t + "command = \"freak check " + file + "\"\n\n"
+    t = t + "command = " + fp_toml_string("freak check " + fp_shell_quote(file, windows)) + "\n\n"
     t = t + "[task.outdated]\n"
     t = t + "command = \"freak hangar outdated\"\n"
     give back t
+}
+
+-- text as a TOML basic string: "..." with \ and " escaped (control
+-- characters as \uXXXX would be overkill for paths and commands)
+task fp_toml_string(text: word) -> word {
+    give back "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+-- One shell argument: as is when it has only plain characters, else
+-- single-quoted for sh ('\'' for a quote inside) or double-quoted for
+-- cmd.exe (Windows paths can't hold a ").
+task fp_shell_quote(arg: word, windows: bool) -> word {
+    pilot mut plain = arg != ""
+    for each i in 0..arg.length() {
+        pilot b = arg.byte_at(i)
+        pilot ok_byte = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 46 or b == 47 or b == 95 or b == 45 or b == 43 or b == 58 or b == 44 or (windows and b == 92) or b >= 128
+        if not ok_byte { plain = false }
+    }
+    if plain { give back arg }
+    if windows { give back "\"" + arg + "\"" }
+    give back "'" + arg.replace("'", "'\\''") + "'"
 }
 
 -- ── hangar.toml ─────────────────────────────────────────────────────────

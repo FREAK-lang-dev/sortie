@@ -143,11 +143,21 @@ task t5() -> void {
 
 -- the template parses clean
 task t6() -> void {
-    test_assert_int("template is clean", 0, fp_load(fp_template("src/game.fk")))
+    test_assert_int("template is clean", 0, fp_load(fp_template("src/game.fk", false)))
     test_assert_word("template run file", "src/game.fk", fp_run_file(0))
     test_assert_int("template tasks", 2, fp_task_count())
-    test_assert_int("template without an entry", 0, fp_load(fp_template("")))
+    test_assert_int("template without an entry", 0, fp_load(fp_template("", false)))
     test_assert_word("default file", "src/main.fk", fp_run_file(0))
+    -- an entry with spaces, quotes and backslashes round-trips, and the
+    -- check command keeps it one shell argument
+    test_assert_int("odd entry is clean", 0, fp_load(fp_template("src/it's my \"tool\".fk", false)))
+    test_assert_word("odd entry file", "src/it's my \"tool\".fk", fp_run_file(0))
+    test_assert_word("sh quoting", "freak check 'src/it'\\''s my \"tool\".fk'", fp_task_command(0))
+    test_assert_int("windows entry is clean", 0, fp_load(fp_template("src\\my tool.fk", true)))
+    test_assert_word("windows file", "src\\my tool.fk", fp_run_file(0))
+    test_assert_word("cmd quoting", "freak check \"src\\my tool.fk\"", fp_task_command(0))
+    fp_load(fp_template("src\\plain.fk", true))
+    test_assert_word("plain stays bare", "freak check src\\plain.fk", fp_task_command(0))
 }
 
 -- hangar.toml's project, tests and dependencies
