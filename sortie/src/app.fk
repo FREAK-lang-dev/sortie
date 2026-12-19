@@ -3719,13 +3719,15 @@ task iv_scaled(side: int, z: int) -> int {
     give back iv_max(side * z / 100, 1)
 }
 
-task iv_header(x0: int, y0: int, w: int) -> void {
+-- ready: the active tab's own image is decoded (until then iv_img may
+-- still hold the previous tab's, which must not show).
+task iv_header(x0: int, y0: int, w: int, ready: bool) -> void {
     sumi_rect(x0, y0, w, IV_HEAD_H, 0, C_SIDE, 255)
     sumi_rect(x0, y0 + IV_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
     pilot name: word = tb_name[ap[1]]
     sumi_text_snapped(x0 + 14, y0 + 22, name, 13, 1, C_TEXT, 255)
     pilot mut info = ""
-    if iv_img.length() > 0 {
+    if ready and iv_img.length() > 0 {
         pilot img = iv_img[0]
         info = word_from_int(width_of(img)) + " x " + word_from_int(height_of(img)) + "   " + format_of(img) + "   " + word_from_int(iv_shown_zoom[0]) + "%"
         if iv[0] == 0 { info = info + " (fit)" }
@@ -3740,8 +3742,8 @@ task iv_header(x0: int, y0: int, w: int) -> void {
 task paint_image(x0: int, y0: int, w: int, h: int) -> void {
     iv[8] = 0
     pilot ready = iv_ensure()
-    if iv_img.length() > 0 { iv_make_ready(x0, y0, w, h) }
-    iv_header(x0, y0, w)
+    if ready and iv_img.length() > 0 { iv_make_ready(x0, y0, w, h) }
+    iv_header(x0, y0, w, ready)
     pilot by = y0 + IV_HEAD_H
     if not ready {
         sumi_text_snapped(x0 + IV_PAD, by + 30, "Opening " + tb_name[ap[1]] + "...", 13, 0, C_DIM, 255)
