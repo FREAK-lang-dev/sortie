@@ -131,6 +131,8 @@ task t6() -> void {
     test_assert_word("hash in the text stays", "C#", md_text(0))
     test_assert_word("closing hashes go", "Sortie", md_text(1))
     test_assert_word("only hashes", "", md_text(2))
+    md_parse("first  \nsecond\nthird  \nfourth")
+    test_assert_word("break after the spaced line", "first\nsecond third\nfourth", md_text(0))
 }
 
 task main() {

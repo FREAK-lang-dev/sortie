@@ -184,6 +184,8 @@ task md_parse(text: word) -> void {
     pilot lines = text.replace("\r\n", "\n").split("\n")
     pilot mut para = ""
     pilot mut para_line = 0
+    -- the paragraph's last line ended in two spaces: a hard break follows
+    pilot mut para_break = false
     pilot mut fence = ""
     pilot mut fence_at = 0 - 1
     pilot mut table = false
@@ -276,12 +278,13 @@ task md_parse(text: word) -> void {
         } else if para == "" {
             para = t
             para_line = n
-        } else if raw.ends_with("  ") {
-            -- two trailing spaces: a line break, kept as a newline
-            para = para + "\n" + t
+            para_break = raw.ends_with("  ")
         } else {
-            -- a lazy line under a list item continues the item
-            para = para + " " + t
+            -- two trailing spaces end a line with a break (kept as a
+            -- newline); else the lines join (a lazy line under a list
+            -- item continues the item)
+            if para_break { para = para + "\n" + t } else { para = para + " " + t }
+            para_break = raw.ends_with("  ")
         }
     }
     if para != "" { md_add(MD_PARA, 0, para, para_line, "") }
