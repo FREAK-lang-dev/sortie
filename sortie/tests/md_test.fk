@@ -116,10 +116,20 @@ task t5() -> void {
     test_assert_word("unclosed tick stays", " unclosed `tick", md_run_text(1))
 }
 
+-- review fixes: fences, indents, headings, breaks, inline edges
+task t6() -> void {
+    md_parse("````\n```\ninner\n```\n````\nafter")
+    test_assert_int("long fence holds a short one", 4, md_count())
+    test_assert_word("inner fence is code", "```", md_text(0))
+    test_assert_int("still code", CODE, md_kind(2))
+    test_assert_int("text after", PARA, md_kind(3))
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
     t5()
+    t6()
 }

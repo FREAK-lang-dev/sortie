@@ -144,6 +144,16 @@ task md_table_rule(cells: word) -> bool {
     give back true
 }
 
+-- The run of ` or ~ that t starts with (0 for any other start).
+task md_fence_run(t: word) -> int {
+    if t == "" { give back 0 }
+    pilot c = t.byte_at(0)
+    if c != 96 and c != 126 { give back 0 }
+    pilot mut n = 0
+    repeat while n < t.length() and t.byte_at(n) == c { n += 1 }
+    give back n
+}
+
 -- Splits a document into blocks (md_count and friends read them).
 task md_parse(text: word) -> void {
     mb_kind.clear()
@@ -162,7 +172,9 @@ task md_parse(text: word) -> void {
         pilot t = raw.trim()
         -- inside a fence: lines as they are, until the closing fence
         if fence != "" {
-            if t.starts_with(fence) {
+            -- closed by a run of the same character at least as long,
+            -- alone on its line (```` holds a ``` line)
+            if md_fence_run(t) >= fence.length() and t.byte_at(0) == fence.byte_at(0) and md_fence_run(t) == t.length() {
                 if fence_at >= 0 and fence_at < mb_kind.length() {
                     -- mark the fence's first and last lines (one line: both)
                     pilot last = mb_kind.length() - 1
@@ -178,12 +190,12 @@ task md_parse(text: word) -> void {
             }
             continue
         }
-        if t.starts_with("```") or t.starts_with("~~~") {
+        if md_fence_run(t) >= 3 {
             if para != "" {
                 md_add(MD_PARA, 0, para, para_line, "")
                 para = ""
             }
-            fence = t.substring(0, 3)
+            fence = t.substring(0, md_fence_run(t))
             fence_at = mb_kind.length()
             table = false
             continue
