@@ -362,7 +362,11 @@ task t15() -> void {
 task t16() -> void {
     if hq_windows() { give back }
     pilot script = "/tmp/sortie-hq-test-" + int_to_word(process::pid()) + ".sh"
-    fs::write(script, "#!/bin/sh\necho 'TEST one [tests/one_test.fk]: passed'\necho '  build: passed'\nsleep 0.3\necho 'TEST two [tests/two_test.fk]: failed'\necho '1 passed, 1 failed (2 tests)'\n")
+    -- the second result waits for the go file the test writes once it
+    -- has taken the first (at most ~10 s, so a broken test can't hang)
+    pilot go = script + ".go"
+    pilot gone = fs::delete(go)
+    fs::write(script, "#!/bin/sh\necho 'TEST one [tests/one_test.fk]: passed'\necho '  build: passed'\nn=0\nwhile [ ! -f " + go + " ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\necho 'TEST two [tests/two_test.fk]: failed'\necho '1 passed, 1 failed (2 tests)'\n")
     pilot made = process::exec("chmod 700 " + script)
     hq_use_freak(script)
     pilot mut args: List<word> = ["test"]
@@ -371,12 +375,14 @@ task t16() -> void {
     pilot first = hq_take_tests()
     test_assert_int("one result so far", 1, first.length())
     test_assert_word("result line", "TEST one [tests/one_test.fk]: passed", first[0])
+    fs::write(go, "go\n")
     test_assert("summary", wait_line("1 passed, 1 failed (2 tests)"))
     pilot second = hq_take_tests()
     test_assert_int("then the other", 1, second.length())
     test_assert_word("second line", "TEST two [tests/two_test.fk]: failed", second[0])
     test_assert_int("nothing twice", 0, hq_take_tests().length())
     fs::delete(script)
+    fs::delete(go)
 }
 
 task main() {
