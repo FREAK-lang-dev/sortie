@@ -603,7 +603,7 @@ task request_paste() -> void {
     ap[28] = 1
     ap[45] = 0
     if input_has_focus() {
-        ap[41] = 0 - 2 - input_slot() / 2
+        ap[41] = 0 - 2 - input_slot()
     } else if bar_has_focus() {
         ap[41] = 0 - 1
         ap[42] = bar_paste_mark()
@@ -623,16 +623,18 @@ task bar_paste_mark() -> int {
 }
 
 -- True when the place that asked for a paste is still the one with focus.
--- A new run or shell in slot: a clipboard answer still on its way to that
--- slot's input line was asked for by the old one, so it is dropped.
+-- A new run or shell in slot, or its terminal hidden or closed: a
+-- clipboard answer still on its way to that slot's input line was asked
+-- for there, so it is dropped. Each slot has its own target (-2 the run,
+-- -4 to -7 the terminals).
 task drop_input_paste(slot: int) -> void {
-    if ap[28] == 1 and ap[41] == 0 - 2 - slot / 2 { ap[41] = 0 - 1000 }
+    if ap[28] == 1 and ap[41] == 0 - 2 - slot { ap[41] = 0 - 1000 }
 }
 
 task paste_target_ok() -> bool {
     -- a search view field: -56 the query, -57 its replace text
     if ap[41] <= 0 - 50 { give back search_has_focus() and ap[12] == 0 - 50 - ap[41] }
-    if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() / 2 }
+    if ap[41] <= 0 - 2 { give back input_has_focus() and ap[41] == 0 - 2 - input_slot() }
     if ap[41] < 0 { give back bar_has_focus() and ap[42] == bar_paste_mark() }
     give back not bar_has_focus() and not input_has_focus() and not search_has_focus() and ap[1] >= 0 and tb_id[ap[1]] == ap[41] and df[0] == 0
 }
@@ -5941,7 +5943,7 @@ task term_start() -> void {
 task term_start_in(cwd: word) -> void {
     ap[34] = 1
     if not tm_has(ap[73]) { tm_open.push(ap[73]) }
-    drop_input_paste(2)
+    drop_input_paste(ap[73])
     pilot started = hq_term_start(ap[73], cwd)
 }
 
@@ -5955,7 +5957,7 @@ task tm_has(slot: int) -> bool {
 -- Shows another terminal: the typed line stays with the one it was typed in.
 task term_show(slot: int) -> void {
     if slot == ap[73] { give back }
-    drop_input_paste(2)
+    drop_input_paste(ap[73])
     tm_typed[ap[73]] = ap_w[6]
     ap[73] = slot
     ap_w[6] = tm_typed[slot]
@@ -5991,6 +5993,7 @@ task term_kill() -> void {
     if tm_open.length() == 0 { give back }
     pilot slot = ap[73]
     if slot == tm_pair[0] or slot == tm_pair[1] { term_unsplit() }
+    drop_input_paste(slot)
     hq_term_stop(slot)
     hq_term_clear(slot)
     pilot mut at = 0
