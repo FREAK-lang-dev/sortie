@@ -181,6 +181,14 @@ task t7() -> void {
     test_assert_word("odd spec as written", "3 x", fp_dep_spec(2))
     fp_manifest("")
     test_assert_int("empty manifest", 0, fp_test_count() + fp_dep_count())
+    -- a multi-line string's lines are text, not tables or keys
+    pilot mut m = "[project]\nname = \"x\"\ndescription = \"\"\"\nUsage:\n[tests]\nexample = \"tests/example.fk\"\n\"\"\"\nversion = '''1.2.3'''\n"
+    m = m + "notes = '''\n[dependencies]\nfake = \"1\"\n'''\n[tests]\nreal = \"tests/real_test.fk\"\n"
+    fp_manifest(m)
+    test_assert_int("only the real test", 1, fp_test_count())
+    test_assert_word("real test", "real", fp_test_name(0))
+    test_assert_int("no fake dependency", 0, fp_dep_count())
+    test_assert_word("one-line literal string", "1.2.3", fp_project_version())
 }
 
 -- text after a header's ] makes it no header (its keys count nowhere)

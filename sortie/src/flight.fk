@@ -573,8 +573,15 @@ task fp_manifest(text: word) -> void {
     fp_dep_s.clear()
     pilot lines = text.replace("\r\n", "\n").split("\n")
     pilot mut sec = ""
+    -- inside a multi-line string: the delimiter that ends it (\"\"\" or ''')
+    pilot mut ml = ""
     for each n in 0..lines.length() {
         pilot line: word = lines[n]
+        if ml != "" {
+            -- its lines are text, never headers or keys
+            if line.contains(ml) { ml = "" }
+            continue
+        }
         pilot t = line.trim()
         if t.starts_with("[") {
             sec = fp_header(t)
@@ -582,9 +589,23 @@ task fp_manifest(text: word) -> void {
         }
         pilot kv = fp_pair(t)
         if kv.length() == 0 { continue }
-        pilot ok_value = fp_value(kv[1])
+        pilot v = kv[1].trim()
+        pilot mut ok_value = false
         pilot mut text_value = ""
-        if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
+        if v.starts_with("\"\"\"") or v.starts_with("'''") {
+            pilot delim = v.substring(0, 3)
+            pilot rest = v.substring(3, v.length() - 3)
+            pilot end_at = fp_first(rest, delim)
+            if end_at < 0 {
+                ml = delim
+                continue
+            }
+            -- all on one line: its text (escapes left as written)
+            text_value = rest.substring(0, end_at)
+        } else {
+            ok_value = fp_value(kv[1])
+            if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
+        }
         if sec == "project" {
             if kv[0] == "name" { fp_proj[0] = text_value }
             if kv[0] == "version" { fp_proj[1] = text_value }
