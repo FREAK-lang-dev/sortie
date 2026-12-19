@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
@@ -18,6 +18,7 @@ use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, f
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::flight::{fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -106,8 +107,9 @@ task iro_color(kind: int) -> int {
 --  auto save last saw, 69 when it changed, 70 source control list scroll
 --  px, 71 the branch picker waits for git's branch list, 72 what git's
 --  log is wanted for (0 nothing, 1 file history, 2 the log tab), 73 the
---  terminal the panel shows (an hq slot, 2 to 5)]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
+--  terminal the panel shows (an hq slot, 2 to 5), 74 what the command
+--  bar's pick list is for (PICK_*)]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -115,8 +117,9 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  its replace text, the query its results are for, why that regex isn't
 --  valid ("" when it is), the open tabs the session file last saved, the
 --  folder the search results are for, the .gitignore those results
---  couldn't read ("" none), the folder git looks at, the commit message]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  couldn't read ("" none), the folder git looks at, the commit message,
+--  the run configuration F5 runs ("" plain freak run)]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- terminal tabs: their hq slots in tab order; per slot, the line typed in
@@ -352,6 +355,7 @@ task save_active() -> void {
         tb_clash[a] = 0
         status("Saved " + tb_name[a])
         pilot was_prefs = prefs_saved(path)
+        plan_saved(path)
         git_refresh()
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
@@ -3733,6 +3737,7 @@ task save_all(auto: bool) -> word {
                 tb_stamp[i] = disk_stamp(tb_canon[i])
                 tb_clash[i] = 0
                 pilot was_prefs = prefs_saved(tb_path[i])
+                plan_saved(tb_path[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -3759,6 +3764,10 @@ task start_job(kind: int) -> void {
         give back
     }
     pilot proj = project_of(target)
+    if kind == 3 and ap_w[20] != "" {
+        run_config(ap_w[20], proj)
+        give back
+    }
     pilot mut verb = "run"
     if kind == 2 { verb = "build" }
     if kind == 4 { verb = "test" }
@@ -3781,6 +3790,233 @@ task start_job(kind: int) -> void {
     pilot started = hq_start(0, kind, args, cwd)
     -- a run may ask for input: typing goes to it until Esc or a click
     if started and kind == 3 { ap[12] = 3 }
+}
+
+-- ── run configurations and tasks (sortie.toml) ──────────────────────────
+-- sortie.toml sits beside hangar.toml (or in the opened folder). F5 runs
+-- the configuration picked in Run > Select Run Configuration; Run > Run
+-- Task... runs a task's command line in the output panel. Lines Sortie
+-- can't use show up as problems in sortie.toml.
+
+-- what the command bar's pick list is for (ap[74])
+fixed pilot PICK_RUN = 1
+fixed pilot PICK_TASK = 2
+
+-- the pick list's rows: what a row stands for, its label, its note
+pilot mut pk_key: List<word> = []
+pilot mut pk_label: List<word> = []
+pilot mut pk_note: List<word> = []
+
+-- The folder sortie.toml belongs in: the project's (hangar.toml) folder
+-- around the active file or the explorer's folder, else the explorer's.
+task plan_dir() -> word {
+    pilot mut target = tree_root()
+    if ap[1] >= 0 and tb_path[ap[1]] != "" { target = tb_path[ap[1]] }
+    pilot proj = project_of(target)
+    if proj != "" { give back proj }
+    if tree_root() != "" { give back canon(tree_root()) }
+    give back ""
+}
+
+task plan_path(dir: word) -> word {
+    if dir == "" { give back "" }
+    give back tree_join(dir, "sortie.toml")
+}
+
+-- Reads dir's sortie.toml (none: nothing). Its unusable lines become
+-- problems in it; gives back false when there is no file.
+task load_plan(dir: word) -> bool {
+    pilot path = plan_path(dir)
+    pilot mut text = ""
+    pilot mut found = false
+    if path != "" and tree_kind_of(path) == 1 {
+        pilot r = fs::read_ticket(path)
+        if fs::result_ok(r) {
+            text = fs::result_word(r)
+            found = true
+        }
+        fs::result_release(r)
+    }
+    pilot errors = fp_load(text)
+    if path != "" {
+        pilot mut lines: List<word> = []
+        for each i in 0..fp_error_count() {
+            pilot e = fp_error(i)
+            pilot mut line = 1
+            pilot mut why = e
+            if e.starts_with("line ") {
+                pilot colon = hq_find(e, ": ")
+                if colon > 5 {
+                    line = e.substring(5, colon - 5).to_int()
+                    why = e.substring(colon + 2, e.length() - colon - 2)
+                }
+            }
+            lines.push("sortie.toml warning: " + why + " (line " + word_from_int(line) + ")")
+            lines.push(" --> " + path + ":" + word_from_int(line) + ":1")
+        }
+        hq_merge_problems(canon_or(path), lines, dir)
+    }
+    give back found
+}
+
+-- path's real form when it exists, else path itself
+task canon_or(path: word) -> word {
+    if tree_kind_of(path) == 0 { give back path }
+    give back canon(path)
+}
+
+-- Saving sortie.toml reloads it, so its problems show at once.
+task plan_saved(path: word) -> void {
+    if tree_base(path) != "sortie.toml" { give back }
+    pilot found = load_plan(dir_of(canon(path)))
+    if fp_error_count() == 0 { status("sortie.toml: " + word_from_int(fp_run_count()) + " run configurations, " + word_from_int(fp_task_count()) + " tasks") }
+}
+
+-- A folder from sortie.toml: relative ones are inside dir.
+task plan_folder(dir: word, sub: word) -> word {
+    if sub == "" or sub == "." { give back dir }
+    if hq_absolute(sub) { give back sub }
+    give back tree_join(dir, sub)
+}
+
+-- Runs configuration `name` of the project proj ("" a lone folder).
+task run_config(name: word, proj: word) -> void {
+    pilot dir = plan_dir()
+    pilot found = load_plan(dir)
+    pilot i = fp_run_index(name)
+    if i < 0 {
+        ap_w[20] = ""
+        status("sortie.toml has no run configuration " + name + " any more; F5 runs the project again.")
+        give back
+    }
+    pilot mut args: List<word> = ["run"]
+    if fp_run_file(i) != "" { args.push(plan_folder(dir, fp_run_file(i))) }
+    else if proj == "" {
+        if ap[1] < 0 or not tab_is_freak() {
+            status("Run configuration " + name + " needs a file = \"...\" (no hangar.toml here).")
+            give back
+        }
+        args.push(canon(tb_path[ap[1]]))
+    }
+    pilot flags = fp_run_flags(i)
+    for each f in 0..flags.length() { args.push(flags[f]) }
+    -- the program may run in another folder: freak still finds the project
+    if proj != "" { args.push("--manifest-path=" + tree_join(proj, "hangar.toml")) }
+    pilot pargs = fp_run_args(i)
+    if pargs.length() > 0 {
+        args.push("--")
+        for each a in 0..pargs.length() { args.push(pargs[a]) }
+    }
+    pilot cwd = plan_folder(dir, fp_run_cwd(i))
+    if tree_kind_of(cwd) != 2 {
+        status("Run configuration " + name + ": cwd " + cwd + " isn't a folder.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start_env(0, 3, args, cwd, fp_run_env(i))
+    if started { ap[12] = 3 }
+}
+
+-- Opens a pick list (PICK_RUN or PICK_TASK) in the command bar.
+task open_pick(what: int) -> void {
+    pilot dir = plan_dir()
+    if dir == "" {
+        status("Open a folder first: sortie.toml lives in it.")
+        give back
+    }
+    pilot found = load_plan(dir)
+    pk_key.clear()
+    pk_label.clear()
+    pk_note.clear()
+    if what == PICK_RUN {
+        pk_key.push("")
+        pk_label.push("default")
+        pk_note.push("freak run, the project's entry or the open file")
+        for each i in 0..fp_run_count() {
+            pk_key.push(fp_run_name(i))
+            pk_label.push(fp_run_name(i))
+            pilot mut note = fp_run_file(i)
+            if note == "" { note = "the project's entry" }
+            pilot a = fp_run_args(i)
+            if a.length() > 0 { note = note + "  " + fp_show_args(a) }
+            if fp_run_cwd(i) != "" { note = note + "   in " + fp_run_cwd(i) }
+            pk_note.push(note)
+        }
+        pk_key.push("+edit")
+        pk_label.push("Edit run configurations...")
+        pk_note.push(tree_base(plan_path(dir)))
+    } else {
+        for each i in 0..fp_task_count() {
+            pk_key.push(fp_task_name(i))
+            pk_label.push(fp_task_name(i))
+            pk_note.push(fp_task_command(i))
+        }
+        pk_key.push("+edit")
+        pk_label.push("Edit tasks...")
+        pk_note.push(tree_base(plan_path(dir)))
+    }
+    ap[74] = what
+    pl_open(PL_PICK)
+}
+
+-- Opens sortie.toml, writing the template first when there is none.
+task edit_plan() -> void {
+    pilot dir = plan_dir()
+    if dir == "" {
+        status("Open a folder first: sortie.toml lives in it.")
+        give back
+    }
+    pilot path = plan_path(dir)
+    if tree_kind_of(path) == 0 {
+        pilot mut entry = ""
+        pilot man = tree_join(dir, "hangar.toml")
+        if tree_kind_of(man) == 1 {
+            pilot r = fs::read_ticket(man)
+            if fs::result_ok(r) {
+                fp_manifest(fs::result_word(r))
+                entry = fp_project_entry()
+            }
+            fs::result_release(r)
+        }
+        pilot w = fs::write_checked(path, fp_template(entry))
+        pilot ok_w = fs::result_ok(w)
+        if not ok_w { status("Couldn't write " + path + ": " + fs::result_error(w)) }
+        fs::result_release(w)
+        if not ok_w { give back }
+        after_files_changed(path)
+    }
+    pilot opened = sortie_open_file(path)
+}
+
+-- Runs task `name` from sortie.toml in the output panel.
+task run_task(name: word) -> void {
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    pilot dir = plan_dir()
+    pilot found = load_plan(dir)
+    pilot i = fp_task_index(name)
+    if i < 0 or fp_task_command(i).trim() == "" {
+        status("sortie.toml has no task " + name + " with a command.")
+        give back
+    }
+    pilot cwd = plan_folder(dir, fp_task_cwd(i))
+    if tree_kind_of(cwd) != 2 {
+        status("Task " + name + ": cwd " + cwd + " isn't a folder.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start_shell(6, fp_task_command(i), cwd, fp_task_env(i))
 }
 
 -- Checks a .fk file in the background; its errors become problems.
@@ -4775,6 +5011,8 @@ fixed pilot PL_BRANCH = 9
 -- file history: the file's commits; a pick opens that commit's diff
 fixed pilot PL_LOG = 10
 fixed pilot PL_FIX = 11
+-- a list of named things to pick (run configurations, tasks: ap[74])
+fixed pilot PL_PICK = 13
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -4837,6 +5075,11 @@ task pl_refresh() -> void {
         pl_symbols()
     } else if ap[35] == PL_FIX {
         for each i in 0..fx_count() { pl_items.push(i) }
+    } else if ap[35] == PL_PICK {
+        pilot q = pl_text().trim()
+        for each i in 0..pk_label.length() {
+            if q == "" or scout_score(q, pk_label[i]) >= 0 { pl_items.push(i) }
+        }
     } else if ap[35] == PL_LOG {
         pilot q = pl_text().trim()
         for each i in 0..git_log_rows() {
@@ -5461,6 +5704,17 @@ task pl_accept() -> void {
             pl_close()
             apply_fix(fix)
         } else { pl_close() }
+    } else if mode == PL_PICK {
+        if ap[36] < pl_items.length() {
+            pilot key: word = pk_key[pl_items[ap[36]]]
+            pilot label: word = pk_label[pl_items[ap[36]]]
+            pl_close()
+            if key == "+edit" { edit_plan() }
+            else if ap[74] == PICK_RUN {
+                ap_w[20] = key
+                status("F5 runs " + label)
+            } else if ap[74] == PICK_TASK { run_task(key) }
+        } else { pl_close() }
     } else if mode == PL_LOG {
         if ap[36] < pl_items.length() {
             pilot row = pl_items[ap[36]]
@@ -5667,6 +5921,8 @@ task paint_palette() -> void {
     if mode == PL_SYMBOL and ap[1] < 0 { hint = "Open a file first; Ctrl+T looks in the whole folder." }
     if mode == PL_WSYMBOL and rows == 0 { hint = "No definitions in the folder match." }
     if mode == PL_LOG and rows == 0 { hint = "No commit matches." }
+    if mode == PL_PICK and rows == 0 { hint = "Nothing matches." }
+    if mode == PL_PICK and ap[74] == PICK_TASK and pk_key.length() == 1 { hint = "No tasks yet: add [task.NAME] tables with a command to sortie.toml." }
     if mode == PL_BRANCH {
         pilot typed = pl_text().trim()
         if typed != "" and branch_name_new(typed) {
@@ -5693,6 +5949,8 @@ task paint_palette() -> void {
     if mode == PL_LOG { prompt = "History of " + tree_base(lh[1]) + ": pick a commit to see its change" }
     if mode == PL_FIX { prompt = "Quick fix: " + problem_msg_at(qf[1]) }
     if mode == PL_BRANCH { prompt = "Switch to branch (on " + git_branch() + "), or type a new name" }
+    if mode == PL_PICK and ap[74] == PICK_RUN { prompt = "Pick what F5 runs (now: " + run_label() + ")" }
+    if mode == PL_PICK and ap[74] == PICK_TASK { prompt = "Run a task" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
@@ -5722,6 +5980,10 @@ task paint_palette() -> void {
         } else if mode == PL_FIX {
             name = fx_label_of(pl_items[i])
             where_at = ""
+        } else if mode == PL_PICK {
+            name = pk_label[pl_items[i]]
+            where_at = pk_note[pl_items[i]]
+            if ap[74] == PICK_RUN and pk_key[pl_items[i]] == ap_w[20] { name = name + "  *" }
         } else if mode == PL_LOG {
             pilot t = git_log_row_text(pl_items[i])
             name = t
@@ -7193,6 +7455,12 @@ task menu_title(m: int) -> word {
 
 task folder_open() -> bool { give back tree_root() != "" }
 
+-- What F5 runs: "default" or the picked run configuration's name.
+task run_label() -> word {
+    if ap_w[20] == "" { give back "default" }
+    give back ap_w[20]
+}
+
 task reveal_label() -> word {
     if hq_windows() { give back "Reveal in File Explorer" }
     give back "Open Containing Folder"
@@ -7212,7 +7480,7 @@ task menu_items(m: int) -> List<word> {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
-        give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
+        give back ["run|Run (" + run_label() + ")|F5", "stop|Stop|Shift+F5", "-", "pick_run|Select Run Configuration...|", "edit_runs|Edit Run Configurations|", "-", "run_task|Run Task...|", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
     }
     if m == 6 {
         give back ["terminal|Show Terminal|Ctrl+Shift+J", "new_terminal|New Terminal|", "-", "next_terminal|Next Terminal|Alt+Right", "prev_terminal|Previous Terminal|Alt+Left", "-", "stop_terminal|Stop Shell|Ctrl+C", "kill_terminal|Kill Terminal|"]
@@ -7243,6 +7511,7 @@ task menu_enabled(act: word) -> bool {
     if act == "git_log" { give back git_ready() }
     if act == "git_stage_file" or act == "git_unstage_file" or act == "git_diff" or act == "git_blame" or act == "git_history" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
     if act == "scm" { give back folder_open() }
+    if act == "pick_run" or act == "edit_runs" or act == "run_task" { give back folder_open() }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
@@ -8188,6 +8457,9 @@ task do_action(act: word) -> void {
     else if act == "stop" { hq_stop(0) }
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
+    else if act == "pick_run" { open_pick(PICK_RUN) }
+    else if act == "edit_runs" { edit_plan() }
+    else if act == "run_task" { open_pick(PICK_TASK) }
     else if act == "quick_start" { open_quick_start() }
     else if act == "about" { status("Sortie " + sortie_version() + " Developer Preview: the FREAK IDE, written in FREAK. freak: " + hq_find_freak()) }
     else if act == "fcut" or act == "fcopy" {
