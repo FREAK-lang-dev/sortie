@@ -1,9 +1,11 @@
 -- sortie::hq: Sortie's line to the freak command line.
 --
--- Three slots, each a child process:
---   slot 0  build / run / test. Its output streams into the output panel.
---   slot 1  check. Runs quietly after a save; its errors become problems.
---   slot 2  the terminal: the system shell, reading commands from a pipe.
+-- Six slots, each a child process:
+--   slot 0     build / run / test / a task / hangar. Its output streams into
+--              the output panel.
+--   slot 1     check. Runs quietly after a save; its errors become problems.
+--   slots 2-5  terminals: the system shell, reading commands from a pipe
+--              (HQ_TERMS of them, each with its own lines).
 -- A slot is polled once a frame (hq_poll); nothing here blocks the window.
 --
 -- Every child gets a stdin pipe (FREAK 0.16.1's command_stdin_pipe). A run
@@ -16,22 +18,22 @@
 -- 2 build, 3 run, 4 test, 5 shell),
 -- stdout bytes taken, stderr bytes taken, started ms, last read ms,
 -- finished ms (0 while running), exit code, status
-pilot mut hq_live: List<int> = [0, 0, 0]
-pilot mut hq_ticket: List<int> = [0, 0, 0]
-pilot mut hq_kind: List<int> = [0, 0, 0]
-pilot mut hq_out_n: List<int> = [0, 0, 0]
-pilot mut hq_err_n: List<int> = [0, 0, 0]
-pilot mut hq_t0: List<int> = [0, 0, 0]
-pilot mut hq_read_at: List<int> = [0, 0, 0]
+pilot mut hq_live: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_ticket: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_kind: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_out_n: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_err_n: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_t0: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_read_at: List<int> = [0, 0, 0, 0, 0, 0]
 -- per slot: ms between reads; grows while a job is quiet (each read copies
 -- the whole capture, since 0.16's process API has no unread-range getter)
-pilot mut hq_gap: List<int> = [40, 40, 40]
-pilot mut hq_t1: List<int> = [0, 0, 0]
-pilot mut hq_exit: List<int> = [0, 0, 0]
-pilot mut hq_status: List<int> = [0, 0, 0]
+pilot mut hq_gap: List<int> = [40, 40, 40, 40, 40, 40]
+pilot mut hq_t1: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_exit: List<int> = [0, 0, 0, 0, 0, 0]
+pilot mut hq_status: List<int> = [0, 0, 0, 0, 0, 0]
 -- per slot: what ran ("freak run"), the folder it ran in
-pilot mut hq_label: List<word> = ["", "", ""]
-pilot mut hq_cwd: List<word> = ["", "", ""]
+pilot mut hq_label: List<word> = ["", "", "", "", "", ""]
+pilot mut hq_cwd: List<word> = ["", "", "", "", "", ""]
 -- the file slot 1 checks, and the files whose checks newer ones cut
 -- short (each once, oldest first)
 pilot mut hq_check_file: List<word> = [""]
@@ -46,16 +48,19 @@ pilot mut hq_cut_live: List<word> = []
 pilot mut hq_check_opts: List<int> = [0, 0]
 pilot mut hq_mirror: List<word> = ["", ""]
 -- per slot: stdout and stderr text that has no newline yet
-pilot mut hq_tail_out: List<word> = ["", "", ""]
-pilot mut hq_tail_err: List<word> = ["", "", ""]
+pilot mut hq_tail_out: List<word> = ["", "", "", "", "", ""]
+pilot mut hq_tail_err: List<word> = ["", "", "", "", "", ""]
 -- per slot: 1 while its stdin is open for an input line (a run, the shell)
-pilot mut hq_in_open: List<int> = [0, 0, 0]
+pilot mut hq_in_open: List<int> = [0, 0, 0, 0, 0, 0]
 
--- output panel lines (slot 0), the quiet check's lines (slot 1) and the
--- terminal's lines (slot 2)
+-- output panel lines (slot 0), the quiet check's lines (slot 1) and each
+-- terminal's lines (slots 2 to 5)
 pilot mut hq_lines: List<word> = []
 pilot mut hq_check_lines: List<word> = []
-pilot mut hq_term_lines: List<word> = []
+pilot mut hq_tl2: List<word> = []
+pilot mut hq_tl3: List<word> = []
+pilot mut hq_tl4: List<word> = []
+pilot mut hq_tl5: List<word> = []
 -- [lines added since hq_take_changes, the freak executable ("" not found yet)]
 pilot mut hq_seen: List<int> = [0]
 pilot mut hq_exe: List<word> = [""]
@@ -69,6 +74,10 @@ pilot mut pr_sev: List<int> = []
 -- the file whose check reported each problem ("" when not from one check)
 pilot mut pr_owner: List<word> = []
 
+-- slots in all, the first terminal slot, and how many terminals fit
+fixed pilot HQ_SLOTS = 6
+fixed pilot HQ_TERM0 = 2
+fixed pilot HQ_TERMS = 4
 fixed pilot HQ_KEEP = 5000
 fixed pilot HQ_LIMIT = 33554432
 fixed pilot HQ_READ_MS = 40
@@ -216,8 +225,23 @@ task hq_push_line(slot: int, line: word) -> void {
     }
     hq_seen[0] = hq_seen[0] + 1
     if slot == 2 {
-        hq_term_lines.push(hq_tidy(line))
-        hq_trim(hq_term_lines)
+        hq_tl2.push(hq_tidy(line))
+        hq_trim(hq_tl2)
+        give back
+    }
+    if slot == 3 {
+        hq_tl3.push(hq_tidy(line))
+        hq_trim(hq_tl3)
+        give back
+    }
+    if slot == 4 {
+        hq_tl4.push(hq_tidy(line))
+        hq_trim(hq_tl4)
+        give back
+    }
+    if slot == 5 {
+        hq_tl5.push(hq_tidy(line))
+        hq_trim(hq_tl5)
         give back
     }
     hq_lines.push(hq_tidy(line))
@@ -434,10 +458,10 @@ task hq_finish(slot: int) -> void {
     hq_exit[slot] = process::command_exit_code(t)
     pilot failed = hq_status[slot] == 3 or hq_status[slot] == 8
     pilot why = "Couldn't start " + hq_exe[0] + ": " + process::command_error(t)
-    if slot == 2 {
-        if failed { hq_push_line(2, "Couldn't start " + hq_label[2] + ": " + process::command_error(t)) }
-        else if hq_status[2] == 7 { hq_push_line(2, "(the shell was stopped; Enter starts a new one)") }
-        else { hq_push_line(2, "(the shell ended with exit code " + word_from_int(hq_exit[2]) + "; Enter starts a new one)") }
+    if hq_is_term(slot) {
+        if failed { hq_push_line(slot, "Couldn't start " + hq_label[slot] + ": " + process::command_error(t)) }
+        else if hq_status[slot] == 7 { hq_push_line(slot, "(the shell was stopped; Enter starts a new one)") }
+        else { hq_push_line(slot, "(the shell ended with exit code " + word_from_int(hq_exit[slot]) + "; Enter starts a new one)") }
     } else if failed {
         hq_push_line(slot, why)
         -- look for freak again next time (it may have moved or been fixed)
@@ -513,7 +537,7 @@ task hq_requeue_add(path: word) -> void {
 -- output, a job ended), so the window knows to repaint.
 task hq_poll() -> bool {
     pilot mut changed = false
-    for each slot in 0..3 {
+    for each slot in 0..HQ_SLOTS {
         pilot t = hq_ticket[slot]
         if hq_live[slot] == 1 {
             pilot st = process::command_poll(t)
@@ -621,28 +645,33 @@ task hq_shell() -> List<word> {
     give back cmd
 }
 
-task hq_term_live() -> bool { give back hq_live[2] == 1 }
+-- Whether slot is one of the terminal slots.
+task hq_is_term(slot: int) -> bool { give back slot >= HQ_TERM0 and slot < HQ_TERM0 + HQ_TERMS }
 
--- Starts the shell in cwd (a running one is stopped first). Gives back
--- false, with a line saying why, when there is no shell to start.
-task hq_term_start(cwd: word) -> bool {
-    if hq_live[2] == 1 { hq_term_stop() }
-    hq_tail_out[2] = ""
-    hq_tail_err[2] = ""
-    hq_out_n[2] = 0
-    hq_err_n[2] = 0
-    hq_t0[2] = hq_now()
-    hq_t1[2] = 0
-    hq_exit[2] = 0
-    hq_status[2] = 0
-    hq_kind[2] = 5
-    hq_cwd[2] = cwd
+task hq_term_live(slot: int) -> bool { give back hq_is_term(slot) and hq_live[slot] == 1 }
+
+-- Starts the shell in a terminal slot, in cwd (a running one is stopped
+-- first). Gives back false, with a line saying why, when there is no shell
+-- to start.
+task hq_term_start(slot: int, cwd: word) -> bool {
+    if not hq_is_term(slot) { give back false }
+    if hq_live[slot] == 1 { hq_term_stop(slot) }
+    hq_tail_out[slot] = ""
+    hq_tail_err[slot] = ""
+    hq_out_n[slot] = 0
+    hq_err_n[slot] = 0
+    hq_t0[slot] = hq_now()
+    hq_t1[slot] = 0
+    hq_exit[slot] = 0
+    hq_status[slot] = 0
+    hq_kind[slot] = 5
+    hq_cwd[slot] = cwd
     pilot cmd = hq_shell()
     if cmd[0] == "" {
-        hq_push_line(2, "Sortie can't find a shell to start (cmd.exe on Windows, $SHELL or /bin/sh elsewhere).")
+        hq_push_line(slot, "Sortie can't find a shell to start (cmd.exe on Windows, $SHELL or /bin/sh elsewhere).")
         give back false
     }
-    hq_label[2] = cmd[0]
+    hq_label[slot] = cmd[0]
     pilot t = process::command_new(cmd[0])
     for each i in 1..cmd.length() { process::command_arg(t, cmd[i]) }
     if cwd != "" { process::command_cwd(t, cwd) }
@@ -653,36 +682,57 @@ task hq_term_start(cwd: word) -> bool {
     process::command_env(t, "GIT_PAGER", "cat")
     process::command_stdin_pipe(t)
     pilot started = process::command_spawn(t, 0, HQ_LIMIT, HQ_LIMIT)
-    hq_ticket[2] = t
-    hq_live[2] = 1
-    hq_in_open[2] = 1
-    hq_read_at[2] = 0
-    hq_gap[2] = HQ_READ_MS
-    hq_push_line(2, "Shell: " + cmd[0] + "   in " + cwd)
+    hq_ticket[slot] = t
+    hq_live[slot] = 1
+    hq_in_open[slot] = 1
+    hq_read_at[slot] = 0
+    hq_gap[slot] = HQ_READ_MS
+    hq_push_line(slot, "Shell: " + cmd[0] + "   in " + cwd)
     give back true
 }
 
--- Stops the shell (and with it a command it is waiting on).
-task hq_term_stop() -> void {
-    if hq_live[2] == 0 { give back }
-    process::command_terminate(hq_ticket[2])
-    hq_finish(2)
+-- Stops a terminal's shell (and with it a command it is waiting on).
+task hq_term_stop(slot: int) -> void {
+    if not hq_term_live(slot) { give back }
+    process::command_terminate(hq_ticket[slot])
+    hq_finish(slot)
 }
 
-task hq_term_line_count() -> int {
-    if hq_live[2] == 1 and hq_tail_out[2] != "" { give back hq_term_lines.length() + 1 }
-    give back hq_term_lines.length()
+-- How many finished lines a terminal holds.
+task hq_term_kept(slot: int) -> int {
+    if slot == 2 { give back hq_tl2.length() }
+    if slot == 3 { give back hq_tl3.length() }
+    if slot == 4 { give back hq_tl4.length() }
+    if slot == 5 { give back hq_tl5.length() }
+    give back 0
 }
-task hq_term_line(i: int) -> word {
-    if i == hq_term_lines.length() { give back hq_tidy(hq_plain(hq_tail_out[2])) }
-    give back hq_term_lines[i]
+
+task hq_term_line_count(slot: int) -> int {
+    pilot n = hq_term_kept(slot)
+    if hq_term_live(slot) and hq_tail_out[slot] != "" { give back n + 1 }
+    give back n
 }
--- Ctrl+L: drops what the terminal shows, the unfinished line too (bytes
+
+task hq_term_line(slot: int, i: int) -> word {
+    if i == hq_term_kept(slot) { give back hq_tidy(hq_plain(hq_tail_out[slot])) }
+    if slot == 2 { give back hq_tl2[i] }
+    if slot == 3 { give back hq_tl3[i] }
+    if slot == 4 { give back hq_tl4[i] }
+    if slot == 5 { give back hq_tl5[i] }
+    give back ""
+}
+
+-- Ctrl+L: drops what a terminal shows, the unfinished line too (bytes
 -- already captured stay read, so they don't come back).
-task hq_term_clear() -> void {
-    hq_term_lines.clear()
-    hq_tail_out[2] = ""
-    hq_tail_err[2] = ""
+task hq_term_clear(slot: int) -> void {
+    if slot == 2 { hq_tl2.clear() }
+    if slot == 3 { hq_tl3.clear() }
+    if slot == 4 { hq_tl4.clear() }
+    if slot == 5 { hq_tl5.clear() }
+    if hq_is_term(slot) {
+        hq_tail_out[slot] = ""
+        hq_tail_err[slot] = ""
+    }
 }
 
 -- ── problems ────────────────────────────────────────────────────────────
