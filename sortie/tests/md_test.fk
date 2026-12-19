@@ -145,6 +145,11 @@ task t6() -> void {
     many = many + " x`"
     md_inline(many)
     test_assert_word("all text", many, md_run_text(0))
+    md_inline("__bold__ tail and snake__case__x")
+    test_assert_word("bold word", "bold", md_run_text(0))
+    test_assert_int("bold", 1, md_run_style(0))
+    test_assert_word("tail plain", " tail and snake__case__x", md_run_text(1))
+    test_assert_int("tail style", 0, md_run_style(1))
 }
 
 task main() {
