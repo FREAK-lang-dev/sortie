@@ -123,6 +123,10 @@ task t6() -> void {
     test_assert_word("inner fence is code", "```", md_text(0))
     test_assert_int("still code", CODE, md_kind(2))
     test_assert_int("text after", PARA, md_kind(3))
+    md_parse("\tcode\n  \tmore\n     five")
+    test_assert_word("a tab is four columns", "code", md_text(0))
+    test_assert_word("spaces then a tab", "more", md_text(1))
+    test_assert_word("past four stays", " five", md_text(2))
 }
 
 task main() {
