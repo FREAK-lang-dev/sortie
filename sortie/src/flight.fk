@@ -25,8 +25,9 @@
 pilot mut fp_rn: List<word> = []
 pilot mut fp_rfile: List<word> = []
 pilot mut fp_rcwd: List<word> = []
--- tasks: name, command, cwd
+-- tasks: name, command, cwd, the line of their header
 pilot mut fp_tn: List<word> = []
+pilot mut fp_tline: List<int> = []
 pilot mut fp_tcmd: List<word> = []
 pilot mut fp_tcwd: List<word> = []
 -- list entries: owner kind (1 run args, 2 run env, 3 run flags, 4 task
@@ -250,6 +251,17 @@ task fv_items_now() -> List<word> {
     give back out
 }
 
+-- Arguments as one line to show: ones with spaces or quotes get quotes.
+task fp_show_args(args: List<word>) -> word {
+    pilot mut out: List<word> = []
+    for each i in 0..args.length() {
+        pilot a: word = args[i]
+        if a == "" or a.contains(" ") or a.contains("\"") or a.contains("'") { out.push("\"" + a.replace("\\", "\\\\").replace("\"", "\\\"") + "\"") }
+        else { out.push(a) }
+    }
+    give back out.join(" ")
+}
+
 -- Splits a command-line string into arguments: spaces separate, "double"
 -- and 'single' quotes group, \" inside double quotes is a quote.
 task fp_split_args(s: word) -> List<word> {
@@ -343,6 +355,7 @@ task fp_clear() -> void {
     fp_rfile.clear()
     fp_rcwd.clear()
     fp_tn.clear()
+    fp_tline.clear()
     fp_tcmd.clear()
     fp_tcwd.clear()
     fp_lk.clear()
@@ -391,6 +404,7 @@ task fp_load(text: word) -> int {
                 if fp_task_index(name) >= 0 { fp_note(n + 1, "there is already a task called " + name) }
                 else {
                     fp_tn.push(name)
+                    fp_tline.push(n + 1)
                     fp_tcmd.push("")
                     fp_tcwd.push("")
                     sec = 2
@@ -450,7 +464,7 @@ task fp_load(text: word) -> int {
         }
     }
     for each k in 0..fp_tn.length() {
-        if fp_tcmd[k].trim() == "" { fp_err.push("task " + fp_tn[k] + " has no command") }
+        if fp_tcmd[k].trim() == "" { fp_note(fp_tline[k], "task " + fp_tn[k] + " has no command") }
     }
     give back fp_err.length()
 }

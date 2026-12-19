@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::flight::{fp_value, fp_value_kind, fp_value_count, fp_value_item, fp_split_args, fp_header, fp_pair, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_name, fp_project_version, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_dep_count, fp_dep_name, fp_dep_spec, fp_test_of_path, fp_test_result}
+use self::flight::{fp_show_args, fp_value, fp_value_kind, fp_value_count, fp_value_item, fp_split_args, fp_header, fp_pair, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_name, fp_project_version, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_dep_count, fp_dep_name, fp_dep_spec, fp_test_of_path, fp_test_result}
 
 -- values: strings with escapes, literal strings, arrays, inline tables
 task t1() -> void {
@@ -40,6 +40,10 @@ task t2() -> void {
     test_assert_word("escaped quote inside", "x\"y", a[5])
     test_assert_word("empty quoted", "", a[6])
     test_assert_int("nothing", 0, fp_split_args("   ").length())
+    test_assert_word("shown", "--level 3 \"two words\" \"single \\\"q\\\"\" \"a\\\"b\" \"x\\\"y\" \"\"", fp_show_args(a))
+    pilot back = fp_split_args(fp_show_args(a))
+    test_assert_int("shown splits back", 7, back.length())
+    test_assert_word("same args back", "single \"q\"", back[3])
 }
 
 -- headers and key = value lines
@@ -106,7 +110,7 @@ task t4() -> void {
     test_assert("other tables are named", all.contains("line 15: Sortie reads [run.NAME] and [task.NAME] tables; [other] is skipped"))
     test_assert("a second run of one name", all.contains("line 17: there is already a run configuration called game"))
     test_assert("a second task of one name", all.contains("line 18: there is already a task called lint"))
-    test_assert("a task needs a command", all.contains("task empty has no command"))
+    test_assert("a task needs a command", all.contains("line 14: task empty has no command"))
 }
 
 -- wrong values say which line and why; good lines around them still count
@@ -133,7 +137,7 @@ task t5() -> void {
     test_assert_word("not a pair", "line 9: lines look like key = value", fp_error(6))
     test_assert_word("command type", "line 11: command is a \"string\"", fp_error(7))
     test_assert_word("task key", "line 12: a task has command, cwd and env; shell is skipped", fp_error(8))
-    test_assert_word("no command", "task b has no command", fp_error(9))
+    test_assert_word("no command", "line 10: task b has no command", fp_error(9))
     test_assert_word("good line kept", "ok", fp_run_cwd(0))
 }
 
