@@ -190,6 +190,11 @@ task fp_value_at(s: word, from: int) -> int {
                 fv_why[0] = "inline table entries look like NAME = \"value\""
                 give back 0 - 1
             }
+            -- entries become NAME=value: a quoted "A=B" would set A
+            if key.contains("=") {
+                fv_why[0] = "a name can't contain = (\"" + key + "\")"
+                give back 0 - 1
+            }
             i = fp_skip(s, i + 1)
             pilot mut val = ""
             if i < s.length() and (s.byte_at(i) == 34 or s.byte_at(i) == 39) {
