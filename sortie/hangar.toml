@@ -23,6 +23,7 @@ live = "src/live.fk"
 fixes = "src/fixes.fk"
 diff = "src/diff.fk"
 git = "src/git.fk"
+flight = "src/flight.fk"
 app = "src/app.fk"
 
 [exports]
@@ -77,3 +78,4 @@ live = "tests/live_test.fk"
 fixes = "tests/fixes_test.fk"
 diff = "tests/diff_test.fk"
 git = "tests/git_test.fk"
+flight = "tests/flight_test.fk"

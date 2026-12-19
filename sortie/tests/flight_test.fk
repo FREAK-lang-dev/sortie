@@ -1,0 +1,196 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::flight::{fp_value, fp_value_kind, fp_value_count, fp_value_item, fp_split_args, fp_header, fp_pair, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_name, fp_project_version, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_dep_count, fp_dep_name, fp_dep_spec, fp_test_of_path, fp_test_result}
+
+-- values: strings with escapes, literal strings, arrays, inline tables
+task t1() -> void {
+    test_assert("string", fp_value("\"a \\\"b\\\" \\\\ c\""))
+    test_assert_int("string kind", 1, fp_value_kind())
+    test_assert_word("escapes", "a \"b\" \\ c", fp_value_item(0))
+    test_assert("literal string", fp_value("'C:\\work\\x'  # a comment"))
+    test_assert_word("literal keeps backslashes", "C:\\work\\x", fp_value_item(0))
+    test_assert("array", fp_value("[\"--level\", '3', 4 ]"))
+    test_assert_int("array kind", 2, fp_value_kind())
+    test_assert_int("array items", 3, fp_value_count())
+    test_assert_word("bare item", "4", fp_value_item(2))
+    test_assert("empty array", fp_value("[]"))
+    test_assert_int("no items", 0, fp_value_count())
+    test_assert("table", fp_value("\{ FREAK_LOG = \"debug\", \"two words\" = 'x=y', N = 3 }"))
+    test_assert_int("table kind", 3, fp_value_kind())
+    test_assert_word("table entry", "FREAK_LOG=debug", fp_value_item(0))
+    test_assert_word("quoted key, = in the value", "two words=x=y", fp_value_item(1))
+    test_assert_word("bare value", "N=3", fp_value_item(2))
+    test_assert("bare word", fp_value("true"))
+    test_assert_int("bare kind", 4, fp_value_kind())
+    test_assert("unclosed string", not fp_value("\"abc"))
+    test_assert("unclosed array", not fp_value("[\"a\", "))
+    test_assert("missing comma", not fp_value("[\"a\" \"b\"]"))
+    test_assert("trailing junk", not fp_value("\"a\" \"b\""))
+    test_assert("table needs =", not fp_value("\{ A \"b\" }"))
+    test_assert("no value", not fp_value("   "))
+}
+
+-- command-line strings split like a shell would
+task t2() -> void {
+    pilot a = fp_split_args("  --level 3 \"two words\" 'single \"q\"' a\\\"b \"x\\\"y\" ''")
+    test_assert_int("count", 7, a.length())
+    test_assert_word("first", "--level", a[0])
+    test_assert_word("double quoted", "two words", a[2])
+    test_assert_word("single keeps double", "single \"q\"", a[3])
+    test_assert_word("backslash outside quotes keeps the quote", "a\"b", a[4])
+    test_assert_word("escaped quote inside", "x\"y", a[5])
+    test_assert_word("empty quoted", "", a[6])
+    test_assert_int("nothing", 0, fp_split_args("   ").length())
+}
+
+-- headers and key = value lines
+task t3() -> void {
+    test_assert_word("plain", "run.game", fp_header("[run.game]"))
+    test_assert_word("quoted", "task.lint all", fp_header("[ task.\"lint all\" ]  # c"))
+    test_assert_word("not closed", "", fp_header("[run.x"))
+    test_assert_word("not a header", "", fp_header("a = 1"))
+    pilot kv = fp_pair("  args = [\"a\"] ")
+    test_assert_word("key", "args", kv[0])
+    test_assert_word("value text", " [\"a\"]", kv[1])
+    pilot q = fp_pair("\"my key\" = 1")
+    test_assert_word("quoted key", "my key", q[0])
+    test_assert_int("comment", 0, fp_pair("# x = 1").length())
+    test_assert_int("no =", 0, fp_pair("just words").length())
+}
+
+-- a whole sortie.toml: configurations, tasks, and what is wrong in it
+task t4() -> void {
+    pilot mut t = "# top comment\n"
+    t = t + "[run.game]\n"
+    t = t + "file = \"src/main.fk\"\n"
+    t = t + "args = [\"--level\", \"3\"]\n"
+    t = t + "env = \{ FREAK_LOG = \"debug\", SEED = 7 }\n"
+    t = t + "cwd = \"examples\"\r\n"
+    t = t + "flags = \"--c --O3\"\n\n"
+    t = t + "[run.\"plain run\"]\n"
+    t = t + "[task.lint]\n"
+    t = t + "command = \"freak check src/app.fk\"\n"
+    t = t + "cwd = \"tools\"\n"
+    t = t + "env = \{ A = \"1\" }\n"
+    t = t + "[task.empty]\n"
+    t = t + "[other]\n"
+    t = t + "skipped = \"yes\"\n"
+    t = t + "[run.game]\n"
+    t = t + "[task.lint]\n"
+    test_assert_int("errors", 4, fp_load(t))
+    test_assert_int("runs", 2, fp_run_count())
+    test_assert_word("run name", "game", fp_run_name(0))
+    test_assert_word("quoted run name", "plain run", fp_run_name(1))
+    test_assert_word("file", "src/main.fk", fp_run_file(0))
+    test_assert_word("cwd (CRLF line)", "examples", fp_run_cwd(0))
+    pilot args = fp_run_args(0)
+    test_assert_int("args", 2, args.length())
+    test_assert_word("arg", "3", args[1])
+    pilot env = fp_run_env(0)
+    test_assert_int("env", 2, env.length())
+    test_assert_word("env pair", "SEED=7", env[1])
+    pilot flags = fp_run_flags(0)
+    test_assert_int("flags from one string", 2, flags.length())
+    test_assert_word("flag", "--O3", flags[1])
+    test_assert_int("an empty run has no args", 0, fp_run_args(1).length())
+    test_assert_word("an empty run's file", "", fp_run_file(1))
+    test_assert_int("index", 1, fp_run_index("plain run"))
+    test_assert_int("no such run", 0 - 1, fp_run_index("nope"))
+    test_assert_int("tasks", 2, fp_task_count())
+    test_assert_word("task", "lint", fp_task_name(0))
+    test_assert_word("command", "freak check src/app.fk", fp_task_command(0))
+    test_assert_word("task cwd", "tools", fp_task_cwd(0))
+    test_assert_word("task env", "A=1", fp_task_env(0)[0])
+    test_assert_int("task index", 1, fp_task_index("empty"))
+    pilot mut all = ""
+    for each i in 0..fp_error_count() { all = all + fp_error(i) + "\n" }
+    test_assert("other tables are named", all.contains("line 15: Sortie reads [run.NAME] and [task.NAME] tables; [other] is skipped"))
+    test_assert("a second run of one name", all.contains("line 17: there is already a run configuration called game"))
+    test_assert("a second task of one name", all.contains("line 18: there is already a task called lint"))
+    test_assert("a task needs a command", all.contains("task empty has no command"))
+}
+
+-- wrong values say which line and why; good lines around them still count
+task t5() -> void {
+    pilot mut t = "loose = 1\n"
+    t = t + "[run.a]\n"
+    t = t + "args = \{ x = \"1\" }\n"
+    t = t + "env = [\"A=1\"]\n"
+    t = t + "file = [\"x\"]\n"
+    t = t + "colour = \"red\"\n"
+    t = t + "cwd = \"ok\"\n"
+    t = t + "args = [\"open\",\n"
+    t = t + "what\n"
+    t = t + "[task.b]\n"
+    t = t + "command = 3\n"
+    t = t + "shell = \"bash\"\n"
+    test_assert_int("errors", 10, fp_load(t))
+    test_assert_word("outside a table", "line 1: loose sits outside a [run.NAME] or [task.NAME] table", fp_error(0))
+    test_assert_word("args type", "line 3: args is a [\"list\", \"of strings\"] or one \"string\"", fp_error(1))
+    test_assert_word("env type", "line 4: env is a table: env = \{ NAME = \"value\" }", fp_error(2))
+    test_assert_word("file type", "line 5: file is a \"string\"", fp_error(3))
+    test_assert_word("unknown key", "line 6: a run configuration has file, args, env, cwd and flags; colour is skipped", fp_error(4))
+    test_assert_word("unclosed array", "line 8: args: an array isn't closed (keep it on one line)", fp_error(5))
+    test_assert_word("not a pair", "line 9: lines look like key = value", fp_error(6))
+    test_assert_word("command type", "line 11: command is a \"string\"", fp_error(7))
+    test_assert_word("task key", "line 12: a task has command, cwd and env; shell is skipped", fp_error(8))
+    test_assert_word("no command", "task b has no command", fp_error(9))
+    test_assert_word("good line kept", "ok", fp_run_cwd(0))
+}
+
+-- the template parses clean
+task t6() -> void {
+    test_assert_int("template is clean", 0, fp_load(fp_template("src/game.fk")))
+    test_assert_word("template run file", "src/game.fk", fp_run_file(0))
+    test_assert_int("template tasks", 2, fp_task_count())
+    test_assert_int("template without an entry", 0, fp_load(fp_template("")))
+    test_assert_word("default file", "src/main.fk", fp_run_file(0))
+}
+
+-- hangar.toml's project, tests and dependencies
+task t7() -> void {
+    pilot mut t = "[project]\nname = \"sortie\"\nversion = \"0.1.0\"\nentry = \"src/main.fk\"\n\n"
+    t = t + "[tests]\nshiranui = \"tests/shiranui_test.fk\"\nhq = 'tests\\hq_test.fk'\n\n"
+    t = t + "[dependencies]\ncockpit = \"^0.4.0\"\ncockpit-sumi = \{ path = \"../cockpit-sumi\" }\nodd = 3 x\n"
+    fp_manifest(t)
+    test_assert_word("name", "sortie", fp_project_name())
+    test_assert_word("version", "0.1.0", fp_project_version())
+    test_assert_word("entry", "src/main.fk", fp_project_entry())
+    test_assert_int("tests", 2, fp_test_count())
+    test_assert_word("test name", "hq", fp_test_name(1))
+    test_assert_word("test path", "tests\\hq_test.fk", fp_test_path(1))
+    test_assert_int("test of path (slashes either way)", 1, fp_test_of_path("tests/hq_test.fk"))
+    test_assert_int("not a test", 0 - 1, fp_test_of_path("src/app.fk"))
+    test_assert_int("deps", 3, fp_dep_count())
+    test_assert_word("dep", "cockpit", fp_dep_name(0))
+    test_assert_word("version spec", "^0.4.0", fp_dep_spec(0))
+    test_assert_word("table spec", "path=../cockpit-sumi", fp_dep_spec(1))
+    test_assert_word("odd spec as written", "3 x", fp_dep_spec(2))
+    fp_manifest("")
+    test_assert_int("empty manifest", 0, fp_test_count() + fp_dep_count())
+}
+
+-- freak test's result lines
+task t8() -> void {
+    pilot r = fp_test_result("TEST one [tests/one_test.fk]: passed")
+    test_assert_int("parts", 3, r.length())
+    test_assert_word("name", "one", r[0])
+    test_assert_word("path", "tests/one_test.fk", r[1])
+    test_assert_word("outcome", "passed", r[2])
+    pilot b = fp_test_result("TEST odd [dir [x]/a_test.fk]: build_failed")
+    test_assert_word("name before the first bracket", "odd", b[0])
+    test_assert_word("brackets in the path", "dir [x]/a_test.fk", b[1])
+    test_assert_word("build failed", "build_failed", b[2])
+    test_assert_int("other line", 0, fp_test_result("  build: passed (3413 ms), exit 0").length())
+    test_assert_int("no outcome", 0, fp_test_result("TEST x").length())
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+    t6()
+    t7()
+    t8()
+}
