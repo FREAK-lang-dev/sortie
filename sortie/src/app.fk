@@ -3,7 +3,7 @@
 -- painted with sumi; cockpit-sumi runs the window, events and damage repaint.
 
 use cockpit::{Cockpit, cockpit_theme_dark}
-use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
+use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_over_picture, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
@@ -16,6 +16,7 @@ use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_ro
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
+use kagami::{Kagami, gaze_limit, kagami_ok, kagami_curse, kagami_release, width_of, height_of, format_of, resize, from_rgba}
 use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has, MD_HEADING, MD_PARA, MD_CODE, MD_BULLET, MD_NUMBER, MD_QUOTE, MD_RULE, MD_TABLE, MS_BOLD, MS_ITALIC, MS_CODE, MS_LINK, MS_STRIKE}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
@@ -305,14 +306,21 @@ task sortie_open_file(path: word) -> bool {
         activate(open)
         give back true
     }
-    pilot t = fs::read_ticket(path)
-    if not fs::result_ok(t) {
-        status("Couldn't open " + path + ": " + fs::result_error(t))
+    -- an image opens as a picture: its bytes are no text to edit
+    pilot mut text = ""
+    if not is_image(path) {
+        pilot t = fs::read_ticket(path)
+        if not fs::result_ok(t) {
+            status("Couldn't open " + path + ": " + fs::result_error(t))
+            fs::result_release(t)
+            give back false
+        }
+        text = fs::result_word(t)
         fs::result_release(t)
+    } else if not fs::exists(path) {
+        status("Couldn't open " + path + ": it isn't there")
         give back false
     }
-    pilot text = fs::result_word(t)
-    fs::result_release(t)
     leave_tab()
     stash()
     pilot id = ap[17]
@@ -343,6 +351,10 @@ task sortie_open_file(path: word) -> bool {
 task save_active() -> void {
     pilot a = ap[1]
     if a < 0 { give back }
+    if is_image(tb_name[a]) {
+        status("Images open read-only in Sortie; there is nothing to save.")
+        give back
+    }
     -- a new tab has no file yet
     if tb_path[a] == "" {
         ask_save_as()
@@ -424,6 +436,14 @@ task disk_changed(i: int, st: word) -> void {
         tb_stamp[i] = st
         tb_clash[i] = 1
         status(tb_name[i] + " was deleted outside Sortie; Save writes it again (auto save won't)")
+        give back
+    }
+    if is_image(tb_name[i]) {
+        -- the picture decodes again from the new stamp
+        tb_stamp[i] = st
+        tb_clash[i] = 0
+        if i == ap[1] { status("Reloaded " + tb_name[i] + " (changed outside Sortie)") }
+        sumi_redraw()
         give back
     }
     pilot mut dirty = tb_dirty[i] == 1
@@ -1284,6 +1304,11 @@ task press(x: int, y: int) -> void {
         ap[12] = 0
         give back
     }
+    if tab_is_image() {
+        ap[12] = 0
+        if y >= ed_y() + IV_HEAD_H { iv_click() }
+        give back
+    }
     click_editor(x, y)
 }
 
@@ -1324,6 +1349,8 @@ task wheel(dy: int) -> void {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if df[0] > 0 and ap[20] >= ed_x() {
         diff_wheel(dy)
+    } else if tab_is_image() and ap[20] >= ed_x() {
+        iv_wheel(dy)
     } else if shift() {
         ap[5] = ap[5] - dy * cell_w() * 8
     } else {
@@ -1364,6 +1391,7 @@ task handle_events() -> void {
             } else if pressed != 0 and tree_key(key) {
             } else if pressed != 0 and input_key(key) {
             } else if pressed != 0 and diff_key(key) {
+            } else if pressed != 0 and image_key(key) {
             } else if pressed != 0 and completion_key(key) {
             } else if pressed != 0 {
                 -- an editing key the explorer didn't take moves focus to the editor
@@ -1388,7 +1416,7 @@ task handle_events() -> void {
                 pl_type(char_to_word(ch))
             } else if ch >= 32 and search_has_focus() and (not ctrl() or alt()) {
                 search_type(char_to_word(ch))
-            } else if ch >= 32 and df[0] > 0 {
+            } else if ch >= 32 and (df[0] > 0 or tab_is_image()) {
                 -- the diff view is read-only, whichever side has focus: the
                 -- file under it is hidden
             } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
@@ -3486,6 +3514,340 @@ task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     }
 }
 
+-- ── image viewer ──────────────────────────────────────────────────────
+-- An image file opens in a read-only tab: kagami decodes it, the visible
+-- part is blended over a checkerboard, and cockpit-sumi lays it over the
+-- frame (sumi has no image op). Click toggles fit / actual size,
+-- Ctrl+wheel zooms, the wheel and arrow keys pan, 0 fits, 1 is 100%.
+
+fixed pilot IV_HEAD_H = 34
+fixed pilot IV_PAD = 16
+-- files bigger than this aren't decoded (kagami reads at most 64 MiB)
+fixed pilot IV_MAX_BYTES = 67108864
+fixed pilot C_IV_CHECK_A = 0x2A2B38
+fixed pilot C_IV_CHECK_B = 0x222330
+
+-- the decoded image (0 or 1) and the picture shown (0 or 1)
+pilot mut iv_img: List<Kagami> = []
+-- the image scaled down for a zoom under 100% (0 or 1)
+pilot mut iv_small: List<Kagami> = []
+pilot mut iv_pic: List<Kagami> = []
+-- [canonical path + "|" + disk stamp decoded, why it couldn't be]
+pilot mut iv_src: List<word> = ["", ""]
+-- [zoom % (0 = fit), pan x, pan y, picture generation, decode waits a
+--  frame (1), zoom of iv_small, picture x, picture y, picture w,
+--  picture h, view x, view y, view w, view h]
+pilot mut iv: List<int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+-- what the picture was made from: [decode count, zoom %, pan x, pan y, view w, view h]
+pilot mut iv_made: List<int> = [0 - 1, 0, 0, 0, 0, 0]
+pilot mut iv_decodes: List<int> = [0]
+-- the zoom shown, in percent
+pilot mut iv_shown_zoom: List<int> = [100]
+
+pilot mut iv_steps: List<int> = [10, 25, 33, 50, 67, 100, 150, 200, 300, 400, 600, 800, 1600]
+
+task is_image(name: word) -> bool {
+    pilot n = name.to_lower()
+    give back n.ends_with(".png") or n.ends_with(".jpg") or n.ends_with(".jpeg") or n.ends_with(".bmp") or n.ends_with(".qoi") or n.ends_with(".ppm") or n.ends_with(".pgm") or n.ends_with(".pbm") or n.ends_with(".pnm") or n.ends_with(".gif") or n.ends_with(".webp")
+}
+
+task tab_is_image() -> bool {
+    if ap[1] < 0 { give back false }
+    give back is_image(tb_name[ap[1]])
+}
+
+-- Editing actions an image tab refuses (it has no text to change or save).
+task image_read_only(act: word) -> bool {
+    if not tab_is_image() or df[0] > 0 { give back false }
+    if act == "paste" { give back ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus() }
+    give back act == "save" or act == "save_as" or act == "cut" or act == "copy" or act == "undo" or act == "redo" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_change" or act == "prev_change" or act == "peek_change" or act == "next_conflict" or act == "md_preview"
+}
+
+task iv_max(a: int, b: int) -> int {
+    if a > b { give back a }
+    give back b
+}
+
+task iv_drop(list: List<Kagami>) -> void {
+    pilot mut l = list
+    for each i in 0..l.length() { kagami_release(l[i]) }
+    l.clear()
+}
+
+-- Decodes the active image tab's file when it isn't the one decoded (or
+-- it changed on disk). The first frame only says "Opening", so the
+-- window shows that before the decode holds it.
+task iv_ensure() -> bool {
+    pilot a = ap[1]
+    pilot key = tb_canon[a] + "|" + tb_stamp[a]
+    if key == iv_src[0] { give back true }
+    if iv[4] == 0 {
+        iv[4] = 1
+        sumi_redraw()
+        give back false
+    }
+    iv[4] = 0
+    iv_drop(iv_img)
+    iv_drop(iv_small)
+    iv_drop(iv_pic)
+    iv_src[0] = key
+    iv_src[1] = ""
+    iv[0] = 0
+    iv[1] = 0
+    iv[2] = 0
+    iv[5] = 0
+    iv_decodes[0] = iv_decodes[0] + 1
+    pilot img = gaze_limit(tb_canon[a], IV_MAX_BYTES)
+    if kagami_ok(img) {
+        iv_img.push(img)
+    } else {
+        iv_src[1] = kagami_curse(img)
+        kagami_release(img)
+    }
+    sumi_redraw()
+    give back true
+}
+
+-- The zoom shown, in percent: the fit zoom when iv[0] is 0 (never more
+-- than 100%, so small images stay crisp).
+task iv_zoom(vw: int, vh: int) -> int {
+    if iv[0] > 0 { give back iv[0] }
+    pilot iw = width_of(iv_img[0])
+    pilot ih = height_of(iv_img[0])
+    pilot mut z = 100
+    if iw * z / 100 > vw { z = vw * 100 / iw }
+    if ih * z / 100 > vh { z = vh * 100 / ih }
+    if z < 1 { z = 1 }
+    give back z
+}
+
+task iv_clamp_pan(sw: int, sh: int, vw: int, vh: int) -> void {
+    pilot mut most_x = sw - vw
+    if most_x < 0 { most_x = 0 }
+    pilot mut most_y = sh - vh
+    if most_y < 0 { most_y = 0 }
+    if iv[1] > most_x { iv[1] = most_x }
+    if iv[2] > most_y { iv[2] = most_y }
+    if iv[1] < 0 { iv[1] = 0 }
+    if iv[2] < 0 { iv[2] = 0 }
+}
+
+-- Builds the picture: the visible part of the image at zoom z, blended
+-- over a checkerboard. Under 100% it samples a smoothly scaled copy,
+-- from 100% up the image itself (nearest pixel: you see the pixels).
+task iv_make(z: int, pw: int, ph: int) -> void {
+    pilot full = iv_img[0]
+    pilot sw = width_of(full) * z / 100
+    pilot sh = height_of(full) * z / 100
+    pilot mut fw = sw
+    if fw > pw { fw = pw }
+    pilot mut fh = sh
+    if fh > ph { fh = ph }
+    if fw < 1 or fh < 1 { give back }
+    pilot mut f = z
+    pilot mut src = full
+    if z < 100 {
+        if iv_small.length() == 0 or iv[5] != z {
+            iv_drop(iv_small)
+            iv_small.push(resize(full, iv_max(sw, 1), iv_max(sh, 1)))
+            iv[5] = z
+        }
+        src = iv_small[0]
+        f = 100
+    }
+    pilot srcw = width_of(src)
+    pilot srch = height_of(src)
+    pilot mut px = src.px
+    pilot mut out = ByteBuffer::with_capacity(fw * fh * 4)
+    for each vy in 0..fh {
+        pilot mut sy = (iv[2] + vy) * 100 / f
+        if sy >= srch { sy = srch - 1 }
+        pilot mut last_sx = 0 - 1
+        pilot mut r = 0
+        pilot mut g = 0
+        pilot mut b = 0
+        pilot mut al = 0
+        for each vx in 0..fw {
+            pilot mut sx = (iv[1] + vx) * 100 / f
+            if sx >= srcw { sx = srcw - 1 }
+            if sx != last_sx {
+                if sx != last_sx + 1 { px.seek((sy * srcw + sx) * 4) }
+                r = px.read_byte()
+                g = px.read_byte()
+                b = px.read_byte()
+                al = px.read_byte()
+                last_sx = sx
+            }
+            if al == 255 {
+                out.write_byte(r)
+                out.write_byte(g)
+                out.write_byte(b)
+            } else {
+                pilot mut bg = C_IV_CHECK_A
+                if ((vx / 8) + (vy / 8)) % 2 == 1 { bg = C_IV_CHECK_B }
+                pilot br = bg / 65536
+                pilot bgg = bg / 256 % 256
+                pilot bb = bg % 256
+                out.write_byte((r * al + br * (255 - al)) / 255)
+                out.write_byte((g * al + bgg * (255 - al)) / 255)
+                out.write_byte((b * al + bb * (255 - al)) / 255)
+            }
+            out.write_byte(255)
+        }
+    }
+    iv_drop(iv_pic)
+    iv_pic.push(from_rgba(fw, fh, out))
+}
+
+task iv_header(x0: int, y0: int, w: int) -> void {
+    sumi_rect(x0, y0, w, IV_HEAD_H, 0, C_SIDE, 255)
+    sumi_rect(x0, y0 + IV_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
+    pilot name: word = tb_name[ap[1]]
+    sumi_text_snapped(x0 + 14, y0 + 22, name, 13, 1, C_TEXT, 255)
+    pilot mut info = ""
+    if iv_img.length() > 0 {
+        pilot img = iv_img[0]
+        info = word_from_int(width_of(img)) + " x " + word_from_int(height_of(img)) + "   " + format_of(img) + "   " + word_from_int(iv_shown_zoom[0]) + "%"
+        if iv[0] == 0 { info = info + " (fit)" }
+    }
+    sumi_text_snapped(x0 + 28 + sumi_text_width(name, 13, 1), y0 + 22, info, 12, 0, C_DIM, 255)
+    pilot hint = "Click: fit / 100%   Ctrl+wheel: zoom"
+    sumi_text_snapped(x0 + w - 14 - sumi_text_width(hint, 12, 0), y0 + 22, hint, 12, 0, C_FAINT, 255)
+}
+
+-- Paints the image tab and works out where the picture goes (iv[6..13]);
+-- sortie_step shows it with sumi_over_picture.
+task paint_image(x0: int, y0: int, w: int, h: int) -> void {
+    iv[8] = 0
+    pilot ready = iv_ensure()
+    if iv_img.length() > 0 { iv_make_ready(x0, y0, w, h) }
+    iv_header(x0, y0, w)
+    pilot by = y0 + IV_HEAD_H
+    if not ready {
+        sumi_text_snapped(x0 + IV_PAD, by + 30, "Opening " + tb_name[ap[1]] + "...", 13, 0, C_DIM, 255)
+        give back
+    }
+    if iv_img.length() == 0 {
+        sumi_text_snapped(x0 + IV_PAD, by + 30, "Sortie can't show this image.", 13, 0, C_TEXT, 255)
+        sumi_text_snapped(x0 + IV_PAD, by + 54, iv_src[1], 12, 0, C_DIM, 255)
+        give back
+    }
+    -- under the picture: the same checkerboard colour, so a frame painted
+    -- while a menu hides the picture doesn't flash
+    sumi_rect(iv[6], iv[7], iv[8], iv[9], 0, C_IV_CHECK_B, 255)
+}
+
+task iv_make_ready(x0: int, y0: int, w: int, h: int) -> void {
+    pilot vx = x0 + IV_PAD
+    pilot vy = y0 + IV_HEAD_H + IV_PAD
+    pilot vw = w - 2 * IV_PAD
+    pilot vh = h - IV_HEAD_H - 2 * IV_PAD
+    if vw < 8 or vh < 8 { give back }
+    pilot z = iv_zoom(vw, vh)
+    pilot sw = width_of(iv_img[0]) * z / 100
+    pilot sh = height_of(iv_img[0]) * z / 100
+    iv_clamp_pan(sw, sh, vw, vh)
+    if iv_made[0] != iv_decodes[0] or iv_made[1] != z or iv_made[2] != iv[1] or iv_made[3] != iv[2] or iv_made[4] != vw or iv_made[5] != vh {
+        iv_make(z, vw, vh)
+        iv_made[0] = iv_decodes[0]
+        iv_made[1] = z
+        iv_made[2] = iv[1]
+        iv_made[3] = iv[2]
+        iv_made[4] = vw
+        iv_made[5] = vh
+        iv[3] = iv[3] + 1
+    }
+    if iv_pic.length() == 0 { give back }
+    pilot pw = width_of(iv_pic[0])
+    pilot ph = height_of(iv_pic[0])
+    -- centred when smaller than the view
+    iv[6] = vx + (vw - pw) / 2
+    iv[7] = vy + (vh - ph) / 2
+    iv[8] = pw
+    iv[9] = ph
+    iv[10] = vx
+    iv[11] = vy
+    iv[12] = vw
+    iv[13] = vh
+    iv_shown_zoom[0] = z
+}
+
+-- The picture is laid on top only while nothing sumi draws could be over it.
+task iv_showing() -> bool {
+    if ap[1] < 0 or df[0] > 0 or not tab_is_image() or iv_pic.length() == 0 or iv[8] == 0 { give back false }
+    if ap[49] != 0 or ap[35] > 0 { give back false }
+    -- an activity bar tip reaching past the sidebar
+    if ap[20] < ACT_W and ap[19] != 1 and now() - ap[40] >= HOVER_MS and act_tip(act_slot(ap[21])) != "" {
+        pilot tip_w = sumi_text_width(act_tip(act_slot(ap[21])), 12, 0) + 26
+        if ACT_W + tip_w >= ed_x() { give back false }
+    }
+    give back true
+}
+
+task iv_set_zoom(z: int) -> void {
+    if iv_img.length() == 0 { give back }
+    -- keep the middle of the view where it was
+    pilot old = iv_shown_zoom[0]
+    pilot cx = (iv[1] + iv[12] / 2) * 100 / iv_max(old, 1)
+    pilot cy = (iv[2] + iv[13] / 2) * 100 / iv_max(old, 1)
+    iv[0] = z
+    pilot nz = iv_max(iv_zoom(iv[12], iv[13]), 1)
+    iv[1] = cx * nz / 100 - iv[12] / 2
+    iv[2] = cy * nz / 100 - iv[13] / 2
+    sumi_redraw()
+}
+
+task iv_zoom_step(up: bool) -> void {
+    pilot cur = iv_shown_zoom[0]
+    pilot mut z = cur
+    if up {
+        for each i in 0..iv_steps.length() {
+            if iv_steps[i] > cur and z == cur { z = iv_steps[i] }
+        }
+    } else {
+        for each i in 0..iv_steps.length() {
+            if iv_steps[i] < cur { z = iv_steps[i] }
+        }
+    }
+    iv_set_zoom(z)
+}
+
+task iv_wheel(dy: int) -> void {
+    if ctrl() {
+        iv_zoom_step(dy > 0)
+        give back
+    }
+    if shift() { iv[1] = iv[1] - dy * 60 } else { iv[2] = iv[2] - dy * 60 }
+}
+
+task iv_click() -> void {
+    if iv_img.length() == 0 { give back }
+    if iv[0] == 0 { iv_set_zoom(100) } else { iv_set_zoom(0) }
+}
+
+-- Keys while an image tab has focus: panning and zoom keys; keys that
+-- would edit text are kept here (an image tab has none).
+task image_key(key: int) -> bool {
+    if df[0] > 0 or not tab_is_image() or ap[12] != 0 or bar_has_focus() or input_has_focus() or search_has_focus() { give back false }
+    pilot c = ctrl()
+    if c and (key == 26 or key == 25 or key == 24 or key == 22 or key == 4 or key == 1 or key == 6 or key == 8 or key == 11 or key == K_SLASH or key == K_ENTER) { give back true }
+    if c { give back false }
+    if alt() { give back false }
+    pilot page = iv[13] - 40
+    if key == K_UP { iv[2] = iv[2] - 40 }
+    else if key == K_DOWN { iv[2] = iv[2] + 40 }
+    else if key == K_LEFT { iv[1] = iv[1] - 40 }
+    else if key == K_RIGHT { iv[1] = iv[1] + 40 }
+    else if key == K_PAGE_UP { iv[2] = iv[2] - page }
+    else if key == K_PAGE_DOWN { iv[2] = iv[2] + page }
+    else if key == K_HOME { iv[2] = 0 }
+    else if key == K_END { iv[2] = 1000000000 }
+    else if key == 27 { iv_set_zoom(0) }
+    else if key == 28 { iv_set_zoom(100) }
+    else { give back key > 0 and key < 47 }
+    give back true
+}
+
 -- ── Markdown preview beside the editor (Ctrl+K V, Ctrl+Shift+V) ──
 
 fixed pilot PV_PAD = 24
@@ -3803,6 +4165,10 @@ task paint_editor() -> void {
         if folder_open() { paint_welcome(x0, y0, full, h) } else { paint_start(x0, y0, full, h) }
         give back
     }
+    if tab_is_image() {
+        paint_image(x0, y0, full, h)
+        give back
+    }
     pilot w = pane_w()
     if preview_w() > 0 { paint_preview(x0 + w, y0, full - w, h) }
     sumi_scroll_layer(x0, y0, w, h, ap[4])
@@ -3997,6 +4363,11 @@ task paint_status() -> void {
     }
     sumi_text_snapped(94, y + 16, left, 12, 0, lc, 255)
     if ap[1] < 0 { give back }
+    if tab_is_image() {
+        pilot iw = "Image (read-only)"
+        sumi_text_snapped(w - 16 - sumi_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
+        give back
+    }
     pilot l = sh_cursor_line() + 1
     pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
     pilot mut right = "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
@@ -8323,7 +8694,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if diff_read_only(act) { give back false }
+    if diff_read_only(act) or image_read_only(act) { give back false }
     if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "git_stop" { give back git_running() }
@@ -8653,7 +9024,7 @@ task right_press(x: int, y: int) -> void {
             ap[54] = 0 - 1
             ap[56] = CTX_ROOT
         }
-    } else if x >= ed_x() and x < ed_x() + pane_w() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 {
+    } else if x >= ed_x() and x < ed_x() + pane_w() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 and not tab_is_image() {
         -- (over the diff view there is no editor menu: the file is hidden)
         ap[56] = CTX_EDITOR
         ap[12] = 0
@@ -9100,6 +9471,10 @@ task paste_files() -> void {
 task do_action(act: word) -> void {
     if diff_read_only(act) {
         status("The diff view is read-only; close it (Esc) to edit the file.")
+        give back
+    }
+    if image_read_only(act) {
+        status("Images open read-only in Sortie.")
         give back
     }
     if act.starts_with("recent:") {
@@ -9845,7 +10220,12 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_menu()
     sumi_ink_cockpit(false)
     pilot t2 = time::monotonic_ns()
-    sumi_over()
+    if iv_showing() {
+        pilot pic = iv_pic[0]
+        sumi_over_picture(iv[6], iv[7], iv[8], iv[9], pic.px, iv[10], iv[11], iv[12], iv[13], iv[3], true)
+    } else {
+        sumi_over()
+    }
     if ap[23] == 1 and sumi_plan_rows() > 0 {
         pilot t3 = time::monotonic_ns()
         pilot a = (t1 - t0) / 1000
