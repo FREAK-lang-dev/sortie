@@ -6727,7 +6727,8 @@ task auto_save_tick() -> void {
 -- Each folder remembers its open files, caret lines and active tab in
 -- session.txt next to recent.txt; opening the folder again brings them
 -- back. Blocks: "folder<TAB>path", then "tab<TAB>line<TAB>col<TAB>path"
--- lines and "active<TAB>n". The newest folder comes first; 20 are kept.
+-- lines, "active<TAB>n" and "run<TAB>name" (the picked run
+-- configuration). The newest folder comes first; 20 are kept.
 
 fixed pilot SESSION_FOLDERS = 20
 
@@ -6758,7 +6759,7 @@ task session_shape() -> word {
         pilot p: word = tb_path[i]
         if p != "" { out = out + "\n" + p }
     }
-    give back out + "\n" + word_from_int(ap[1])
+    give back out + "\n" + word_from_int(ap[1]) + "\n" + ap_w[20]
 }
 
 task save_session() -> void {
@@ -6779,6 +6780,8 @@ task save_session() -> void {
         }
     }
     block.push("active\t" + word_from_int(active))
+    -- the run configuration F5 runs (Run > Select Run Configuration)
+    if ap_w[20] != "" { block.push("run\t" + ap_w[20]) }
     -- keep the other folders' blocks, newest first
     pilot old = session_lines()
     pilot mut folders = 1
@@ -6812,9 +6815,12 @@ task restore_session(root: word) -> void {
     pilot mut mine = false
     pilot mut opened: List<int> = []
     pilot mut active = 0 - 1
+    -- another folder's pick doesn't carry over
+    ap_w[20] = ""
     for each i in 0..lines.length() {
         pilot l: word = lines[i]
         if l.starts_with("folder\t") { mine = same_path(l.substring(7, l.length() - 7), root) }
+        else if mine and l.starts_with("run\t") { ap_w[20] = l.substring(4, l.length() - 4) }
         else if mine and l.starts_with("tab\t") {
             pilot f = l.split("\t")
             if f.length() >= 4 {
@@ -6856,7 +6862,10 @@ task open_target(target: word) -> bool {
     ap[3] = 0
     ap[16] = 1
     remember_folder(root)
-    if kind == 1 { pilot opened = sortie_open_file(path) }
+    if kind == 1 {
+        ap_w[20] = ""
+        pilot opened = sortie_open_file(path)
+    }
     else { restore_session(root) }
     sumi_redraw()
     give back true
