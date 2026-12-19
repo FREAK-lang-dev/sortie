@@ -36,6 +36,9 @@ pilot mut hq_label: List<word> = ["", "", "", "", "", ""]
 pilot mut hq_cwd: List<word> = ["", "", "", "", "", ""]
 -- the program each slot's job started (freak, the shell of a task, ...)
 pilot mut hq_launched: List<word> = ["", "", "", "", "", ""]
+-- Windows: the batch file the running task is in ("" none), files made
+pilot mut hq_script: List<word> = [""]
+pilot mut hq_script_n: List<int> = [0]
 -- the file slot 1 checks, and the files whose checks newer ones cut
 -- short (each once, oldest first)
 pilot mut hq_check_file: List<word> = [""]
@@ -388,11 +391,20 @@ task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> boo
         exe = hq_runnable(process::env("COMSPEC"))
         if exe == "" { exe = hq_runnable("C:\\Windows\\System32\\cmd.exe") }
         args.push("/D")
-        args.push("/S")
-        args.push("/C")
-        -- the runtime quotes each argument; /S strips those outer quotes
-        -- and runs the rest as typed (a " inside reaches cmd as \")
-        args.push(command)
+        pilot script = hq_task_script(command)
+        if script != "" {
+            -- no /S: cmd keeps the two quotes the runtime puts around a
+            -- path with spaces when they hold just a program's name
+            args.push("/C")
+            args.push(script)
+        } else {
+            args.push("/S")
+            args.push("/C")
+            -- the runtime quotes each argument; /S strips those outer
+            -- quotes and runs the rest as typed (no " inside, see
+            -- hq_task_script)
+            args.push(command)
+        }
     } else {
         exe = hq_runnable("/bin/sh")
         args.push("-c")
@@ -407,6 +419,56 @@ task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> boo
     }
     hq_launch(0, exe, args, env, true)
     give back true
+}
+
+-- The runtime passes each argument CRT-quoted, so a " inside a command
+-- reaches cmd.exe as \", which cmd doesn't read as an escape: quoted paths
+-- with spaces break. Such a command goes into a batch file in %TEMP%
+-- instead (UTF-8 after chcp 65001, so non-ASCII text survives), and cmd
+-- runs that. Gives back its path, or "" to pass the command itself (no
+-- quote in it, or no usable temp folder). In a batch file %1 and a lone %
+-- read differently than typed; commands with quotes rarely use them.
+-- Untested on real Windows so far.
+task hq_task_script(command: word) -> word {
+    if not command.contains("\"") { give back "" }
+    pilot mut dir = process::env("TEMP")
+    if dir == "" { dir = process::env("TMP") }
+    if not hq_script_dir_ok(dir) { give back "" }
+    hq_drop_script()
+    hq_script_n[0] = hq_script_n[0] + 1
+    pilot path = dir + "\\sortie-task-" + word_from_int(process::pid()) + "-" + word_from_int(hq_script_n[0]) + ".cmd"
+    pilot t = fs::write_checked(path, hq_script_text(command))
+    pilot written = fs::result_ok(t)
+    fs::result_release(t)
+    if not written { give back "" }
+    hq_script[0] = path
+    give back path
+}
+
+-- The batch file's text for command (CRLF line ends).
+task hq_script_text(command: word) -> word {
+    give back "@echo off\r\nchcp 65001 >nul\r\n" + command + "\r\n"
+}
+
+-- A temp folder cmd /C "<it>\x.cmd" can run from: absolute (X:\ or \\),
+-- and nothing cmd treats as special between the quotes (& < > ( ) @ ^ |
+-- % ! "), which would make cmd drop the quotes around a path with spaces.
+task hq_script_dir_ok(dir: word) -> bool {
+    if dir.length() < 3 or dir.ends_with("\\") { give back false }
+    pilot drive = dir.byte_at(1) == 58 and dir.byte_at(2) == 92
+    if not drive and not dir.starts_with("\\\\") { give back false }
+    for each i in 0..dir.length() {
+        pilot b = dir.byte_at(i)
+        if b == 38 or b == 60 or b == 62 or b == 40 or b == 41 or b == 64 or b == 94 or b == 124 or b == 37 or b == 33 or b == 34 { give back false }
+    }
+    give back true
+}
+
+-- Deletes the last task's batch file (if any).
+task hq_drop_script() -> void {
+    if hq_script[0] == "" { give back }
+    pilot gone = fs::delete(hq_script[0])
+    hq_script[0] = ""
 }
 
 -- Clears a slot for a new job: a running one is stopped (a check it cuts
@@ -430,6 +492,7 @@ task hq_reset(slot: int, kind: int, label: word, cwd: word) -> void {
     if slot == 0 {
         hq_lines.clear()
         hq_tests.clear()
+        hq_drop_script()
     } else { hq_check_lines.clear() }
     hq_tail_out[slot] = ""
     hq_tail_err[slot] = ""
@@ -553,6 +616,7 @@ task hq_finish(slot: int) -> void {
     hq_live[slot] = 0
     hq_in_open[slot] = 0
     hq_t1[slot] = hq_now()
+    if slot == 0 { hq_drop_script() }
     if slot == 1 {
         if failed { hq_check_failed(why) }
         else { hq_merge_problems_as(hq_check_file[0], hq_check_lines, hq_cwd[1], hq_mirror[0], hq_mirror[1], hq_check_opts[1] == 1) }

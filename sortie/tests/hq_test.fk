@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -385,6 +385,20 @@ task t16() -> void {
     fs::delete(go)
 }
 
+-- Windows tasks with quotes go through a batch file; which temp folders
+-- cmd /C "<folder>\x.cmd" can run from
+task t17() -> void {
+    test_assert_word("batch text", "@echo off\r\nchcp 65001 >nul\r\ntype \"C:\\My Project\\in.txt\"\r\n", hq_script_text("type \"C:\\My Project\\in.txt\""))
+    test_assert("drive folder with spaces", hq_script_dir_ok("C:\\Users\\Ana Maria\\AppData\\Local\\Temp"))
+    test_assert("network folder", hq_script_dir_ok("\\\\host\\share\\tmp"))
+    test_assert("not relative", not hq_script_dir_ok("tmp\\x"))
+    test_assert("not empty", not hq_script_dir_ok(""))
+    test_assert("no ampersand", not hq_script_dir_ok("C:\\Users\\A&B\\Temp"))
+    test_assert("no brackets", not hq_script_dir_ok("C:\\Temp (x86)"))
+    test_assert("no percent", not hq_script_dir_ok("C:\\100%\\Temp"))
+    test_assert("no trailing backslash", not hq_script_dir_ok("C:\\Temp\\"))
+}
+
 task main() {
     t14()
     t13()
@@ -403,4 +417,5 @@ task main() {
     t12()
     t15()
     t16()
+    t17()
 }
