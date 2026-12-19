@@ -18,7 +18,7 @@ use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, f
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
-use self::flight::{fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
+use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -108,7 +108,8 @@ task iro_color(kind: int) -> int {
 --  px, 71 the branch picker waits for git's branch list, 72 what git's
 --  log is wanted for (0 nothing, 1 file history, 2 the log tab), 73 the
 --  terminal the panel shows (an hq slot, 2 to 5), 74 what the command
---  bar's pick list is for (PICK_*), 75 the Testing view's scroll px]
+--  bar's pick list is for (PICK_*), 75 the Testing or Hangar view's
+--  scroll px]
 pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
@@ -1268,7 +1269,7 @@ task press(x: int, y: int) -> void {
             ap[6] = 2
             give back
         }
-        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else if ap[63] == 3 { press_tests(x, y) } else { click_tree(y) }
+        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else if ap[63] == 3 { press_tests(x, y) } else if ap[63] == 4 { press_hangar(x, y) } else { click_tree(y) }
         give back
     }
     if y < MB_H + TAB_H {
@@ -1314,7 +1315,7 @@ task wheel(dy: int) -> void {
         ap[64] = ap[64] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[63] == 2 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[70] = ap[70] - dy * ROW_H * 3
-    } else if ap[16] == 1 and ap[63] == 3 and ap[20] < ed_x() and ap[20] >= ACT_W {
+    } else if ap[16] == 1 and (ap[63] == 3 or ap[63] == 4) and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[75] = ap[75] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
@@ -1529,6 +1530,11 @@ task paint_activity() -> void {
         sumi_rect(36 - bw3 / 2, o + 260, bw3, 15, 7, C_ERR, 255)
         sumi_text_snapped(40 - bw3 / 2, o + 271, badge3, 10, 0, C_ACT, 255)
     }
+    -- hangar: a crate with its lid
+    pilot hc = act_color(ACT_HANGAR)
+    sumi_stroke(14, o + 302, 20, 18, 2, 2, hc, 255)
+    ln(14, o + 308, 33, o + 308, 22, hc)
+    ln(22, o + 312, 26, o + 312, 22, hc)
 }
 
 -- ── activity bar: one 48 px slot per icon under the Sortie mark ────────
@@ -1538,7 +1544,8 @@ fixed pilot ACT_SEARCH = 2
 fixed pilot ACT_PROBLEMS = 3
 fixed pilot ACT_GIT = 4
 fixed pilot ACT_TESTS = 5
-fixed pilot ACT_SLOTS = 5
+fixed pilot ACT_HANGAR = 6
+fixed pilot ACT_SLOTS = 6
 
 task act_slot(y: int) -> int {
     if y < MB_H + 48 { give back 0 }
@@ -1553,6 +1560,7 @@ task act_on(slot: int) -> bool {
     if slot == ACT_PROBLEMS { give back ap[30] == 1 and ap[32] == 1 }
     if slot == ACT_GIT { give back ap[16] == 1 and ap[63] == 2 }
     if slot == ACT_TESTS { give back ap[16] == 1 and ap[63] == 3 }
+    if slot == ACT_HANGAR { give back ap[16] == 1 and ap[63] == 4 }
     give back false
 }
 
@@ -1586,6 +1594,8 @@ task act_press(slot: int) -> void {
         } else { open_scm() }
     } else if slot == ACT_TESTS {
         if act_on(ACT_TESTS) { ap[16] = 0 } else { open_tests() }
+    } else if slot == ACT_HANGAR {
+        if act_on(ACT_HANGAR) { ap[16] = 0 } else { open_hangar() }
     } else if slot == ACT_PROBLEMS {
         if act_on(ACT_PROBLEMS) {
             ap[30] = 0
@@ -1604,6 +1614,7 @@ task act_tip(slot: int) -> word {
     if slot == ACT_PROBLEMS { give back "Problems   Ctrl+Shift+M" }
     if slot == ACT_GIT { give back "Source Control   Ctrl+Shift+G" }
     if slot == ACT_TESTS { give back "Testing" }
+    if slot == ACT_HANGAR { give back "Hangar Packages" }
     give back ""
 }
 
@@ -3191,6 +3202,10 @@ task paint_sidebar() -> void {
         paint_tests()
         give back
     }
+    if ap[63] == 4 {
+        paint_hangar()
+        give back
+    }
     sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
     if not folder_open() {
         sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
@@ -3901,7 +3916,10 @@ task canon_or(path: word) -> word {
 
 -- Saving sortie.toml reloads it, so its problems show at once.
 task plan_saved(path: word) -> void {
-    if tree_base(path) == "hangar.toml" { tests_load(true) }
+    if tree_base(path) == "hangar.toml" {
+        tests_load(true)
+        hangar_load(true)
+    }
     if tree_base(path) != "sortie.toml" { give back }
     pilot found = load_plan(dir_of(canon(path)))
     if fp_error_count() == 0 { status("sortie.toml: " + word_from_int(fp_run_count()) + " run configurations, " + word_from_int(fp_task_count()) + " tasks") }
@@ -4353,6 +4371,155 @@ task press_tests(x: int, y: int) -> void {
         give back
     }
     pilot opened = sortie_open_file(tree_join(tx_dir[0], tx_path[i]))
+}
+
+-- ── the Hangar view: the project's packages ─────────────────────────────
+-- Lists hangar.toml's [dependencies]. Add, remove, update, install,
+-- outdated and search run `freak hangar ...` in the output panel (slot 0,
+-- kind 8); the list reloads when the job ends. Nothing here publishes.
+
+pilot mut hg_name: List<word> = []
+pilot mut hg_spec: List<word> = []
+-- [project folder, project name, its version]
+pilot mut hg_dir: List<word> = ["", "", ""]
+
+task hangar_load(force: bool) -> void {
+    pilot proj = tests_proj()
+    if not force and proj == hg_dir[0] { give back }
+    hg_name.clear()
+    hg_spec.clear()
+    hg_dir[0] = proj
+    hg_dir[1] = ""
+    hg_dir[2] = ""
+    if proj == "" { give back }
+    fp_manifest(disk_text(tree_join(proj, "hangar.toml")))
+    hg_dir[1] = fp_project_name()
+    hg_dir[2] = fp_project_version()
+    for each i in 0..fp_dep_count() {
+        hg_name.push(fp_dep_name(i))
+        hg_spec.push(fp_dep_spec(i))
+    }
+}
+
+task open_hangar() -> void {
+    ap[16] = 1
+    ap[63] = 4
+    if ap[12] == 6 or ap[12] == 7 or ap[12] == 8 { ap[12] = 0 }
+    hangar_load(true)
+    sumi_redraw()
+}
+
+-- Runs `freak <args>` (args start with "hangar") in the project folder.
+task hangar_job(args: List<word>) -> void {
+    hangar_load(false)
+    if hg_dir[0] == "" {
+        status("Open a project (a folder with a hangar.toml) first.")
+        give back
+    }
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start(0, 8, args, hg_dir[0])
+}
+
+task hangar_simple(verb: word) -> void {
+    pilot mut args: List<word> = ["hangar", verb]
+    hangar_job(args)
+}
+
+task paint_hangar() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "HANGAR PACKAGES", 11, 2, C_DIM, 255)
+    hangar_load(false)
+    if hg_dir[0] == "" {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its packages.", 13, 0, C_DIM, 255)
+        give back
+    }
+    pilot mut title = hg_dir[1]
+    if title == "" { title = tree_base(hg_dir[0]) }
+    sumi_text_snapped(x0 + 16, MB_H + 51, title.to_upper(), 12, 1, C_TEXT, 255)
+    if hg_dir[2] != "" { sumi_text_snapped(x0 + 24 + sumi_text_width(title.to_upper(), 12, 1), MB_H + 51, hg_dir[2], 12, 0, C_DIM, 255) }
+    pilot busy = hq_busy(0) and hq_kind_of(0) == 8
+    if busy { button(x0 + 16, MB_H + 66, 120, 26, "Stop", "stop", true) }
+    else { button(x0 + 16, MB_H + 66, 120, 26, "Add Package", "hg_add", true) }
+    -- the other commands as links, two rows of them
+    pilot mut lx = x0 + 150
+    button(lx, MB_H + 66, 52, 26, "Search", "hg_search", false)
+    pilot l1 = x0 + 16
+    button(l1, MB_H + 98, 46, 22, "Install", "hg_install", false)
+    button(l1 + 60, MB_H + 98, 52, 22, "Update", "hg_update", false)
+    button(l1 + 126, MB_H + 98, 64, 22, "Outdated", "hg_outdated", false)
+    button(l1 + 204, MB_H + 98, 32, 22, "Tree", "hg_tree", false)
+    pilot mut sum = word_from_int(hg_name.length()) + " dependencies"
+    if hg_name.length() == 1 { sum = "1 dependency" }
+    if hg_name.length() == 0 { sum = "No dependencies yet." }
+    sumi_text_snapped(x0 + 16, MB_H + 140, sum, 12, 0, C_DIM, 255)
+    button(x0 + sw - 96, MB_H + 126, 80, 20, "hangar.toml", "hg_manifest", false)
+    pilot top = MB_H + 152
+    pilot mut most = hg_name.length() * ROW_H - (h - top)
+    if most < 0 { most = 0 }
+    if ap[75] > most { ap[75] = most }
+    if ap[75] < 0 { ap[75] = 0 }
+    sumi_clip(x0, top, sw - 1, h - top)
+    for each i in 0..hg_name.length() {
+        pilot y = top + i * ROW_H - ap[75]
+        if y + ROW_H >= top and y < h {
+            pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
+            if over { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            sumi_rect(x0 + 18, y + ROW_H / 2 - 3, 6, 6, 2, 0xF9C97C, 255)
+            sumi_text_snapped(x0 + 32, y + 16, hg_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = sumi_text_width(hg_name[i], 13, 0)
+            sumi_text_snapped(x0 + 42 + nw, y + 16, hg_spec[i], 12, 0, C_DIM, 255)
+            if over and not busy {
+                -- update and remove, at the right edge
+                pilot rx = x0 + sw - 74
+                sumi_rect(rx - 6, y, 80, ROW_H, 0, C_HOVER, 255)
+                sumi_text_snapped(rx, y + 16, "update", 12, 0, 0x82AAFF, 255)
+                ln(rx + 54, y + 8, rx + 62, y + 16, 18, C_ERR)
+                ln(rx + 62, y + 8, rx + 54, y + 16, 18, C_ERR)
+            }
+        }
+    }
+    sumi_unclip()
+}
+
+-- A click on a package row: update or remove at the right edge (remove
+-- asks first); elsewhere it opens hangar.toml at that line.
+task press_hangar(x: int, y: int) -> void {
+    pilot top = MB_H + 152
+    if y < top or hg_dir[0] == "" { give back }
+    pilot i = (y - top + ap[75]) / ROW_H
+    if i < 0 or i >= hg_name.length() { give back }
+    if hq_busy(0) and hq_kind_of(0) == 8 { give back }
+    pilot rx = ACT_W + side_w() - 74
+    if x >= rx + 48 {
+        ask_box(ASK_HANGAR_REMOVE, hg_name[i], "Remove " + hg_name[i] + " from " + tree_base(hg_dir[0]) + "'s hangar.toml?")
+        give back
+    }
+    if x >= rx - 6 {
+        pilot mut args: List<word> = ["hangar", "update", hg_name[i]]
+        hangar_job(args)
+        give back
+    }
+    pilot man = tree_join(hg_dir[0], "hangar.toml")
+    pilot lines = disk_text(man).split("\n")
+    pilot mut at = 1
+    for each l in 0..lines.length() {
+        pilot t: word = lines[l]
+        pilot tt = t.trim()
+        if tt.starts_with(hg_name[i] + " ") or tt.starts_with(hg_name[i] + "=") or tt.starts_with("\"" + hg_name[i] + "\"") { at = l + 1 }
+    }
+    open_at(man, at)
 }
 
 -- Checks a .fk file in the background; its errors become problems.
@@ -7768,6 +7935,8 @@ fixed pilot NAME_SAVE_AS = 4
 fixed pilot NAME_OPEN_FILE = 5
 fixed pilot NAME_BRANCH = 6
 fixed pilot NAME_SYMBOL = 7
+fixed pilot NAME_HANGAR_ADD = 8
+fixed pilot NAME_HANGAR_SEARCH = 9
 -- the command bar's yes/no box (ap[59]): what Enter does
 fixed pilot ASK_TRASH = 1
 fixed pilot ASK_DELETE = 2
@@ -7775,6 +7944,7 @@ fixed pilot ASK_OVERWRITE = 3
 fixed pilot ASK_REPLACE_FILES = 4
 fixed pilot ASK_DISCARD = 5
 fixed pilot ASK_COMMIT_ALL = 6
+fixed pilot ASK_HANGAR_REMOVE = 7
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -7810,7 +7980,7 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
@@ -7847,7 +8017,7 @@ task menu_enabled(act: word) -> bool {
     if act == "git_log" { give back git_ready() }
     if act == "git_stage_file" or act == "git_unstage_file" or act == "git_diff" or act == "git_blame" or act == "git_history" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
     if act == "scm" { give back folder_open() }
-    if act == "pick_run" or act == "edit_runs" or act == "run_task" or act == "testing" { give back folder_open() }
+    if act == "pick_run" or act == "edit_runs" or act == "run_task" or act == "testing" or act == "hangar" { give back folder_open() }
     if act == "test_file" { give back test_main_line() >= 0 }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
@@ -8795,6 +8965,14 @@ task do_action(act: word) -> void {
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
     else if act == "testing" { open_tests() }
+    else if act == "hangar" { open_hangar() }
+    else if act == "hg_add" { if hg_dir[0] != "" { name_box(NAME_HANGAR_ADD, hg_dir[0], "") } }
+    else if act == "hg_search" { if hg_dir[0] != "" { name_box(NAME_HANGAR_SEARCH, hg_dir[0], "") } }
+    else if act == "hg_install" { hangar_simple("install") }
+    else if act == "hg_update" { hangar_simple("update") }
+    else if act == "hg_outdated" { hangar_simple("outdated") }
+    else if act == "hg_tree" { hangar_simple("tree") }
+    else if act == "hg_manifest" { if hg_dir[0] != "" { pilot opened = sortie_open_file(tree_join(hg_dir[0], "hangar.toml")) } }
     else if act == "test_all" { test_run_all() }
     else if act == "test_file" { if test_main_line() >= 0 { test_run_one(tg[3]) } }
     else if act == "tests_refresh" { tests_load(true) }
@@ -8972,6 +9150,8 @@ task name_prompt() -> word {
     if k == NAME_OPEN_FILE { give back "Full path of the file to open" }
     if k == NAME_BRANCH { give back "New branch name" }
     if k == NAME_SYMBOL { give back "New name for " + rn_w[0] }
+    if k == NAME_HANGAR_ADD { give back "Package to add, and a version if you like (kagami ^0.1.0)" }
+    if k == NAME_HANGAR_SEARCH { give back "Search hangar.freaklang.dev for" }
     give back "File name"
 }
 
@@ -8979,6 +9159,8 @@ task name_hint() -> word {
     pilot k = ap[59]
     pilot mut where_at = rel_path(ap_w[7])
     if same_path(ap_w[7], tree_root()) { where_at = tree_root_name() }
+    if k == NAME_HANGAR_ADD { give back "Enter runs freak hangar add in " + tree_base(hg_dir[0]) + "; a path or git URL works too (name --path dir)." }
+    if k == NAME_HANGAR_SEARCH { give back "Enter runs freak hangar search; results show in the output panel." }
     if k == NAME_SAVE_AS { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_OPEN_FILE { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_SYMBOL {
@@ -9003,6 +9185,16 @@ task name_hint() -> word {
 task name_accept() -> void {
     pilot kind = ap[59]
     pilot text = pl_text()
+    if kind == NAME_HANGAR_ADD or kind == NAME_HANGAR_SEARCH {
+        pilot words = fp_split_args(text)
+        if words.length() == 0 { give back }
+        pl_close()
+        pilot mut args: List<word> = ["hangar", "add"]
+        if kind == NAME_HANGAR_SEARCH { args[1] = "search" }
+        for each i in 0..words.length() { args.push(words[i]) }
+        hangar_job(args)
+        give back
+    }
     if kind == NAME_SYMBOL {
         rename_symbol_apply(text.trim())
         give back
@@ -9078,6 +9270,11 @@ task ask_accept() -> void {
     pilot kind = ap[59]
     pilot target = ap_w[7]
     pl_close()
+    if kind == ASK_HANGAR_REMOVE {
+        pilot mut args: List<word> = ["hangar", "remove", target]
+        hangar_job(args)
+        give back
+    }
     if kind == ASK_TRASH {
         -- one helper at a time: a picker still open isn't a missing trash
         if deck_busy() {
@@ -9287,6 +9484,11 @@ task sortie_frame(p: Cockpit) -> bool {
         refresh_tree()
         refresh_files()
         tests_job_ended()
+        if hq_kind_of(0) == 8 {
+            -- add/remove/update changed hangar.toml (and the lock)
+            hangar_load(true)
+            tests_load(true)
+        }
     }
     if hq_busy(0) { ap[37] = 1 } else { ap[37] = 0 }
     -- a check cut short by a newer one runs again
