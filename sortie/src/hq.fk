@@ -34,6 +34,8 @@ pilot mut hq_status: List<int> = [0, 0, 0, 0, 0, 0]
 -- per slot: what ran ("freak run"), the folder it ran in
 pilot mut hq_label: List<word> = ["", "", "", "", "", ""]
 pilot mut hq_cwd: List<word> = ["", "", "", "", "", ""]
+-- the program each slot's job started (freak, the shell of a task, ...)
+pilot mut hq_launched: List<word> = ["", "", "", "", "", ""]
 -- the file slot 1 checks, and the files whose checks newer ones cut
 -- short (each once, oldest first)
 pilot mut hq_check_file: List<word> = [""]
@@ -457,6 +459,7 @@ task hq_next_check_file(label: word) -> word {
 -- Spawns exe with args in the slot hq_reset prepared. keep_input leaves
 -- stdin open for the panel's input line (runs and tasks).
 task hq_launch(slot: int, exe: word, args: List<word>, env: List<word>, keep_input: bool) -> void {
+    hq_launched[slot] = exe
     pilot t = process::command_new(exe)
     for each i in 0..args.length() { process::command_arg(t, args[i]) }
     if hq_cwd[slot] != "" { process::command_cwd(t, hq_cwd[slot]) }
@@ -536,7 +539,7 @@ task hq_finish(slot: int) -> void {
     hq_status[slot] = process::command_status(t)
     hq_exit[slot] = process::command_exit_code(t)
     pilot failed = hq_status[slot] == 3 or hq_status[slot] == 8
-    pilot why = "Couldn't start " + hq_exe[0] + ": " + process::command_error(t)
+    pilot why = "Couldn't start " + hq_launched[slot] + ": " + process::command_error(t)
     if hq_is_term(slot) {
         if failed { hq_push_line(slot, "Couldn't start " + hq_label[slot] + ": " + process::command_error(t)) }
         else if hq_status[slot] == 7 { hq_push_line(slot, "(the shell was stopped; Enter starts a new one)") }
