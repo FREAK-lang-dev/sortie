@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -323,6 +323,38 @@ task t14() -> void {
     test_assert_word("second word", "b.fk@9#b.fk:9", link_of("in b.fk:9"))
 }
 
+-- a run configuration's env reaches the child; a task runs through the
+-- shell, with quotes and && as typed, and keeps its input line open
+task t15() -> void {
+    if hq_windows() { give back }
+    pilot script = "/tmp/sortie-hq-env-" + int_to_word(process::pid()) + ".sh"
+    fs::write(script, "#!/bin/sh\necho \"lvl=$SORTIE_LEVEL eq=$EQ args=$*\"\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    pilot mut args: List<word> = ["run", "--", "a"]
+    pilot mut env: List<word> = ["SORTIE_LEVEL=3", "EQ=x=y", "=skipped"]
+    test_assert("run with env starts", hq_start_env(0, 3, args, "/tmp", env))
+    test_assert("env and args reach it", wait_line("lvl=3 eq=x=y args=run -- a"))
+    fs::delete(script)
+    pilot mut none: List<word> = []
+    test_assert("shell task starts", hq_start_shell(6, "echo 'two words' && cd / && pwd", "/tmp", none))
+    test_assert("label is the command", hq_label_of(0) == "echo 'two words' && cd / && pwd")
+    test_assert("a task keeps input open", hq_input_open())
+    test_assert("quotes as typed", wait_line("two words"))
+    test_assert("&& runs on", wait_line("/"))
+    pilot mut tenv: List<word> = ["WHO=task"]
+    test_assert("task env", hq_start_shell(6, "echo who=$WHO; exit 4", "/tmp", tenv))
+    test_assert("task env reaches it", wait_line("who=task"))
+    repeat 500 times {
+        if hq_busy(0) {
+            pilot changed = hq_poll()
+            time::sleep(10)
+        }
+    }
+    test_assert_int("task exit code", 4, hq_exit_of(0))
+    test_assert_int("task kind", 6, hq_kind_of(0))
+}
+
 task main() {
     t14()
     t13()
@@ -339,4 +371,5 @@ task main() {
     t10b()
     t11()
     t12()
+    t15()
 }

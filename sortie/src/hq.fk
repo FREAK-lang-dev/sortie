@@ -332,15 +332,82 @@ task hq_stop(slot: int) -> void {
 -- Starts `freak <args>` in cwd. A job already in the slot is stopped first.
 -- Gives back false (with a line saying why) when freak can't be found.
 task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
+    pilot env: List<word> = []
+    give back hq_start_env(slot, kind, args, cwd, env)
+}
+
+-- hq_start with environment variables for the child: "NAME=value" each
+-- (a run configuration's env; the program freak runs inherits them).
+task hq_start_env(slot: int, kind: int, args: List<word>, cwd: word, env: List<word>) -> bool {
+    hq_reset(slot, kind, "freak " + args.join(" "), cwd)
+    if slot == 1 and args.length() > 1 {
+        hq_check_file[0] = args[1]
+        if hq_next_owner[0] != "" { hq_check_file[0] = hq_next_owner[0] }
+        hq_requeue_drop(args[1])
+    }
+    pilot exe = hq_find_freak()
+    if exe == "" {
+        hq_t1[slot] = hq_now()
+        hq_exit[slot] = 0 - 1
+        hq_status[slot] = 3
+        if slot == 0 {
+            hq_push_line(0, "Sortie can't find the freak command.")
+            hq_push_line(0, "Install FREAK (https://freaklang.dev), or point SORTIE_FREAK at freak" + hq_exe_suffix() + ", then try again.")
+        } else {
+            hq_check_failed("Sortie can't find the freak command, so nothing was checked.")
+        }
+        give back false
+    }
+    hq_launch(slot, exe, args, env, kind == 3)
+    give back true
+}
+
+-- Runs a command line through the system shell in the output panel (slot
+-- 0): a task from sortie.toml. `sh -c` (cmd.exe /D /S /C on Windows), so
+-- quotes, pipes and && work as typed; the input line stays open for a
+-- command that asks something.
+task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> bool {
+    hq_reset(0, kind, command, cwd)
+    pilot mut exe = ""
+    pilot mut args: List<word> = []
+    if hq_windows() {
+        exe = hq_runnable(process::env("COMSPEC"))
+        if exe == "" { exe = hq_runnable("C:\\Windows\\System32\\cmd.exe") }
+        args.push("/D")
+        args.push("/S")
+        args.push("/C")
+        -- the runtime quotes each argument; /S strips those outer quotes
+        -- and runs the rest as typed (a " inside reaches cmd as \")
+        args.push(command)
+    } else {
+        exe = hq_runnable("/bin/sh")
+        args.push("-c")
+        args.push(command)
+    }
+    if exe == "" {
+        hq_t1[0] = hq_now()
+        hq_exit[0] = 0 - 1
+        hq_status[0] = 3
+        hq_push_line(0, "Sortie can't find a shell to run this in (cmd.exe on Windows, /bin/sh elsewhere).")
+        give back false
+    }
+    hq_launch(0, exe, args, env, true)
+    give back true
+}
+
+-- Clears a slot for a new job: a running one is stopped (a check it cuts
+-- short is queued again), its lines go, and label and cwd are noted.
+task hq_reset(slot: int, kind: int, label: word, cwd: word) -> void {
     if hq_live[slot] == 1 {
         -- a cut short check is done again: a file on disk by queueing it
         -- here, unsaved text by the window (hq_take_cut_live), which
         -- mirrors the text as it is by then
-        if slot == 1 and args.length() > 1 and hq_check_opts[0] == 0 and not hq_same_path(hq_check_file[0], args[1]) {
+        pilot next_file = hq_next_check_file(label)
+        if slot == 1 and next_file != "" and hq_check_opts[0] == 0 and not hq_same_path(hq_check_file[0], next_file) {
             hq_requeue_add(hq_check_file[0])
         }
         -- (not when the newer check is of that same file, saved)
-        if slot == 1 and hq_check_opts[0] == 1 and not (args.length() > 1 and hq_same_path(hq_check_file[0], args[1])) { hq_cut_live.push(hq_check_file[0]) }
+        if slot == 1 and hq_check_opts[0] == 1 and not (next_file != "" and hq_same_path(hq_check_file[0], next_file)) { hq_cut_live.push(hq_check_file[0]) }
         process::command_terminate(hq_ticket[slot])
         process::command_release(hq_ticket[slot])
         hq_live[slot] = 0
@@ -355,7 +422,7 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     hq_exit[slot] = 0
     hq_status[slot] = 0
     hq_kind[slot] = kind
-    hq_label[slot] = "freak " + args.join(" ")
+    hq_label[slot] = label
     hq_cwd[slot] = cwd
     if slot == 1 {
         hq_check_opts[0] = 0
@@ -363,34 +430,32 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
         hq_mirror[0] = ""
         hq_mirror[1] = ""
     }
-    if slot == 1 and args.length() > 1 {
-        hq_check_file[0] = args[1]
-        if hq_next_owner[0] != "" { hq_check_file[0] = hq_next_owner[0] }
-        hq_requeue_drop(args[1])
-    }
     hq_t0[slot] = hq_now()
-    pilot exe = hq_find_freak()
-    if exe == "" {
-        hq_t1[slot] = hq_now()
-        hq_exit[slot] = 0 - 1
-        hq_status[slot] = 3
-        if slot == 0 {
-            hq_push_line(0, "Sortie can't find the freak command.")
-            hq_push_line(0, "Install FREAK (https://freaklang.dev), or point SORTIE_FREAK at freak" + hq_exe_suffix() + ", then try again.")
-        } else {
-            hq_check_failed("Sortie can't find the freak command, so nothing was checked.")
-        }
-        give back false
-    }
+}
+
+-- The file a check label ("freak check <file>") is about ("" none).
+task hq_next_check_file(label: word) -> word {
+    if not label.starts_with("freak check ") { give back "" }
+    give back label.substring(12, label.length() - 12)
+}
+
+-- Spawns exe with args in the slot hq_reset prepared. keep_input leaves
+-- stdin open for the panel's input line (runs and tasks).
+task hq_launch(slot: int, exe: word, args: List<word>, env: List<word>, keep_input: bool) -> void {
     pilot t = process::command_new(exe)
     for each i in 0..args.length() { process::command_arg(t, args[i]) }
-    if cwd != "" { process::command_cwd(t, cwd) }
+    if hq_cwd[slot] != "" { process::command_cwd(t, hq_cwd[slot]) }
     process::command_env(t, "NO_COLOR", "1")
     process::command_env(t, "FREAK_PLAIN", "1")
+    for each i in 0..env.length() {
+        pilot pair: word = env[i]
+        pilot eq = hq_find(pair, "=")
+        if eq > 0 { process::command_env(t, pair.substring(0, eq), pair.substring(eq + 1, pair.length() - eq - 1)) }
+    }
     process::command_stdin_pipe(t)
     pilot started = process::command_spawn(t, 0, HQ_LIMIT, HQ_LIMIT)
     hq_ticket[slot] = t
-    if slot == 0 and kind == 3 { hq_in_open[0] = 1 }
+    if slot == 0 and keep_input { hq_in_open[0] = 1 }
     else { process::command_close_stdin(t) }
     hq_live[slot] = 1
     hq_read_at[slot] = 0
@@ -399,7 +464,6 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
         hq_push_line(0, "> " + hq_label[slot])
         hq_push_line(0, "")
     }
-    give back true
 }
 
 -- Checks a file in slot 1 (`freak check <file>` in cwd). A module (a file
