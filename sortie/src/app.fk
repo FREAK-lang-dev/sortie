@@ -121,8 +121,9 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  valid ("" when it is), the open tabs the session file last saved, the
 --  folder the search results are for, the .gitignore those results
 --  couldn't read ("" none), the folder git looks at, the commit message,
---  the run configuration F5 runs ("" plain freak run)]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  the run configuration F5 runs ("" plain freak run), the project
+--  folder whose sortie.toml it is from]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
 -- terminal tabs: their hq slots in tab order; per slot, the line typed in
@@ -4519,8 +4520,8 @@ task start_job(kind: int) -> void {
         give back
     }
     pilot proj = project_of(target)
-    if kind == 3 and ap_w[20] != "" {
-        run_config(ap_w[20], proj)
+    if kind == 3 and run_pick() != "" {
+        run_config(run_pick(), proj)
         give back
     }
     pilot mut verb = "run"
@@ -4657,6 +4658,7 @@ task run_config(name: word, proj: word) -> void {
     pilot i = fp_run_index(name)
     if i < 0 {
         ap_w[20] = ""
+        ap_w[21] = ""
         status("sortie.toml has no run configuration " + name + " any more; F5 runs the project again.")
         give back
     }
@@ -6918,7 +6920,7 @@ task session_shape() -> word {
         pilot p: word = tb_path[i]
         if p != "" { out = out + "\n" + p }
     }
-    give back out + "\n" + word_from_int(ap[1]) + "\n" + ap_w[20]
+    give back out + "\n" + word_from_int(ap[1]) + "\n" + ap_w[20] + "\n" + ap_w[21]
 }
 
 task save_session() -> void {
@@ -6940,7 +6942,11 @@ task save_session() -> void {
     }
     block.push("active\t" + word_from_int(active))
     -- the run configuration F5 runs (Run > Select Run Configuration)
-    if ap_w[20] != "" { block.push("run\t" + ap_w[20]) }
+    -- and the project it belongs to (a folder can hold several projects)
+    if ap_w[20] != "" {
+        block.push("runin\t" + ap_w[21])
+        block.push("run\t" + ap_w[20])
+    }
     -- keep the other folders' blocks, newest first
     pilot old = session_lines()
     pilot mut folders = 1
@@ -6976,9 +6982,11 @@ task restore_session(root: word) -> void {
     pilot mut active = 0 - 1
     -- another folder's pick doesn't carry over
     ap_w[20] = ""
+    ap_w[21] = ""
     for each i in 0..lines.length() {
         pilot l: word = lines[i]
         if l.starts_with("folder\t") { mine = same_path(l.substring(7, l.length() - 7), root) }
+        else if mine and l.starts_with("runin\t") { ap_w[21] = l.substring(6, l.length() - 6) }
         else if mine and l.starts_with("run\t") { ap_w[20] = l.substring(4, l.length() - 4) }
         else if mine and l.starts_with("tab\t") {
             pilot f = l.split("\t")
@@ -7023,6 +7031,7 @@ task open_target(target: word) -> bool {
     remember_folder(root)
     if kind == 1 {
         ap_w[20] = ""
+        ap_w[21] = ""
         pilot opened = sortie_open_file(path)
     }
     else { restore_session(root) }
@@ -7066,7 +7075,8 @@ task pl_accept() -> void {
             if key == "+edit" { edit_plan() }
             else if ap[74] == PICK_RUN {
                 ap_w[20] = key
-                status("F5 runs " + label)
+                ap_w[21] = plan_dir()
+                status("F5 runs " + label + " in " + tree_base(ap_w[21]))
             } else if ap[74] == PICK_TASK { run_task(key) }
         } else { pl_close() }
     } else if mode == PL_LOG {
@@ -7337,7 +7347,7 @@ task paint_palette() -> void {
         } else if mode == PL_PICK {
             name = pk_label[pl_items[i]]
             where_at = pk_note[pl_items[i]]
-            if ap[74] == PICK_RUN and pk_key[pl_items[i]] == ap_w[20] { name = name + "  *" }
+            if ap[74] == PICK_RUN and pk_key[pl_items[i]] == run_pick() { name = name + "  *" }
         } else if mode == PL_LOG {
             pilot t = git_log_row_text(pl_items[i])
             name = t
@@ -8816,7 +8826,14 @@ task folder_open() -> bool { give back tree_root() != "" }
 
 -- What F5 runs: "default" or the picked run configuration's name.
 task run_label() -> word {
-    if ap_w[20] == "" { give back "default" }
+    if run_pick() == "" { give back "default" }
+    give back run_pick()
+}
+
+-- The picked run configuration when the active file's project is the one
+-- it was picked in; another project runs its default ("").
+task run_pick() -> word {
+    if ap_w[20] == "" or not same_path(ap_w[21], plan_dir()) { give back "" }
     give back ap_w[20]
 }
 
