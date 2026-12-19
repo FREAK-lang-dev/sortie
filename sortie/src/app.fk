@@ -7,7 +7,7 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
@@ -18,7 +18,7 @@ use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, f
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
-use self::flight::{fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry}
+use self::flight::{fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -108,8 +108,8 @@ task iro_color(kind: int) -> int {
 --  px, 71 the branch picker waits for git's branch list, 72 what git's
 --  log is wanted for (0 nothing, 1 file history, 2 the log tab), 73 the
 --  terminal the panel shows (an hq slot, 2 to 5), 74 what the command
---  bar's pick list is for (PICK_*)]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]
+--  bar's pick list is for (PICK_*), 75 the Testing view's scroll px]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -1153,6 +1153,12 @@ task click_editor(x: int, y: int) -> void {
         touched()
         give back
     }
+    -- the run arrow on a test's main(): runs that test
+    if x >= ed_x() + 4 and x < ed_x() + 20 and x < text_x() and p[0] == test_main_line() {
+        test_run_one(tg[3])
+        ap[9] = 0
+        give back
+    }
     -- a change mark at the gutter's left edge: peek at the change
     if x < ed_x() + 7 and peek_change_at(p[0]) {
         ap[9] = 0
@@ -1262,7 +1268,7 @@ task press(x: int, y: int) -> void {
             ap[6] = 2
             give back
         }
-        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else { click_tree(y) }
+        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else if ap[63] == 3 { press_tests(x, y) } else { click_tree(y) }
         give back
     }
     if y < MB_H + TAB_H {
@@ -1308,6 +1314,8 @@ task wheel(dy: int) -> void {
         ap[64] = ap[64] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[63] == 2 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[70] = ap[70] - dy * ROW_H * 3
+    } else if ap[16] == 1 and ap[63] == 3 and ap[20] < ed_x() and ap[20] >= ACT_W {
+        ap[75] = ap[75] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if df[0] > 0 and ap[20] >= ed_x() {
@@ -1505,6 +1513,22 @@ task paint_activity() -> void {
         sumi_rect(36 - bw2 / 2, o + 212, bw2, 15, 7, C_CHANGED, 255)
         sumi_text_snapped(40 - bw2 / 2, o + 223, badge2, 10, 0, C_ACT, 255)
     }
+    -- testing: a flask
+    pilot tc = act_color(ACT_TESTS)
+    ln(20, o + 251, 28, o + 251, 24, tc)
+    ln(21, o + 251, 21, o + 259, 24, tc)
+    ln(27, o + 251, 27, o + 259, 24, tc)
+    ln(21, o + 259, 14, o + 274, 24, tc)
+    ln(27, o + 259, 34, o + 274, 24, tc)
+    ln(14, o + 274, 34, o + 274, 24, tc)
+    pilot nf = tests_failed()
+    if nf > 0 {
+        pilot mut badge3 = word_from_int(nf)
+        if nf > 99 { badge3 = "99+" }
+        pilot bw3 = sumi_text_width(badge3, 10, 0) + 8
+        sumi_rect(36 - bw3 / 2, o + 260, bw3, 15, 7, C_ERR, 255)
+        sumi_text_snapped(40 - bw3 / 2, o + 271, badge3, 10, 0, C_ACT, 255)
+    }
 }
 
 -- ── activity bar: one 48 px slot per icon under the Sortie mark ────────
@@ -1513,7 +1537,8 @@ fixed pilot ACT_EXPLORER = 1
 fixed pilot ACT_SEARCH = 2
 fixed pilot ACT_PROBLEMS = 3
 fixed pilot ACT_GIT = 4
-fixed pilot ACT_SLOTS = 4
+fixed pilot ACT_TESTS = 5
+fixed pilot ACT_SLOTS = 5
 
 task act_slot(y: int) -> int {
     if y < MB_H + 48 { give back 0 }
@@ -1527,6 +1552,7 @@ task act_on(slot: int) -> bool {
     if slot == ACT_SEARCH { give back ap[16] == 1 and ap[63] == 1 }
     if slot == ACT_PROBLEMS { give back ap[30] == 1 and ap[32] == 1 }
     if slot == ACT_GIT { give back ap[16] == 1 and ap[63] == 2 }
+    if slot == ACT_TESTS { give back ap[16] == 1 and ap[63] == 3 }
     give back false
 }
 
@@ -1558,6 +1584,8 @@ task act_press(slot: int) -> void {
             ap[16] = 0
             if ap[12] == 8 { ap[12] = 0 }
         } else { open_scm() }
+    } else if slot == ACT_TESTS {
+        if act_on(ACT_TESTS) { ap[16] = 0 } else { open_tests() }
     } else if slot == ACT_PROBLEMS {
         if act_on(ACT_PROBLEMS) {
             ap[30] = 0
@@ -1575,6 +1603,7 @@ task act_tip(slot: int) -> word {
     if slot == ACT_SEARCH { give back "Search   Ctrl+Shift+F" }
     if slot == ACT_PROBLEMS { give back "Problems   Ctrl+Shift+M" }
     if slot == ACT_GIT { give back "Source Control   Ctrl+Shift+G" }
+    if slot == ACT_TESTS { give back "Testing" }
     give back ""
 }
 
@@ -3158,6 +3187,10 @@ task paint_sidebar() -> void {
         paint_scm()
         give back
     }
+    if ap[63] == 3 {
+        paint_tests()
+        give back
+    }
     sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
     if not folder_open() {
         sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
@@ -3555,6 +3588,7 @@ task paint_editor() -> void {
         if i < cm_marks.length() and cm_marks[i] > 0 { paint_change_mark(cm_marks[i], x0, y) }
         if sev == 1 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
         if sev == 2 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
+        if sev == 0 and i == test_main_line() { paint_run_arrow(x0 + 8, y + 4, test_color(tx_state[tg[3]])) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
@@ -3867,6 +3901,7 @@ task canon_or(path: word) -> word {
 
 -- Saving sortie.toml reloads it, so its problems show at once.
 task plan_saved(path: word) -> void {
+    if tree_base(path) == "hangar.toml" { tests_load(true) }
     if tree_base(path) != "sortie.toml" { give back }
     pilot found = load_plan(dir_of(canon(path)))
     if fp_error_count() == 0 { status("sortie.toml: " + word_from_int(fp_run_count()) + " run configurations, " + word_from_int(fp_task_count()) + " tasks") }
@@ -4017,6 +4052,307 @@ task run_task(name: word) -> void {
     ap_w[5] = ""
     drop_input_paste(0)
     pilot started = hq_start_shell(6, fp_task_command(i), cwd, fp_task_env(i))
+}
+
+-- ── testing: the [tests] of hangar.toml ─────────────────────────────────
+-- The Testing view lists the project's test files with their last result.
+-- Run All is `freak test` (results arrive as its TEST lines); one test is
+-- `freak run <its file>` (exit code 0 passes). A test file's main() gets a
+-- run arrow in the gutter.
+
+-- per test: name, path from the project folder, state (TS_*)
+pilot mut tx_name: List<word> = []
+pilot mut tx_path: List<word> = []
+pilot mut tx_state: List<int> = []
+-- [the project folder the list is for]
+pilot mut tx_dir: List<word> = [""]
+-- the test job going: [kind (0 none, 4 all, 7 one), the one's index]
+pilot mut tx_run: List<int> = [0, 0]
+-- the run arrow's place: [tab id, edit count, main() line (-1 none), test]
+pilot mut tg: List<int> = [0 - 1, 0 - 1, 0 - 1, 0]
+
+fixed pilot TS_NONE = 0
+fixed pilot TS_RUNNING = 1
+fixed pilot TS_PASSED = 2
+fixed pilot TS_FAILED = 3
+fixed pilot TS_BUILD = 4
+fixed pilot TS_OTHER = 5
+
+-- The project whose tests show: around the open file, else the folder's.
+task tests_proj() -> word {
+    pilot mut target = tree_root()
+    if ap[1] >= 0 and tb_path[ap[1]] != "" { target = tb_path[ap[1]] }
+    give back project_of(target)
+}
+
+-- Reads the project's [tests]. A test of the same name keeps its last
+-- result when the list is for the same project (force: read even then).
+task tests_load(force: bool) -> void {
+    pilot proj = tests_proj()
+    if not force and proj == tx_dir[0] { give back }
+    pilot same = proj == tx_dir[0]
+    pilot mut old_n: List<word> = []
+    pilot mut old_s: List<int> = []
+    if same {
+        for each i in 0..tx_name.length() {
+            old_n.push(tx_name[i])
+            old_s.push(tx_state[i])
+        }
+    }
+    tx_name.clear()
+    tx_path.clear()
+    tx_state.clear()
+    tx_dir[0] = proj
+    tg[0] = 0 - 1
+    if proj == "" { give back }
+    fp_manifest(disk_text(tree_join(proj, "hangar.toml")))
+    for each i in 0..fp_test_count() {
+        tx_name.push(fp_test_name(i))
+        tx_path.push(fp_test_path(i).replace("\\", "/"))
+        pilot mut st = TS_NONE
+        for each k in 0..old_n.length() {
+            if old_n[k] == fp_test_name(i) { st = old_s[k] }
+        }
+        tx_state.push(st)
+    }
+}
+
+task tests_failed() -> int {
+    pilot mut n = 0
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_FAILED or tx_state[i] == TS_BUILD or tx_state[i] == TS_OTHER { n += 1 }
+    }
+    give back n
+}
+
+task test_index(name: word) -> int {
+    for each i in 0..tx_name.length() {
+        if tx_name[i] == name { give back i }
+    }
+    give back 0 - 1
+}
+
+task test_color(st: int) -> int {
+    if st == TS_PASSED { give back C_OK }
+    if st == TS_RUNNING { give back C_ACCENT }
+    if st == TS_FAILED or st == TS_BUILD or st == TS_OTHER { give back C_ERR }
+    give back C_DIM
+}
+
+task test_state_word(st: int) -> word {
+    if st == TS_PASSED { give back "passed" }
+    if st == TS_RUNNING { give back "running" }
+    if st == TS_FAILED { give back "failed" }
+    if st == TS_BUILD { give back "didn't build" }
+    if st == TS_OTHER { give back "didn't finish" }
+    give back ""
+}
+
+task open_tests() -> void {
+    ap[16] = 1
+    ap[63] = 3
+    if ap[12] == 6 or ap[12] == 7 or ap[12] == 8 { ap[12] = 0 }
+    tests_load(true)
+    sumi_redraw()
+}
+
+-- Run All: `freak test` in the project.
+task test_run_all() -> void {
+    tests_load(false)
+    if tx_dir[0] == "" {
+        status("Open a project (a folder with a hangar.toml) to run its tests.")
+        give back
+    }
+    start_job(4)
+    if hq_busy(0) and hq_kind_of(0) == 4 {
+        for each i in 0..tx_state.length() { tx_state[i] = TS_RUNNING }
+        tx_run[0] = 4
+    }
+}
+
+-- One test: `freak run <its file>` in the project folder.
+task test_run_one(i: int) -> void {
+    if i < 0 or i >= tx_name.length() or tx_dir[0] == "" { give back }
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    tests_stop_marks()
+    pilot mut args: List<word> = ["run", tx_path[i]]
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start(0, 7, args, tx_dir[0])
+    if started {
+        tx_state[i] = TS_RUNNING
+        tx_run[0] = 7
+        tx_run[1] = i
+    }
+}
+
+-- Tests still marked running go back to "not run" (their job was stopped
+-- or replaced).
+task tests_stop_marks() -> void {
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_RUNNING { tx_state[i] = TS_NONE }
+    }
+    tx_run[0] = 0
+}
+
+-- Each frame: results the running `freak test` printed.
+task tests_take() -> void {
+    pilot lines = hq_take_tests()
+    for each i in 0..lines.length() {
+        pilot r = fp_test_result(lines[i])
+        if r.length() == 3 {
+            pilot k = test_index(r[0])
+            if k >= 0 {
+                pilot o = r[2]
+                if o == "passed" { tx_state[k] = TS_PASSED }
+                else if o == "failed" { tx_state[k] = TS_FAILED }
+                else if o == "build_failed" { tx_state[k] = TS_BUILD }
+                else { tx_state[k] = TS_OTHER }
+            }
+        }
+    }
+    if lines.length() > 0 { sumi_redraw() }
+    -- another job took slot 0 while tests ran
+    if tx_run[0] != 0 and hq_kind_of(0) != tx_run[0] { tests_stop_marks() }
+}
+
+-- The test job ended: a single test passes on exit code 0.
+task tests_job_ended() -> void {
+    if tx_run[0] == 7 and hq_kind_of(0) == 7 and tx_run[1] < tx_state.length() {
+        if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { tx_state[tx_run[1]] = TS_PASSED }
+        else if hq_status_of(0) == 7 { tx_state[tx_run[1]] = TS_NONE }
+        else { tx_state[tx_run[1]] = TS_FAILED }
+        tx_run[0] = 0
+    }
+    if tx_run[0] == 4 { tests_stop_marks() }
+}
+
+-- The line of main() in the open file when it is one of the tests (-1
+-- otherwise); tg[3] is then that test.
+task test_main_line() -> int {
+    if ap[1] < 0 or df[0] > 0 { give back 0 - 1 }
+    pilot id = tb_id[ap[1]]
+    if tg[0] == id and tg[1] == sh_changes() { give back tg[2] }
+    tg[0] = id
+    tg[1] = sh_changes()
+    tg[2] = 0 - 1
+    tests_load(false)
+    pilot rel = rel_in(tb_canon[ap[1]], tx_dir[0])
+    if rel == "" { give back 0 - 1 }
+    pilot mut k = 0 - 1
+    for each i in 0..tx_path.length() {
+        if tx_path[i] == rel { k = i }
+    }
+    if k < 0 { give back 0 - 1 }
+    for each l in 0..sh_line_count() {
+        pilot t = sh_line(l).trim()
+        if t.starts_with("task main(") or t.starts_with("launch task main(") {
+            tg[2] = l
+            tg[3] = k
+            give back l
+        }
+    }
+    give back 0 - 1
+}
+
+-- A small "play" triangle with its top left corner at x, y.
+task paint_run_arrow(x: int, y: int, color: int) -> void {
+    ln(x, y, x, y + 11, 22, color)
+    ln(x, y, x + 9, y + 6, 22, color)
+    ln(x, y + 11, x + 9, y + 6, 22, color)
+}
+
+task paint_tests() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "TESTING", 11, 2, C_DIM, 255)
+    tests_load(false)
+    if tx_dir[0] == "" {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its tests.", 13, 0, C_DIM, 255)
+        give back
+    }
+    sumi_text_snapped(x0 + 16, MB_H + 51, tree_base(tx_dir[0]).to_upper(), 12, 1, C_TEXT, 255)
+    if tx_name.length() == 0 {
+        sumi_text_snapped(x0 + 16, MB_H + 84, "No tests yet. List them in hangar.toml:", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 106, "[tests]", FS, MONO, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 126, "math = \"tests/math_test.fk\"", FS, MONO, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 152, "A test passes when its main() ends", 12, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 170, "with exit code 0.", 12, 0, C_DIM, 255)
+        give back
+    }
+    pilot mut bw = 96
+    if hq_busy(0) and tx_run[0] != 0 {
+        button(x0 + 16, MB_H + 66, bw, 26, "Stop", "stop", true)
+    } else {
+        button(x0 + 16, MB_H + 66, bw, 26, "Run All", "test_all", true)
+    }
+    button(x0 + 28 + bw, MB_H + 66, 60, 26, "Refresh", "tests_refresh", false)
+    -- passed / failed counts
+    pilot mut np = 0
+    pilot mut nf = 0
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_PASSED { np += 1 }
+        if tx_state[i] == TS_FAILED or tx_state[i] == TS_BUILD or tx_state[i] == TS_OTHER { nf += 1 }
+    }
+    pilot mut sum = word_from_int(tx_name.length()) + " tests"
+    pilot mut sc = C_DIM
+    if np + nf > 0 { sum = word_from_int(np) + " passed, " + word_from_int(nf) + " failed of " + word_from_int(tx_name.length()) }
+    if nf > 0 { sc = C_ERR } else if np == tx_name.length() { sc = C_OK }
+    sumi_text_snapped(x0 + 16, MB_H + 116, sum, 12, 0, sc, 255)
+    pilot top = MB_H + 128
+    pilot mut most = tx_name.length() * ROW_H - (h - top)
+    if most < 0 { most = 0 }
+    if ap[75] > most { ap[75] = most }
+    if ap[75] < 0 { ap[75] = 0 }
+    sumi_clip(x0, top, sw - 1, h - top)
+    for each i in 0..tx_name.length() {
+        pilot y = top + i * ROW_H - ap[75]
+        if y + ROW_H >= top and y < h {
+            pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
+            pilot active = ap[1] >= 0 and rel_in(tb_canon[ap[1]], tx_dir[0]) == tx_path[i]
+            if over or active { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
+            pilot st = tx_state[i]
+            pilot cy = y + ROW_H / 2
+            if st == TS_NONE { sumi_stroke(x0 + 16, cy - 5, 10, 10, 5, 2, C_DIM, 255) }
+            else { sumi_rect(x0 + 16, cy - 5, 10, 10, 5, test_color(st), 255) }
+            sumi_text_snapped(x0 + 34, y + 16, tx_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = sumi_text_width(tx_name[i], 13, 0)
+            pilot mut note = tx_path[i]
+            if st != TS_NONE { note = test_state_word(st) }
+            sumi_text_snapped(x0 + 44 + nw, y + 16, note, 12, 0, C_DIM, 255)
+            -- the run arrow at the right edge
+            pilot ax = x0 + sw - 28
+            pilot mut ac = C_DIM
+            if over and ap[20] >= ax - 6 { ac = C_OK }
+            sumi_rect(ax - 6, y, 28, ROW_H, 0, C_SIDE, 255)
+            if over or active { sumi_rect(ax - 6, y, 28, ROW_H, 0, C_HOVER, 255) }
+            paint_run_arrow(ax, y + 6, ac)
+        }
+    }
+    sumi_unclip()
+}
+
+-- A click in the Testing view: the arrow runs that test, the row opens it.
+task press_tests(x: int, y: int) -> void {
+    pilot top = MB_H + 128
+    if y < top or tx_dir[0] == "" { give back }
+    pilot i = (y - top + ap[75]) / ROW_H
+    if i < 0 or i >= tx_name.length() { give back }
+    if x >= ACT_W + side_w() - 34 {
+        test_run_one(i)
+        give back
+    }
+    pilot opened = sortie_open_file(tree_join(tx_dir[0], tx_path[i]))
 }
 
 -- Checks a .fk file in the background; its errors become problems.
@@ -7474,13 +7810,13 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
-        give back ["run|Run (" + run_label() + ")|F5", "stop|Stop|Shift+F5", "-", "pick_run|Select Run Configuration...|", "edit_runs|Edit Run Configurations|", "-", "run_task|Run Task...|", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
+        give back ["run|Run (" + run_label() + ")|F5", "stop|Stop|Shift+F5", "-", "pick_run|Select Run Configuration...|", "edit_runs|Edit Run Configurations|", "-", "run_task|Run Task...|", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T", "test_file|Run This Test File|", "testing|Show Testing|"]
     }
     if m == 6 {
         give back ["terminal|Show Terminal|Ctrl+Shift+J", "new_terminal|New Terminal|", "-", "next_terminal|Next Terminal|Alt+Right", "prev_terminal|Previous Terminal|Alt+Left", "-", "stop_terminal|Stop Shell|Ctrl+C", "kill_terminal|Kill Terminal|"]
@@ -7511,7 +7847,8 @@ task menu_enabled(act: word) -> bool {
     if act == "git_log" { give back git_ready() }
     if act == "git_stage_file" or act == "git_unstage_file" or act == "git_diff" or act == "git_blame" or act == "git_history" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
     if act == "scm" { give back folder_open() }
-    if act == "pick_run" or act == "edit_runs" or act == "run_task" { give back folder_open() }
+    if act == "pick_run" or act == "edit_runs" or act == "run_task" or act == "testing" { give back folder_open() }
+    if act == "test_file" { give back test_main_line() >= 0 }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
@@ -7819,7 +8156,7 @@ task right_press(x: int, y: int) -> void {
     if y < MB_H or y >= ap[25] - STATUS_H or x < ACT_W { give back }
     if ap[16] == 1 and x < ed_x() {
         -- the Search view has no file menu: its rows are hits, not tree rows
-        if not folder_open() or ap[63] == 1 or ap[63] == 2 { give back }
+        if not folder_open() or ap[63] != 0 { give back }
         ap[12] = 1
         pilot row = (y - TREE_Y + ap[3]) / ROW_H
         if y >= TREE_Y and row >= 0 and row < tree_count() {
@@ -8457,6 +8794,11 @@ task do_action(act: word) -> void {
     else if act == "stop" { hq_stop(0) }
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
+    else if act == "testing" { open_tests() }
+    else if act == "test_all" { test_run_all() }
+    else if act == "test_file" { if test_main_line() >= 0 { test_run_one(tg[3]) } }
+    else if act == "tests_refresh" { tests_load(true) }
+    else if act.starts_with("test_one:") { test_run_one(act.substring(9, act.length() - 9).to_int()) }
     else if act == "pick_run" { open_pick(PICK_RUN) }
     else if act == "edit_runs" { edit_plan() }
     else if act == "run_task" { open_pick(PICK_TASK) }
@@ -8939,10 +9281,12 @@ task sortie_frame(p: Cockpit) -> bool {
     git_tick()
     blame_tick()
     if deck_poll() { deck_done() }
+    tests_take()
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
         refresh_tree()
         refresh_files()
+        tests_job_ended()
     }
     if hq_busy(0) { ap[37] = 1 } else { ap[37] = 0 }
     -- a check cut short by a newer one runs again
