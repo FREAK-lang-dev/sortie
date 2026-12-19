@@ -7824,6 +7824,8 @@ task update_completion() -> void {
     ap[38] = 0
     -- completion inserts at one caret: none while there are more
     if sh_caret_count() > 1 { give back }
+    -- FREAK names are no help in Markdown, TOML or any other file
+    if not tab_is_freak() { give back }
     pilot p = typed_prefix()
     if p.length() < 2 and not p.contains("::") { give back }
     pilot hits = radar_complete(p, CP_ROWS)
