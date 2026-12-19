@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget}
+use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of}
 
 task sample() -> word {
     pilot lb = char_to_word(123)
@@ -47,8 +47,120 @@ task t3() -> void {
     test_assert_int("forgotten", 0 - 1, radar_find("other", ""))
 }
 
+-- signature help: which call the cursor is in, and which parameter
+task call_of(text: word) -> word {
+    pilot mut arg: List<int> = []
+    pilot p = radar_call_paren(text, arg)
+    if p < 0 { give back "-" }
+    give back radar_call_name(text, p) + "#" + word_from_int(arg[0])
+}
+
+task span_of(sig: word, k: int) -> word {
+    pilot s = radar_param_span(sig, k)
+    if s[0] < 0 { give back "-" }
+    give back sig.substring(s[0], s[1])
+}
+
+task t4() -> void {
+    test_assert_word("first argument", "add#0", call_of("    pilot x = add("))
+    test_assert_word("second argument", "add#1", call_of("    pilot x = add(1, "))
+    test_assert_word("nested call done", "add#1", call_of("add(twice(2, 3), "))
+    test_assert_word("inside the nested call", "twice#1", call_of("add(twice(2, "))
+    test_assert_word("a list argument's commas don't count", "f#1", call_of("f(a, [1, 2, "))
+    test_assert_word("a string's comma and paren don't count", "say_to#1", call_of("say_to(\"a, (b\", "))
+    test_assert_word("module path kept", "fs::write#1", call_of("fs::write(path, "))
+    test_assert_word("receiver dropped", "push#0", call_of("out.push("))
+    test_assert_word("closed call", "-", call_of("add(1, 2) "))
+    test_assert_word("a block after the paren", "-", call_of("run(\{ "))
+    test_assert_word("bare group has no name", "#0", call_of("pilot x = (a + "))
+    test_assert_word("across lines", "add#1", call_of("add(\n    1,\n    "))
+    test_assert_word("a comment's paren doesn't count", "-", call_of("x -- see f(\n"))
+    test_assert_word("a call inside an interpolation", "add#1", call_of("say \"sum: \{add(1, "))
+    test_assert_word("after the interpolation, string text again", "f#1", call_of("f(a, \"\{b} (, "))
+    test_assert_word("an escaped brace is text", "f#0", call_of("f(\"\\\{add(1, "))
+
+    pilot sig = "task add(a: int, b: List<int>, c: (int, word)) -> int"
+    test_assert_word("param 0", "a: int", span_of(sig, 0))
+    test_assert_word("generic comma stays", "b: List<int>", span_of(sig, 1))
+    test_assert_word("tuple comma stays", "c: (int, word)", span_of(sig, 2))
+    test_assert_word("past the end", "-", span_of(sig, 3))
+    test_assert_word("no params", "-", span_of("task go() -> void", 0))
+    test_assert_word("built-in", "word", span_of("fs::write(word, word)", 1))
+    test_assert_word("closure param with arrow", "g: (int) -> int", span_of("task ap(g: (int) -> int, x: int)", 0))
+}
+
+task occ(text: word, name: word, dotted: bool) -> word {
+    pilot o = radar_occurrences(text, name, dotted)
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < o.length() {
+        parts.push(word_from_int(o[i]) + ":" + word_from_int(o[i + 1]))
+        i += 2
+    }
+    give back parts.join(" ")
+}
+
+-- rename: whole names only, not in comments or string text
+task t5() -> void {
+    pilot text = "use self::util::\{add\}\ntask add(a: int) -> int \{\n    -- add more\n    say \"add \{add}\"\n    give back adder + add(a) + x.add\n\}"
+    test_assert_word("occurrences", "0:17 1:5 3:14 4:22", occ(text, "add", false))
+    test_assert_word("dotted counts for methods", "0:17 1:5 3:14 4:22 4:33", occ(text, "add", true))
+    test_assert_word("escaped quote stays in the string", "0:13", occ("say \"\\\" a\" + a", "a", false))
+    test_assert_word("nothing for no name", "", occ(text, "", false))
+    test_assert("plain name ok", radar_name_ok("add_two"))
+    test_assert("keyword refused", not radar_name_ok("pilot"))
+    test_assert("reserved word refused", not radar_name_ok("got"))
+    test_assert("digit first refused", not radar_name_ok("2x"))
+    test_assert("dash refused", not radar_name_ok("a-b"))
+    pilot src = "-- doc\ntask a() -> void \{\n    pilot x = 1\n\}\n\ntask b() -> void \{\n    pilot x = 2\n\}\n"
+    pilot blk = radar_block_of(src, 2)
+    test_assert_int("block starts at its task", 1, blk[0])
+    test_assert_int("block ends before the next", 5, blk[1])
+    pilot blk2 = radar_block_of(src, 7)
+    test_assert_int("second block", 5, blk2[0])
+}
+
+-- project-wide rename: spots that mean another thing are left alone
+task rs(text: word, name: word, is_task: bool) -> word {
+    pilot o = radar_rename_spots(text, name, false, is_task)
+    pilot mut parts: List<word> = []
+    pilot mut i = 0
+    repeat while i < o.length() {
+        parts.push(word_from_int(o[i]) + ":" + word_from_int(o[i + 1]))
+        i += 2
+    }
+    give back parts.join(" ")
+}
+
+task t6() -> void {
+    -- a shape field and a field in a shape value are not the task count
+    pilot a = "shape Stats \{\n    count: int\n\}\ntask count() -> int \{ give back 1 \}\ntask f() -> Stats \{\n    give back Stats \{ count: count() \}\n\}"
+    test_assert_word("fields kept out", "3:5 5:29", rs(a, "count", true))
+    -- a field in a shape value, after another field, is no parameter
+    pilot a2 = "shape Stats \{\n    other: int\n    count: int\n\}\ntask count() -> int \{ give back 1 \}\ntask f() -> Stats \{\n    give back Stats \{ other: 0, count: count() \}\n\}"
+    test_assert_word("value fields aren't parameters", "4:5 6:39", rs(a2, "count", true))
+    -- a comment or a string that reads like a binding binds nothing
+    pilot a3 = "task count() -> int \{ give back 1 \}\ntask g() -> int \{\n    -- pilot count was here\n    say \"pilot count\"\n    give back count()\n\}"
+    test_assert_word("comments and strings bind nothing", "0:5 4:14", rs(a3, "count", true))
+    -- a task that binds the name itself keeps its own
+    pilot b = "task count() -> int \{ give back 1 \}\ntask g(count: int) -> int \{\n    give back count\n\}\ntask h() -> int \{\n    pilot count = 3\n    give back count\n\}\ntask k() -> int \{\n    give back count()\n\}"
+    test_assert_word("locals kept out", "0:5 9:14", rs(b, "count", true))
+    -- a module in a use path is not the task add
+    pilot c = "use self::add::\{add, other\}\ntask f() -> int \{ give back add::add(1) \}"
+    test_assert_word("module paths kept out", "0:16 1:33", rs(c, "add", true))
+    -- a global pilot's own definition stays in
+    pilot d = "pilot count: int = 0\ntask f() -> int \{ give back count \}"
+    test_assert_word("a global's definition", "0:6 1:28", rs(d, "count", false))
+    -- a route's path stays in (Color::red)
+    pilot e = "route Color \{ red, blue \}\ntask f() -> Color \{ give back Color::red \}"
+    test_assert_word("a route's path", "0:6 1:12 1:30", rs(e, "Color", false))
+}
+
 task main() {
     t1()
     t2()
     t3()
+    t4()
+    t5()
+    t6()
 }

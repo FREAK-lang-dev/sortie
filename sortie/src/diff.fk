@@ -1,0 +1,264 @@
+-- sortie::diff: line diffs for change markers, hunk peeks and the diff view.
+--
+-- dl_diff(a, b) compares two lists of lines (Myers' O(ND) algorithm, after
+-- trimming the lines both share at the start and the end) and gives back
+-- hunks, 4 ints each: a_start, a_len, b_start, b_len (0-based lines).
+--   a_len 0  lines b_start.. were added
+--   b_len 0  lines a_start.. were deleted (they sat before b line b_start)
+--   both > 0 lines were changed
+-- A diff that needs more than DL_MAX_D edits comes back as one hunk over
+-- the untrimmed middle: still right, only coarser, and it keeps a huge
+-- rewrite from eating memory (the trace grows with D squared).
+
+fixed pilot DL_MAX_D = 2000
+
+task dl_push(out: List<int>, a0: int, an: int, b0: int, bn: int) -> void {
+    out.push(a0)
+    out.push(an)
+    out.push(b0)
+    out.push(bn)
+}
+
+task dl_diff(a: List<word>, b: List<word>) -> List<int> {
+    pilot n = a.length()
+    pilot m = b.length()
+    pilot mut out: List<int> = []
+    pilot mut pre = 0
+    repeat while pre < n and pre < m and a[pre] == b[pre] { pre += 1 }
+    pilot mut suf = 0
+    repeat while suf < n - pre and suf < m - pre and a[n - 1 - suf] == b[m - 1 - suf] { suf += 1 }
+    pilot an = n - pre - suf
+    pilot bn = m - pre - suf
+    if an == 0 and bn == 0 { give back out }
+    if an == 0 or bn == 0 {
+        dl_push(out, pre, an, pre, bn)
+        give back out
+    }
+    -- V[off + k] = furthest x on diagonal k; trace keeps V[-d..d] after
+    -- every round d, at trace_at[d]
+    pilot most = an + bn
+    pilot off = most + 1
+    pilot mut v: List<int> = []
+    for each i in 0..(2 * most + 3) { v.push(0) }
+    pilot mut trace: List<int> = []
+    pilot mut trace_at: List<int> = []
+    pilot mut found = 0 - 1
+    pilot mut d = 0
+    repeat while d <= most and found < 0 {
+        if d > DL_MAX_D {
+            dl_push(out, pre, an, pre, bn)
+            give back out
+        }
+        pilot mut k = 0 - d
+        repeat while k <= d {
+            pilot mut x = 0
+            if d == 0 { x = 0 }
+            else if k == 0 - d or (k != d and v[off + k - 1] < v[off + k + 1]) { x = v[off + k + 1] }
+            else { x = v[off + k - 1] + 1 }
+            pilot mut y = x - k
+            repeat while x < an and y < bn and a[pre + x] == b[pre + y] {
+                x += 1
+                y += 1
+            }
+            v[off + k] = x
+            if x >= an and y >= bn and found < 0 { found = d }
+            k += 2
+        }
+        trace_at.push(trace.length())
+        for each j in 0..(2 * d + 1) { trace.push(v[off - d + j]) }
+        d += 1
+    }
+    -- walk back from (an, bn), marking deleted a lines and added b lines
+    pilot mut del_a: List<int> = []
+    for each i in 0..an { del_a.push(0) }
+    pilot mut ins_b: List<int> = []
+    for each i in 0..bn { ins_b.push(0) }
+    pilot mut x = an
+    pilot mut y = bn
+    pilot mut dd = found
+    repeat while dd > 0 {
+        pilot base = trace_at[dd - 1]
+        pilot pd = dd - 1
+        pilot k = x - y
+        pilot mut down = false
+        if k == 0 - dd { down = true }
+        else if k != dd and trace[base + (k - 1) + pd] < trace[base + (k + 1) + pd] { down = true }
+        pilot mut pk = k - 1
+        if down { pk = k + 1 }
+        pilot px = trace[base + pk + pd]
+        pilot py = px - pk
+        if down { ins_b[py] = 1 } else { del_a[px] = 1 }
+        x = px
+        y = py
+        dd -= 1
+    }
+    -- group the marks into hunks
+    pilot mut i = 0
+    pilot mut j = 0
+    repeat while i < an or j < bn {
+        if (i < an and del_a[i] == 1) or (j < bn and ins_b[j] == 1) {
+            pilot i0 = i
+            pilot j0 = j
+            repeat while (i < an and del_a[i] == 1) or (j < bn and ins_b[j] == 1) {
+                if i < an and del_a[i] == 1 { i += 1 } else { j += 1 }
+            }
+            dl_push(out, pre + i0, i - i0, pre + j0, j - j0)
+        } else {
+            i += 1
+            j += 1
+        }
+    }
+    give back out
+}
+
+-- Splits text into lines the way the editor does: "\r\n" and "\n" end a
+-- line, and a final newline doesn't start an extra one.
+task dl_lines(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if text == "" { give back out }
+    pilot parts = text.split("\n")
+    pilot mut count = parts.length()
+    if text.ends_with("\n") { count -= 1 }
+    for each i in 0..count {
+        pilot p: word = parts[i]
+        if p.ends_with("\r") { out.push(p.substring(0, p.length() - 1)) } else { out.push(p) }
+    }
+    give back out
+}
+
+-- Whether text ends its last line (an empty text counts as ended).
+task dl_ends_line(text: word) -> bool { give back text == "" or text.ends_with("\n") }
+
+-- Whether text's lines end in "\r\n" (judged by its first line end).
+task dl_crlf(text: word) -> bool {
+    for each i in 0..text.length() {
+        if text.byte_at(i) == 10 { give back i > 0 and text.byte_at(i - 1) == 13 }
+    }
+    give back false
+}
+
+-- The hunks of dl_diff, plus the final-newline difference dl_lines can't
+-- see: a last line whose line end comes or goes becomes (or joins) a
+-- changed hunk, with the other side's last line, so it shows, stages and
+-- reverts.
+task dl_diff_eof(a: List<word>, b: List<word>, a_nl: bool, b_nl: bool) -> List<int> {
+    pilot hunks = dl_diff(a, b)
+    pilot na = a.length()
+    pilot nb = b.length()
+    if (a_nl and b_nl) or na == 0 or nb == 0 { give back hunks }
+    pilot k = hunks.length()
+    if k >= 4 and hunks[k - 4] + hunks[k - 3] == na and hunks[k - 2] + hunks[k - 1] == nb {
+        -- the last hunk already reaches the end: make it hold both last
+        -- lines (when neither side ends its last line, a last line left
+        -- out of the hunk still gains or loses its line end: "x" against
+        -- "x\ny")
+        if hunks[k - 3] == 0 or hunks[k - 1] == 0 {
+            hunks[k - 4] = hunks[k - 4] - 1
+            hunks[k - 3] = hunks[k - 3] + 1
+            hunks[k - 2] = hunks[k - 2] - 1
+            hunks[k - 1] = hunks[k - 1] + 1
+        }
+        give back hunks
+    }
+    -- both unterminated, and the last lines match: nothing to add
+    if a_nl == b_nl { give back hunks }
+    hunks.push(na - 1)
+    hunks.push(1)
+    hunks.push(nb - 1)
+    hunks.push(1)
+    give back hunks
+}
+
+-- Change marks per line of b, for the editor gutter: 0 none, 1 added,
+-- 2 changed, 3 lines were deleted just above this line. A deletion at the
+-- very end marks the last line with 4 (deleted below).
+task dl_marks(hunks: List<int>, b_count: int) -> List<int> {
+    pilot mut marks: List<int> = []
+    for each i in 0..b_count { marks.push(0) }
+    pilot mut h = 0
+    repeat while h < hunks.length() {
+        pilot alen = hunks[h + 1]
+        pilot b0 = hunks[h + 2]
+        pilot blen = hunks[h + 3]
+        if blen == 0 {
+            if b0 < b_count { if marks[b0] == 0 { marks[b0] = 3 } }
+            else if b_count > 0 and marks[b_count - 1] == 0 { marks[b_count - 1] = 4 }
+        } else {
+            pilot mut kind = 2
+            if alen == 0 { kind = 1 }
+            for each l in b0..(b0 + blen) { marks[l] = kind }
+        }
+        h += 4
+    }
+    give back marks
+}
+
+-- The hunk (its index in hunks / 4) that touches line l of b, or -1. A
+-- deletion touches the line below it (and the last line, at the end).
+task dl_hunk_at(hunks: List<int>, l: int, b_count: int) -> int {
+    pilot mut h = 0
+    repeat while h < hunks.length() {
+        pilot b0 = hunks[h + 2]
+        pilot blen = hunks[h + 3]
+        if blen == 0 {
+            if l == b0 or (b0 >= b_count and l == b_count - 1) { give back h / 4 }
+        } else if l >= b0 and l < b0 + blen { give back h / 4 }
+        h += 4
+    }
+    give back 0 - 1
+}
+
+-- Merge conflict blocks in lines, 4 ints each: the "<<<<<<<" line, the
+-- "|||||||" line (-1 without a base section), the "=======" line and the
+-- ">>>>>>>" line. A block missing its separator or end is left out.
+task dl_conflicts(lines: List<word>) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = lines.length()
+    pilot mut i = 0
+    repeat while i < n {
+        pilot first: word = lines[i]
+        -- git's marker size (7 unless conflict-marker-size says otherwise):
+        -- the other markers of this block must have the same width
+        pilot w = dl_run(first, 60)
+        if w >= 7 and dl_marker(first, 60, w) {
+            pilot mut base = 0 - 1
+            pilot mut sep = 0 - 1
+            pilot mut j = i + 1
+            pilot mut broken = false
+            repeat while j < n and not broken {
+                pilot l: word = lines[j]
+                if dl_marker(l, 62, w) { break }
+                -- another block opening inside this one (of any width, as
+                -- a nested conflict with a wider marker size has): neither
+                -- this block's end nor its separator can be trusted
+                pilot w2 = dl_run(l, 60)
+                if w2 >= 7 and dl_marker(l, 60, w2) { broken = true }
+                else if dl_marker(l, 124, w) and base < 0 and sep < 0 { base = j }
+                else if sep < 0 and dl_run(l, 61) == w and l.length() == w { sep = j }
+                if not broken { j += 1 }
+            }
+            if not broken and j < n and sep > 0 {
+                out.push(i)
+                out.push(base)
+                out.push(sep)
+                out.push(j)
+                i = j + 1
+            } else { i += 1 }
+        } else { i += 1 }
+    }
+    give back out
+}
+
+-- How many times byte ch repeats at the start of l.
+task dl_run(l: word, ch: int) -> int {
+    pilot mut k = 0
+    repeat while k < l.length() and l.byte_at(k) == ch { k += 1 }
+    give back k
+}
+
+-- Whether l is a w-wide marker of ch: exactly w of them, then the end of
+-- the line or a space and a label.
+task dl_marker(l: word, ch: int, w: int) -> bool {
+    if dl_run(l, ch) != w { give back false }
+    give back l.length() == w or l.byte_at(w) == 32
+}

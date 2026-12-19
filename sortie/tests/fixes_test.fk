@@ -1,0 +1,81 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_distance, fx_close_names, fx_rename_on_line, fx_import, fx_module_key, fx_spots}
+
+-- every edit as "fix:line:col:len:text", in order
+task edits() -> word {
+    pilot mut parts: List<word> = []
+    for each e in 0..fx_edit_count() {
+        parts.push(word_from_int(fx_edit_fix(e)) + ":" + word_from_int(fx_edit_line(e)) + ":" + word_from_int(fx_edit_col(e)) + ":" + word_from_int(fx_edit_len(e)) + ":" + fx_edit_text(e))
+    }
+    give back parts.join(" | ")
+}
+
+-- operators FREAK spells as words
+task t1() -> void {
+    fx_clear()
+    fx_operator("'&&' is not a FREAK operator — logical AND is spelled 'and'", 8, "    if n > 1 && n < 9 && \"a && b\" \{ say m }")
+    test_assert_int("one fix", 1, fx_count())
+    test_assert_word("label", "Write 'and' instead of '&&'", fx_label_of(0))
+    test_assert_word("both spots, not the string", "0:8:13:2:and | 0:8:22:2:and", edits())
+    fx_clear()
+    fx_operator("'||' is not a FREAK operator — logical OR is spelled 'or'", 0, "a||b")
+    test_assert_word("spaces added when tight", "0:0:1:2: or ", edits())
+    fx_clear()
+    fx_operator("type error: oops", 0, "a && b")
+    test_assert_int("other messages give nothing", 0, fx_count())
+}
+
+-- a binding's declared type
+task t2() -> void {
+    fx_clear()
+    fx_binding_type("type error: cannot initialize word binding 's' with int", 3, "    pilot s: word = 5")
+    test_assert_word("label", "Change the type of s to int", fx_label_of(0))
+    test_assert_word("edit", "0:3:13:4:int", edits())
+    fx_clear()
+    fx_binding_type("type error: cannot initialize int binding 'zz' with word (line 21)", 0, "pilot zz : int = \"x\"")
+    test_assert_word("space before the colon, line note dropped", "0:0:11:3:word", edits())
+    fx_clear()
+    fx_binding_type("type error: cannot initialize int binding 'a' with List<int>", 0, "pilot a = 1")
+    test_assert_int("no annotation, no fix", 0, fx_count())
+}
+
+-- unknown names: close names, imports
+task t3() -> void {
+    test_assert_word("callable", "twise", fx_unknown("type error: unknown callable 'twise' (line 7)"))
+    test_assert_word("binding", "countt", fx_unknown("type error: unknown binding 'countt' (line 8)"))
+    test_assert_word("module paths aren't", "", fx_unknown("error: unknown callable 'util::twice': missing or unimported public export"))
+    test_assert_word("other", "", fx_unknown("type error: nope"))
+    test_assert_int("same", 0, fx_distance("abc", "abc", 2))
+    test_assert_int("one change", 1, fx_distance("twise", "twice", 2))
+    test_assert_int("swap is one", 1, fx_distance("tiwce", "twice", 2))
+    test_assert_int("case doesn't count", 0, fx_distance("Count", "count", 2))
+    test_assert_int("far gives limit + 1", 3, fx_distance("abcdef", "uvwxyz", 2))
+    pilot near = fx_close_names("twise", ["twice", "thrice", "twist", "fs::twise", "wise", "twice"], 3)
+    test_assert_word("closest first, each once, no module paths", "twice twist wise", near.join(" "))
+    fx_clear()
+    fx_rename_on_line(6, "    say twise(n) + twisel", "twise", "twice")
+    test_assert_word("rename whole names only", "0:6:8:5:twice", edits())
+    fx_clear()
+    fx_import("use self::util::\{twice}\nuse std::string::\{trim}\n\ntask main() \{\n}\n", "util", "half")
+    test_assert_word("added to the use line", "0:0:22:0:, half", edits())
+    fx_clear()
+    fx_import("use std::string::\{trim}\n\ntask main() \{\n}\n", "util", "half")
+    test_assert_word("new use line after the others", "0:1:0:0:use self::util::\{half}\n", edits())
+    fx_clear()
+    fx_import("task main() \{\n}\n", "util", "half")
+    test_assert_word("at the top without uses", "0:0:0:0:use self::util::\{half}\n", edits())
+    pilot toml = "[project]\nname = \"x\"\n[modules]\nutil = \"src/util.fk\"\nnet = \"./src/net.fk\"\n[tests]\nutil = \"tests/u.fk\"\n"
+    test_assert_word("module key", "util", fx_module_key(toml, "src/util.fk"))
+    test_assert_word("./ path", "net", fx_module_key(toml, "src/net.fk"))
+    test_assert_word("a comment after the header", "util", fx_module_key("[modules] # libs\nutil = \"src/util.fk\"\n", "src/util.fk"))
+    test_assert_word("tests aren't modules", "", fx_module_key(toml, "tests/u.fk"))
+    test_assert_word("a trailing comment", "net", fx_module_key("[modules]\nnet = \"src/net.fk\" # net\n", "src/net.fk"))
+    test_assert_word("a commented-out line", "", fx_module_key("[modules]\n# net = \"src/net.fk\"\n", "src/net.fk"))
+    test_assert_int("spots skip comments", 1, fx_spots("ab -- ab", "ab").length())
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}

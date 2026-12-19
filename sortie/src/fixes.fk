@@ -1,0 +1,286 @@
+-- sortie::fixes: quick fixes for freak check's problems (Ctrl+.). Each fix
+-- has a label and one or more edits, each replacing len bytes at line:col
+-- with text (len 0 inserts). The window offers the fixes for the problems
+-- on the cursor's line.
+
+use self::hq::{hq_find}
+use self::live::{lv_toml_value, lv_toml_table}
+
+pilot mut fx_label: List<word> = []
+-- edits: the fix they belong to, line, byte col, bytes replaced
+pilot mut fx_of: List<int> = []
+pilot mut fx_line: List<int> = []
+pilot mut fx_col: List<int> = []
+pilot mut fx_len: List<int> = []
+pilot mut fx_text: List<word> = []
+
+task fx_clear() -> void {
+    fx_label.clear()
+    fx_of.clear()
+    fx_line.clear()
+    fx_col.clear()
+    fx_len.clear()
+    fx_text.clear()
+}
+
+task fx_count() -> int { give back fx_label.length() }
+task fx_label_of(i: int) -> word { give back fx_label[i] }
+task fx_edit_count() -> int { give back fx_of.length() }
+task fx_edit_fix(e: int) -> int { give back fx_of[e] }
+task fx_edit_line(e: int) -> int { give back fx_line[e] }
+task fx_edit_col(e: int) -> int { give back fx_col[e] }
+task fx_edit_len(e: int) -> int { give back fx_len[e] }
+task fx_edit_text(e: int) -> word { give back fx_text[e] }
+
+task fx_add(label: word) -> int {
+    for each i in 0..fx_label.length() {
+        if fx_label[i] == label { give back 0 - 1 }
+    }
+    fx_label.push(label)
+    give back fx_label.length() - 1
+}
+
+task fx_edit(fix: int, line: int, col: int, len: int, text: word) -> void {
+    fx_of.push(fix)
+    fx_line.push(line)
+    fx_col.push(col)
+    fx_len.push(len)
+    fx_text.push(text)
+}
+
+-- The text between the first pair of single quotes after from ("" if none).
+task fx_quoted(msg: word, from: int) -> word {
+    pilot mut a = from
+    repeat while a < msg.length() and msg.byte_at(a) != 39 { a += 1 }
+    if a >= msg.length() { give back "" }
+    pilot mut b = a + 1
+    repeat while b < msg.length() and msg.byte_at(b) != 39 { b += 1 }
+    if b >= msg.length() { give back "" }
+    give back msg.substring(a + 1, b - a - 1)
+}
+
+task fx_ident(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+-- Byte cols where needle starts in line, outside strings and comments; a
+-- name only matches whole (not inside a longer name).
+task fx_spots(line: word, needle: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = line.length()
+    pilot k = needle.length()
+    if k == 0 { give back out }
+    pilot word_like = fx_ident(needle.byte_at(0))
+    pilot mut i = 0
+    pilot mut in_str = false
+    repeat while i < n {
+        pilot b = line.byte_at(i)
+        if in_str {
+            if b == 92 { i += 1 }
+            else if b == 34 { in_str = false }
+            i += 1
+        } else if b == 34 {
+            in_str = true
+            i += 1
+        } else if b == 45 and i + 1 < n and line.byte_at(i + 1) == 45 {
+            i = n
+        } else if i + k <= n and line.substring(i, k) == needle and (not word_like or ((i == 0 or not fx_ident(line.byte_at(i - 1))) and (i + k == n or not fx_ident(line.byte_at(i + k))))) {
+            out.push(i)
+            i += k
+        } else {
+            i += 1
+        }
+    }
+    give back out
+}
+
+-- "'&&' is not a FREAK operator — logical AND is spelled 'and'": write
+-- the FREAK word on that line.
+task fx_operator(msg: word, line_no: int, line: word) -> void {
+    if hq_find(msg, "is not a FREAK operator") < 0 { give back }
+    pilot bad = fx_quoted(msg, 0)
+    pilot sp = hq_find(msg, "spelled ")
+    if bad == "" or sp < 0 { give back }
+    pilot good = fx_quoted(msg, sp)
+    if good == "" { give back }
+    pilot spots = fx_spots(line, bad)
+    if spots.length() == 0 { give back }
+    pilot f = fx_add("Write '" + good + "' instead of '" + bad + "'")
+    if f < 0 { give back }
+    for each i in 0..spots.length() {
+        -- "a&&b" needs spaces around the word
+        pilot c = spots[i]
+        pilot mut text = good
+        if c > 0 and line.byte_at(c - 1) != 32 { text = " " + text }
+        if c + bad.length() < line.length() and line.byte_at(c + bad.length()) != 32 { text = text + " " }
+        fx_edit(f, line_no, c, bad.length(), text)
+    }
+}
+
+-- "cannot initialize word binding 's' with int": give s the type it gets.
+task fx_binding_type(msg: word, line_no: int, line: word) -> void {
+    pilot at = hq_find(msg, "cannot initialize ")
+    if at < 0 { give back }
+    pilot rest = msg.substring(at + 18, msg.length() - at - 18)
+    pilot sp = hq_find(rest, " binding '")
+    if sp <= 0 { give back }
+    pilot declared = rest.substring(0, sp)
+    pilot name = fx_quoted(rest, sp)
+    pilot w = hq_find(rest, "' with ")
+    if name == "" or w < 0 { give back }
+    pilot mut got_t = rest.substring(w + 7, rest.length() - w - 7).trim()
+    pilot cut = hq_find(got_t, " (line ")
+    if cut > 0 { got_t = got_t.substring(0, cut) }
+    if got_t == "" or hq_find(got_t, " ") >= 0 { give back }
+    pilot spots = fx_spots(line, name)
+    for each i in 0..spots.length() {
+        pilot c = spots[i] + name.length()
+        -- name, optional spaces, ':', spaces, the declared type
+        pilot mut j = c
+        repeat while j < line.length() and line.byte_at(j) == 32 { j += 1 }
+        if j < line.length() and line.byte_at(j) == 58 {
+            j += 1
+            repeat while j < line.length() and line.byte_at(j) == 32 { j += 1 }
+            if j + declared.length() <= line.length() and line.substring(j, declared.length()) == declared {
+                pilot f = fx_add("Change the type of " + name + " to " + got_t)
+                if f >= 0 { fx_edit(f, line_no, j, declared.length(), got_t) }
+                give back
+            }
+        }
+    }
+}
+
+-- The name an "unknown callable 'x'" or "unknown binding 'x'" problem is
+-- about ("" for other problems and for module paths like util::x).
+task fx_unknown(msg: word) -> word {
+    pilot a = hq_find(msg, "unknown callable '")
+    pilot b = hq_find(msg, "unknown binding '")
+    pilot mut name = ""
+    if a >= 0 { name = fx_quoted(msg, a) }
+    else if b >= 0 { name = fx_quoted(msg, b) }
+    if hq_find(name, "::") >= 0 { give back "" }
+    give back name
+}
+
+-- Edit distance (insert, delete, change, swap of neighbours), stopping
+-- early: gives back limit + 1 once it is sure to be more than limit.
+task fx_distance(a: word, b: word, limit: int) -> int {
+    pilot n = a.length()
+    pilot m = b.length()
+    if n - m > limit or m - n > limit { give back limit + 1 }
+    pilot mut prev2: List<int> = []
+    pilot mut prev: List<int> = []
+    for each j in 0..m + 1 { prev.push(j) }
+    for each i in 1..n + 1 {
+        pilot mut cur: List<int> = [i]
+        pilot mut low = i
+        for each j in 1..m + 1 {
+            pilot mut cost = 1
+            if fx_lower(a.byte_at(i - 1)) == fx_lower(b.byte_at(j - 1)) { cost = 0 }
+            pilot mut best = prev[j] + 1
+            if cur[j - 1] + 1 < best { best = cur[j - 1] + 1 }
+            if prev[j - 1] + cost < best { best = prev[j - 1] + cost }
+            if i > 1 and j > 1 and a.byte_at(i - 1) == b.byte_at(j - 2) and a.byte_at(i - 2) == b.byte_at(j - 1) and prev2[j - 2] + 1 < best { best = prev2[j - 2] + 1 }
+            cur.push(best)
+            if best < low { low = best }
+        }
+        if low > limit { give back limit + 1 }
+        prev2 = prev
+        prev = cur
+    }
+    give back prev[m]
+}
+
+task fx_lower(b: int) -> int {
+    if b >= 65 and b <= 90 { give back b + 32 }
+    give back b
+}
+
+-- Up to `most` names close to name, closest first.
+task fx_close_names(name: word, names: List<word>, most: int) -> List<word> {
+    pilot mut limit = name.length() / 3
+    if limit < 1 { limit = 1 }
+    if limit > 3 { limit = 3 }
+    pilot mut picks: List<word> = []
+    pilot mut dists: List<int> = []
+    for each i in 0..names.length() {
+        pilot cand: word = names[i]
+        if cand != name and hq_find(cand, "::") < 0 {
+            pilot d = fx_distance(name, cand, limit)
+            pilot mut seen = false
+            for each k in 0..picks.length() {
+                if picks[k] == cand { seen = true }
+            }
+            if d <= limit and not seen {
+                picks.push(cand)
+                dists.push(d)
+                pilot mut j = picks.length() - 1
+                repeat while j > 0 and dists[j - 1] > d {
+                    picks[j] = picks[j - 1]
+                    dists[j] = dists[j - 1]
+                    j -= 1
+                }
+                picks[j] = cand
+                dists[j] = d
+            }
+        }
+    }
+    pilot mut out: List<word> = []
+    for each i in 0..picks.length() {
+        if i < most { out.push(picks[i]) }
+    }
+    give back out
+}
+
+-- "Change to x": swaps the unknown name for a close one on its line.
+task fx_rename_on_line(line_no: int, line: word, from: word, to: word) -> void {
+    pilot spots = fx_spots(line, from)
+    if spots.length() == 0 { give back }
+    pilot f = fx_add("Change to " + to)
+    if f < 0 { give back }
+    for each i in 0..spots.length() { fx_edit(f, line_no, spots[i], from.length(), to) }
+}
+
+-- "Import x from self::mod": adds x to that module's use line, or a new
+-- use line after the file's others (at the top when it has none).
+task fx_import(text: word, module: word, name: word) -> void {
+    pilot lines = text.split("\n")
+    pilot head = "use self::" + module + "::{"
+    pilot mut after_uses = 0
+    for each i in 0..lines.length() {
+        pilot l = lines[i].replace("\r", "")
+        if l.starts_with(head) {
+            pilot close = hq_find(l, "}")
+            if close > head.length() {
+                pilot f = fx_add("Import " + name + " from self::" + module)
+                if f >= 0 { fx_edit(f, i, close, 0, ", " + name) }
+                give back
+            }
+        }
+        if l.starts_with("use ") { after_uses = i + 1 }
+    }
+    pilot f2 = fx_add("Import " + name + " from self::" + module)
+    if f2 >= 0 { fx_edit(f2, after_uses, 0, 0, head + name + "}\n") }
+}
+
+-- The [modules] key hangar.toml gives rel ("" when it lists no such file).
+task fx_module_key(toml: word, rel: word) -> word {
+    pilot lines = toml.replace("\r", "").split("\n")
+    pilot mut in_modules = false
+    for each i in 0..lines.length() {
+        pilot line = lines[i].trim()
+        if line.starts_with("[") { in_modules = lv_toml_table(line) == "[modules]" }
+        else if in_modules and not line.starts_with("#") {
+            pilot eq = hq_find(line, "=")
+            if eq > 0 {
+                pilot key = line.substring(0, eq).trim()
+                -- (a trailing # comment isn't part of the path)
+                pilot mut val = lv_toml_value(line.substring(eq + 1, line.length() - eq - 1))
+                val = val.replace("\\", "/")
+                if val.starts_with("./") { val = val.substring(2, val.length() - 2) }
+                if val == rel { give back key }
+            }
+        }
+    }
+    give back ""
+}

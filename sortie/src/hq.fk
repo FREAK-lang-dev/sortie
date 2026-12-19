@@ -36,6 +36,15 @@ pilot mut hq_cwd: List<word> = ["", "", ""]
 -- short (each once, oldest first)
 pilot mut hq_check_file: List<word> = [""]
 pilot mut hq_requeue: List<word> = []
+-- the real file a mirrored check about to start is for (set just before
+-- hq_start, so even a failure to start is that file's)
+pilot mut hq_next_owner: List<word> = [""]
+-- real files whose check of unsaved text a newer check cut short
+pilot mut hq_cut_live: List<word> = []
+-- slot 1's check: [checks unsaved text in a mirror, file is a module];
+-- a mirrored check names mirror paths, which map back to the project
+pilot mut hq_check_opts: List<int> = [0, 0]
+pilot mut hq_mirror: List<word> = ["", ""]
 -- per slot: stdout and stderr text that has no newline yet
 pilot mut hq_tail_out: List<word> = ["", "", ""]
 pilot mut hq_tail_err: List<word> = ["", "", ""]
@@ -300,9 +309,14 @@ task hq_stop(slot: int) -> void {
 -- Gives back false (with a line saying why) when freak can't be found.
 task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     if hq_live[slot] == 1 {
-        if slot == 1 and args.length() > 1 and not hq_same_path(hq_check_file[0], args[1]) {
+        -- a cut short check is done again: a file on disk by queueing it
+        -- here, unsaved text by the window (hq_take_cut_live), which
+        -- mirrors the text as it is by then
+        if slot == 1 and args.length() > 1 and hq_check_opts[0] == 0 and not hq_same_path(hq_check_file[0], args[1]) {
             hq_requeue_add(hq_check_file[0])
         }
+        -- (not when the newer check is of that same file, saved)
+        if slot == 1 and hq_check_opts[0] == 1 and not (args.length() > 1 and hq_same_path(hq_check_file[0], args[1])) { hq_cut_live.push(hq_check_file[0]) }
         process::command_terminate(hq_ticket[slot])
         process::command_release(hq_ticket[slot])
         hq_live[slot] = 0
@@ -319,8 +333,15 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     hq_kind[slot] = kind
     hq_label[slot] = "freak " + args.join(" ")
     hq_cwd[slot] = cwd
+    if slot == 1 {
+        hq_check_opts[0] = 0
+        hq_check_opts[1] = 0
+        hq_mirror[0] = ""
+        hq_mirror[1] = ""
+    }
     if slot == 1 and args.length() > 1 {
         hq_check_file[0] = args[1]
+        if hq_next_owner[0] != "" { hq_check_file[0] = hq_next_owner[0] }
         hq_requeue_drop(args[1])
     }
     hq_t0[slot] = hq_now()
@@ -357,6 +378,45 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
     give back true
 }
 
+-- Checks a file in slot 1 (`freak check <file>` in cwd). A module (a file
+-- hangar.toml lists under [modules]) has no main(), which the check would
+-- otherwise report.
+task hq_check(file: word, cwd: word, module: bool) -> bool {
+    pilot args: List<word> = ["check", file]
+    pilot started = hq_start(1, 1, args, cwd)
+    if module { hq_check_opts[1] = 1 }
+    give back started
+}
+
+-- Checks unsaved text: mirror_file is the copy of file in a mirror of the
+-- project (mirror_root stands for real_root). Problems name the real
+-- files; a newer check that cuts this one short doesn't queue it again.
+task hq_check_mirrored(file: word, mirror_file: word, mirror_root: word, real_root: word, module: bool) -> bool {
+    pilot args: List<word> = ["check", mirror_file]
+    hq_next_owner[0] = file
+    pilot started = hq_start(1, 1, args, mirror_root)
+    hq_next_owner[0] = ""
+    hq_check_file[0] = file
+    hq_check_opts[0] = 1
+    if module { hq_check_opts[1] = 1 }
+    hq_mirror[0] = mirror_root
+    hq_mirror[1] = real_root
+    give back started
+}
+
+-- Whether slot 1 is checking unsaved text.
+task hq_checking_mirror() -> bool { give back hq_live[1] == 1 and hq_check_opts[0] == 1 }
+
+-- A mirror path as the project path it stands for.
+task hq_unmirror(p: word, from: word, to: word) -> word {
+    if from == "" { give back p }
+    pilot q = p.replace("\\", "/")
+    pilot f = from.replace("\\", "/")
+    if q == f { give back to }
+    if q.starts_with(f + "/") { give back to + "/" + q.substring(f.length() + 1, q.length() - f.length() - 1) }
+    give back p
+}
+
 task hq_exe_suffix() -> word {
     if hq_windows() { give back ".exe" }
     give back ""
@@ -389,7 +449,7 @@ task hq_finish(slot: int) -> void {
     hq_t1[slot] = hq_now()
     if slot == 1 {
         if failed { hq_check_failed(why) }
-        else { hq_merge_problems(hq_check_file[0], hq_check_lines, hq_cwd[1]) }
+        else { hq_merge_problems_as(hq_check_file[0], hq_check_lines, hq_cwd[1], hq_mirror[0], hq_mirror[1], hq_check_opts[1] == 1) }
     }
 }
 
@@ -405,6 +465,18 @@ task hq_note_check_failed(file: word, cwd: word, why: word) -> void {
     pr_msg.push("freak check didn't run: " + why)
     pr_sev.push(1)
     pr_owner.push(file)
+}
+
+-- A file whose check of unsaved text a newer check cut short ("" if
+-- none): the window checks its text again.
+task hq_take_cut_live() -> word {
+    if hq_cut_live.length() == 0 { give back "" }
+    pilot f: word = hq_cut_live[0]
+    pilot mut rest: List<word> = []
+    for each i in 1..hq_cut_live.length() { rest.push(hq_cut_live[i]) }
+    hq_cut_live.clear()
+    for each j in 0..rest.length() { hq_cut_live.push(rest[j]) }
+    give back f
 }
 
 -- The file whose check a newer check cut short ("" if none); the window
@@ -638,6 +710,12 @@ task hq_set_problems(lines: List<word>, cwd: word) -> void {
 -- any file the new output names, and pathless ones) are replaced, so a
 -- clean check of b.fk leaves a.fk's errors alone.
 task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
+    hq_merge_problems_as(file, lines, cwd, "", "", false)
+}
+
+-- hq_merge_problems for a check run in a mirror (paths under from stand
+-- for paths under to), or of a module (no "requires a usable task main()").
+task hq_merge_problems_as(file: word, lines: List<word>, cwd: word, from: word, to: word, module: bool) -> void {
     pilot mut np: List<word> = []
     pilot mut nl: List<int> = []
     pilot mut nm: List<word> = []
@@ -658,7 +736,10 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
             ns.push(1)
             msg = ""
         }
-        if header {
+        if header and module and hq_find(line, "requires a usable task main()") >= 0 {
+            -- a module has no main() of its own
+            msg = ""
+        } else if header {
             msg = line
             sev = 2
             if e >= 0 { sev = 1 }
@@ -676,6 +757,7 @@ task hq_merge_problems(file: word, lines: List<word>, cwd: word) -> void {
                 pilot mut path = loc.substring(0, c1)
                 pilot num = loc.substring(c1 + 1, c2 - c1 - 1)
                 if not hq_absolute(path) and cwd != "" and cwd != "." { path = cwd + "/" + path }
+                path = hq_unmirror(path, from, to)
                 -- drop the " (line N)" the message repeats
                 pilot cut = hq_find(msg, " (line ")
                 pilot mut text = msg

@@ -74,6 +74,12 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+K Ctrl+O open folder | same |
 | Ctrl+N new file, Ctrl+Shift+S save as | same |
 | F2 rename, Del delete (explorer) | same |
+| F2 rename symbol (editor) | same: a top-level name changes across the project, a local only in its task |
+| Ctrl+. / Alt+Enter (JetBrains) quick fix | Alt+Enter: import a name from its module, change a misspelled name, fix a binding's type, write `and` / `or` |
+| Ctrl+Shift+Space parameter info | shows by itself inside a call; Esc hides it, Ctrl+Shift+Space brings it back |
+| Ctrl+Shift+G source control | same: commit box (Enter commits), stage / unstage / discard, push, pull, fetch, stash, branch picker |
+| Alt+F5 / Shift+Alt+F5 next / previous change | same; click a gutter bar to peek, stage or revert that change |
+| Git: Open Changes, file history, blame | Git menu: Open Changes (diff side by side or inline), File History, Git Log, Toggle Line Blame |
 | Settings (Ctrl+,) and Keyboard Shortcuts | File > Settings and Keys: settings.txt with auto save and `key ctrl+shift+p = goto_file` lines |
 
 ## FREAK for C# developers
@@ -145,6 +151,8 @@ interpolation.
   print lines work, full-screen programs (vim, less, top) don't, and there's
   no prompt.
 - No debugger and no AI wingmen yet.
-- Errors come from `freak check` when you save, not as you type.
+- Errors show while you type (live_checks in settings.txt, on by default):
+  Sortie checks the unsaved text in a copy of the project in a temp
+  folder, so the first check of a project fetches its packages once there.
 
 Found something broken? A screenshot and what you pressed helps the most.

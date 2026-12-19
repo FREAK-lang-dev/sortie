@@ -50,6 +50,8 @@ task t4() -> void {
     prefs_parse(prefs_template(), actions())
     test_assert_int("template has no errors", 0, prefs_error_count())
     test_assert_word("template default", "off", prefs_get("auto_save"))
+    test_assert_word("live checks are on by default", "on", prefs_get("live_checks"))
+    test_assert_word("live check delay in the template", "800", prefs_get("live_checks_delay_ms"))
 }
 
 task main() {

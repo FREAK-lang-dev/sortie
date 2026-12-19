@@ -1,0 +1,442 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::git::{git_open, git_wait, git_state, git_ready, git_top, git_branch, git_unborn, git_rel, git_status_of, git_letter_of, git_want_base, git_base_ready, git_base_text, git_base_fresh, git_refresh, git_stage, git_init, git_stage_then_commit, git_stage_then_commit_as, git_unstage, git_commit, git_run, git_last_exit, git_last_output, git_take_event, git_event_tag, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_unquote, git_split_rename, git_age, git_branch_name_ok, git_stage_hunk, git_show, git_shown_text, git_shown_ok, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_switch, git_create_branch, git_blame, git_blame_at, git_blame_lines, git_uncommitted, git_log, git_log_rows, git_log_row_text, git_log_row_hash, git_log_row_path, git_log_row_old, git_tag_req, git_tag_rel, git_discard, git_stash, git_stash_pop, git_file_count, git_hunk_patch, git_patch_path, GK_BASE, GK_RUN}
+use self::diff::{dl_diff, dl_lines}
+
+-- the fixture repository, not one the test runner was started in: none
+-- of git's repository-location overrides pass through
+task sh_env(t: int) -> void {
+    process::command_env(t, "GIT_CONFIG_NOSYSTEM", "1")
+    process::command_unset_env(t, "GIT_DIR")
+    process::command_unset_env(t, "GIT_WORK_TREE")
+    process::command_unset_env(t, "GIT_INDEX_FILE")
+    process::command_unset_env(t, "GIT_OBJECT_DIRECTORY")
+    process::command_unset_env(t, "GIT_COMMON_DIR")
+}
+
+-- runs a shell line in a folder and waits; gives back the exit code
+task sh(cmd: word, cwd: word) -> int {
+    pilot t = process::command_new("/bin/sh")
+    process::command_arg(t, "-c")
+    process::command_arg(t, cmd)
+    process::command_cwd(t, cwd)
+    sh_env(t)
+    pilot started = process::command_spawn(t, 0, 1048576, 1048576)
+    repeat while process::command_poll(t) == 1 { time::sleep(5) }
+    pilot code = process::command_exit_code(t)
+    process::command_release(t)
+    give back code
+}
+
+-- runs a shell line in a folder and gives back what it printed
+task sh_out(cmd: word, cwd: word) -> word {
+    pilot t = process::command_new("/bin/sh")
+    process::command_arg(t, "-c")
+    process::command_arg(t, cmd)
+    process::command_cwd(t, cwd)
+    sh_env(t)
+    pilot started = process::command_spawn(t, 0, 1048576, 1048576)
+    repeat while process::command_poll(t) == 1 { time::sleep(5) }
+    pilot buf = process::command_stdout_bytes(t)
+    pilot out = buf.to_word()
+    buf.release()
+    process::command_release(t)
+    give back out.trim()
+}
+
+task temp(prefix: word) -> word {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, prefix)
+    pilot mut root = ""
+    if fs::result_ok(made) { root = fs::result_word(made) }
+    fs::result_release(made)
+    give back root
+}
+
+-- text helpers
+task t1() -> void {
+    test_assert_word("plain stays", "a b.fk", git_unquote("a b.fk"))
+    test_assert_word("quoted", "a\"b\\c\td", git_unquote("\"a\\\"b\\\\c\\td\""))
+    test_assert_word("octal utf-8", "é", git_unquote("\"\\303\\251\""))
+    pilot r = git_split_rename("old.fk -> new dir/n.fk")
+    test_assert_word("rename old", "old.fk", r[0])
+    test_assert_word("rename new", "new dir/n.fk", r[1])
+    pilot q = git_split_rename("\"a -> b\" -> c")
+    test_assert_word("arrow inside quotes", "a -> b", q[0])
+    test_assert_word("after the real arrow", "c", q[1])
+    test_assert_word("no rename", "x", git_split_rename("x")[1])
+    -- "a\\" is a name ending in a backslash: the quote after it closes
+    pilot e = git_split_rename("\"a\\\\\" -> b")
+    test_assert_word("escaped backslash before the closing quote", "a\\", e[0])
+    test_assert_word("then the new name", "b", e[1])
+    test_assert_word("age minutes", "5 minutes ago", git_age(1000, 1300))
+    test_assert_word("age one day", "1 day ago", git_age(1000, 1000 + 86400))
+    test_assert("feature/x is a name", git_branch_name_ok("feature/x"))
+    test_assert("spaces aren't", not git_branch_name_ok("a b"))
+    test_assert("no ..", not git_branch_name_ok("a..b"))
+    test_assert("no leading dash", not git_branch_name_ok("-x"))
+    test_assert("no .lock", not git_branch_name_ok("x.lock"))
+}
+
+-- a folder outside any repository
+task t2() -> void {
+    pilot root = temp("sortie-git-none-")
+    git_open(root, root)
+    git_wait()
+    -- the temp folder might sit inside a repository on some machines
+    if git_state() == 1 { give back }
+    test_assert_int("not a repository", 2, git_state())
+    test_assert_word("no status", "", git_status_of(root + "/x"))
+    -- Initialize Repository: the view sees the new repository at once
+    git_init()
+    git_wait()
+    test_assert_int("init ran", 0, git_last_exit())
+    test_assert_int("a repository now", 1, git_state())
+}
+
+task t3() -> void {
+    pilot root = temp("sortie-git-")
+    test_assert("temp folder", root != "")
+    pilot setup = "git init -q -b main && git config user.name T && git config user.email t@e && git config commit.gpgsign false"
+    test_assert_int("init", 0, sh(setup, root))
+    git_open(root, root)
+    git_wait()
+    test_assert_int("a repository", 1, git_state())
+    test_assert("unborn branch", git_unborn())
+    test_assert_word("branch", "main", git_branch())
+    fs::write(root + "/a.fk", "one\ntwo\nthree\n")
+    fs::write(root + "/b.fk", "bee\n")
+    test_assert_int("first commit", 0, sh("mkdir sub && echo e > sub/e.fk && git add -A && git commit -q -m first", root))
+    -- changes of every kind
+    fs::write(root + "/a.fk", "one\nTWO\nthree\nfour\n")
+    fs::write(root + "/c.fk", "new\n")
+    fs::write(root + "/my file.fk", "spaced\n")
+    fs::write(root + "/sub/e.fk", "E\n")
+    fs::write(root + "/d.fk", "dee\n")
+    test_assert_int("stage d, move b", 0, sh("git add d.fk && git mv b.fk b2.fk", root))
+    git_open(root, root)
+    git_wait()
+    test_assert("born now", not git_unborn())
+    test_assert_word("a changed", "M", git_letter_of(root + "/a.fk"))
+    test_assert_word("c untracked", "U", git_letter_of(root + "/c.fk"))
+    test_assert_word("spaced name untracked", "U", git_letter_of(root + "/my file.fk"))
+    test_assert_word("d added", "A", git_letter_of(root + "/d.fk"))
+    test_assert_word("b2 renamed", "R", git_letter_of(root + "/b2.fk"))
+    test_assert_word("folder takes its file's change", "/M", git_status_of(root + "/sub"))
+    test_assert_word("unchanged", "", git_letter_of(root + "/sub/zz.fk"))
+    test_assert_word("rel", "sub/e.fk", git_rel(root + "/sub/e.fk"))
+    test_assert_word("outside", "", git_rel("/elsewhere/e.fk"))
+    pilot mut found_rename = false
+    for each i in 0..git_entry_count() {
+        if git_entry_rel(i) == "b2.fk" {
+            test_assert_word("rename source", "b.fk", git_entry_orig(i))
+            test_assert("staged", git_is_staged(git_entry_xy(i)))
+            found_rename = true
+        }
+        if git_entry_rel(i) == "c.fk" { test_assert("untracked is unstaged", git_is_unstaged(git_entry_xy(i)) and not git_is_staged(git_entry_xy(i))) }
+    }
+    test_assert("rename listed", found_rename)
+    test_assert_int("six changed files", 6, git_file_count())
+
+    -- staged text for change marks
+    pilot rel = git_want_base(root + "/a.fk")
+    git_wait()
+    test_assert("base read", git_base_ready(rel))
+    test_assert_word("base is the committed text", "one\ntwo\nthree\n", git_base_text(rel))
+    test_assert("base fresh", git_base_fresh(rel))
+    -- a status refresh may have seen the index change: the copy is old
+    git_refresh()
+    git_wait()
+    test_assert("older than the status", not git_base_fresh(rel))
+    pilot rel_again = git_want_base(root + "/a.fk")
+    git_wait()
+    test_assert("read again", git_base_fresh(rel))
+    pilot crel = git_want_base(root + "/c.fk")
+    test_assert("untracked has no base", not git_base_ready(crel))
+
+    -- stage, unstage, commit
+    pilot mut files: List<word> = ["c.fk"]
+    git_stage(files)
+    git_wait()
+    test_assert_word("c staged", "A", git_letter_of(root + "/c.fk"))
+    git_unstage(files)
+    git_wait()
+    test_assert_word("c untracked again", "U", git_letter_of(root + "/c.fk"))
+    git_stage(files)
+    git_commit("Add c\n\nWith a body line.", false, false)
+    git_wait()
+    test_assert_int("commit worked", 0, git_last_exit())
+    test_assert_word("c committed", "", git_letter_of(root + "/c.fk"))
+    test_assert_word("a still changed (not staged)", "M", git_letter_of(root + "/a.fk"))
+    -- a commit that waits on a failed stage doesn't run
+    pilot head = sh_out("git rev-parse HEAD", root)
+    pilot mut missing: List<word> = ["no-such-file.fk"]
+    git_stage_then_commit(missing, "should not land")
+    git_wait()
+    test_assert("the stage failed", git_last_exit() != 0)
+    test_assert_word("no commit after it", head, sh_out("git rev-parse HEAD", root))
+    git_log("", 10, 1)
+    git_wait()
+    test_assert("log has rows", git_log_rows() >= 2)
+    test_assert("newest first", git_log_row_text(0).contains("Add c"))
+    -- 40 or 64 characters, whichever object format the repository uses
+    test_assert_word("full hash", sh_out("git rev-parse HEAD", root), git_log_row_hash(0))
+    git_log(root + "/c.fk", 10, 2)
+    git_wait()
+    test_assert_int("c's history: one commit", 1, git_log_rows())
+    test_assert_word("c's name in it", "c.fk", git_log_row_path(0))
+    -- a renamed file: each row has the names its commit and parent used
+    fs::write(root + "/h1.fk", "h\ni\nj\nk\n")
+    test_assert_int("commit h1", 0, sh("git add h1.fk && git commit -q -m h1 && git mv h1.fk h2.fk && git commit -q -m h2", root))
+    git_log(root + "/h2.fk", 10, 3)
+    git_wait()
+    test_assert_int("both commits, across the rename", 2, git_log_rows())
+    test_assert_word("rename: new name", "h2.fk", git_log_row_path(0))
+    test_assert_word("rename: name in the parent", "h1.fk", git_log_row_old(0))
+    test_assert_word("before it: old name", "h1.fk", git_log_row_path(1))
+    test_assert_word("added: same name", "h1.fk", git_log_row_old(1))
+
+    -- stage only the first hunk of a.fk
+    pilot base = dl_lines(git_base_text(rel))
+    pilot cur = dl_lines("one\nTWO\nthree\nfour\n")
+    pilot h = dl_diff(base, cur)
+    test_assert_int("two hunks", 8, h.length())
+    git_stage_hunk(rel, git_base_text(rel), cur, h[0], h[1], h[2], h[3], true)
+    git_wait()
+    test_assert_int("hunk applied", 0, git_last_exit())
+    git_show("", rel, "staged")
+    git_wait()
+    test_assert("show ok", git_shown_ok())
+    test_assert_word("index has the first hunk only", "one\nTWO\nthree\n", git_shown_text())
+    -- the second (added line at the end) on top of the new index
+    pilot base2 = dl_lines(git_shown_text())
+    pilot h2 = dl_diff(base2, cur)
+    git_stage_hunk(rel, git_shown_text(), cur, h2[0], h2[1], h2[2], h2[3], true)
+    git_wait()
+    git_show("", rel, "staged")
+    git_wait()
+    test_assert_word("then the second", "one\nTWO\nthree\nfour\n", git_shown_text())
+
+    -- a last line without a newline, changed
+    fs::write(root + "/n.fk", "x\ny")
+    test_assert_int("commit n", 0, sh("git add n.fk && git commit -q -m n", root))
+    pilot nb = dl_lines("x\ny")
+    pilot nc = dl_lines("x\nz")
+    pilot hn = dl_diff(nb, nc)
+    git_stage_hunk("n.fk", "x\ny", nc, hn[0], hn[1], hn[2], hn[3], false)
+    git_wait()
+    test_assert_int("no-newline hunk applied", 0, git_last_exit())
+    git_show("", "n.fk", "staged")
+    git_wait()
+    test_assert_word("no newline kept", "x\nz", git_shown_text())
+
+    -- a hunk made from older staged text is refused, the index untouched
+    fs::write(root + "/s.fk", "1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("commit s", 0, sh("git add s.fk && git commit -q -m s", root))
+    pilot sb = dl_lines("1\n2\n3\n4\n5\n6\n7\n")
+    pilot sc = dl_lines("1\n2\n3\n4\nFIVE\n6\n7\n")
+    pilot hs = dl_diff(sb, sc)
+    fs::write(root + "/s.fk", "1\n2\n3\nFOUR\n5\n6\n7\n")
+    test_assert_int("index moves on", 0, sh("git add s.fk", root))
+    git_stage_hunk("s.fk", "1\n2\n3\n4\n5\n6\n7\n", sc, hs[0], hs[1], hs[2], hs[3], true)
+    git_wait()
+    test_assert("stale hunk refused", git_last_exit() != 0)
+    git_show("", "s.fk", "staged")
+    git_wait()
+    test_assert_word("index as it was", "1\n2\n3\nFOUR\n5\n6\n7\n", git_shown_text())
+    -- even when git could still find the same lines further down: the
+    -- hunk isn't moved onto them
+    fs::write(root + "/r.fk", "1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("commit r", 0, sh("git add r.fk && git commit -q -m r", root))
+    pilot rb = dl_lines("1\n2\n3\n4\n5\n6\n7\n")
+    pilot rc = dl_lines("1\n2\n3\n4\nFIVE\n6\n7\n")
+    pilot hr = dl_diff(rb, rc)
+    fs::write(root + "/r.fk", "0\n1\n2\n3\n4\n5\n6\n7\n")
+    test_assert_int("index gains a line on top", 0, sh("git add r.fk", root))
+    git_stage_hunk("r.fk", "1\n2\n3\n4\n5\n6\n7\n", rc, hr[0], hr[1], hr[2], hr[3], true)
+    git_wait()
+    test_assert("moved hunk refused", git_last_exit() != 0)
+    git_show("", "r.fk", "staged")
+    git_wait()
+    test_assert_word("index not patched", "0\n1\n2\n3\n4\n5\n6\n7\n", git_shown_text())
+    -- and when the index changes after that check, before git applies
+    -- the patch, the patch itself still refuses the moved text
+    fs::write(root + "/r.patch", git_hunk_patch("r.fk", "1\n2\n3\n4\n5\n6\n7\n", rc, hr[0], hr[1], hr[2], hr[3], true))
+    test_assert("moved text refused by the patch", sh("git apply --cached r.patch", root) != 0)
+    test_assert_word("index still not patched", "0\n1\n2\n3\n4\n5\n6\n7\n", sh_out("git show :r.fk", root) + "\n")
+    test_assert_int("drop the patch file", 0, sh("rm -f r.patch", root))
+
+    -- CRLF lines keep their ends
+    fs::write(root + "/w.fk", "x\r\ny\r\n")
+    test_assert_int("commit w", 0, sh("git -c core.autocrlf=false add w.fk && git commit -q -m w", root))
+    pilot wb = dl_lines("x\r\ny\r\n")
+    pilot wc = dl_lines("x\r\nz\r\n")
+    pilot hw = dl_diff(wb, wc)
+    git_stage_hunk("w.fk", "x\r\ny\r\n", wc, hw[0], hw[1], hw[2], hw[3], true)
+    git_wait()
+    test_assert_int("crlf hunk applied", 0, git_last_exit())
+    git_show("", "w.fk", "staged")
+    git_wait()
+    test_assert_word("crlf kept", "x\r\nz\r\n", git_shown_text())
+
+    -- a file name git has to quote
+    fs::write(root + "/t\tb.fk", "p\nq\n")
+    test_assert_int("commit tab name", 0, sh("git add -- \"$(printf 't\\tb.fk')\" && git commit -q -m t", root))
+    pilot tb = dl_lines("p\nq\n")
+    pilot tc = dl_lines("p\nQ\n")
+    pilot ht = dl_diff(tb, tc)
+    git_stage_hunk("t\tb.fk", "p\nq\n", tc, ht[0], ht[1], ht[2], ht[3], true)
+    git_wait()
+    test_assert_int("quoted-name hunk applied", 0, git_last_exit())
+    git_show("", "t\tb.fk", "staged")
+    git_wait()
+    test_assert_word("quoted name staged", "p\nQ\n", git_shown_text())
+    -- the three files as on disk again, so the rest sees only its own changes
+    test_assert_int("tidy", 0, sh("git commit -q -m tidy -- s.fk r.fk w.fk \"$(printf 't\\tb.fk')\"", root))
+
+    -- branches
+    git_create_branch("feat/x")
+    git_wait()
+    test_assert_word("on the new branch", "feat/x", git_branch())
+    git_list_branches()
+    git_wait()
+    pilot mut main_at = 0 - 1
+    for each i in 0..git_branch_count() {
+        if git_branch_name(i) == "main" { main_at = i }
+    }
+    test_assert("main listed", main_at >= 0)
+    test_assert("main is local", not git_branch_is_remote(main_at))
+    git_switch_to(main_at)
+    git_wait()
+    test_assert_word("back on main", "main", git_branch())
+
+    -- blame as the editor shows it: an unsaved line isn't committed yet
+    git_blame(root + "/c.fk", "new\nunsaved\n", 7)
+    git_wait()
+    test_assert_int("two blamed lines", 2, git_blame_lines())
+    test_assert_int("request number from the tag", 7, git_tag_req("7:c.fk"))
+    test_assert_word("rel from the tag", "dir/a:b.fk", git_tag_rel("12:dir/a:b.fk"))
+    test_assert_int("a plain tag has none", 0 - 1, git_tag_req("a.fk"))
+    test_assert_word("line 1 summary", "Add c", git_blame_at(0)[2])
+    test_assert("author", git_blame_at(0)[1] != "")
+    test_assert("line 2 not committed", git_uncommitted(git_blame_at(1)[0]))
+
+    -- a failing command says so
+    pilot mut bad: List<word> = ["switch", "no-such-branch"]
+    git_run(bad, "switch")
+    git_wait()
+    test_assert("failed", git_last_exit() != 0)
+    test_assert("its error is in the log", git_last_output().join("\n").contains("no-such-branch"))
+    -- events: every finished job left one
+    pilot mut kinds = 0
+    pilot mut base_tag = ""
+    pilot mut e = git_take_event()
+    repeat while e[0] != 0 {
+        kinds += 1
+        if e[0] == GK_BASE and base_tag == "" { base_tag = git_event_tag() }
+        e = git_take_event()
+    }
+    test_assert("events kept", kinds > 5)
+    test_assert_word("base event tagged with its file", "a.fk", base_tag)
+    -- a commit job carries the label it was given (the window keeps each
+    -- queued commit's message by it)
+    git_stage_then_commit_as(missing, "labelled", "commit #7")
+    git_wait()
+    pilot mut commit_tag = ""
+    pilot mut e2 = git_take_event()
+    repeat while e2[0] != 0 {
+        if e2[0] == GK_RUN and git_event_tag() != "stage" { commit_tag = git_event_tag() }
+        e2 = git_take_event()
+    }
+    test_assert_word("commit event keeps its label", "commit #7", commit_tag)
+
+    -- stash and discard
+    fs::write(root + "/c.fk", "stash me\n")
+    git_stash("wip")
+    git_wait()
+    test_assert_word("stashed away", "", git_letter_of(root + "/c.fk"))
+    git_stash_pop()
+    git_wait()
+    test_assert_word("back", "M", git_letter_of(root + "/c.fk"))
+    pilot mut tracked: List<word> = ["c.fk"]
+    pilot mut untracked: List<word> = ["my file.fk"]
+    git_discard(tracked, untracked)
+    git_wait()
+    test_assert_word("c discarded", "", git_letter_of(root + "/c.fk"))
+    test_assert_word("untracked file deleted", "", git_letter_of(root + "/my file.fk"))
+    test_assert("gone from disk", not fs::exists(root + "/my file.fk"))
+}
+
+-- a folder inside a repository: paths are from the top
+task t4() -> void {
+    pilot root = temp("sortie-git-sub-")
+    test_assert_int("init", 0, sh("git init -q -b main && mkdir -p deep/er && echo x > deep/er/f.fk", root))
+    git_open(root + "/deep", root + "/deep")
+    git_wait()
+    test_assert_int("a repository", 1, git_state())
+    test_assert_word("rel from the top", "deep/er/f.fk", git_rel(root + "/deep/er/f.fk"))
+    test_assert_word("untracked", "U", git_letter_of(root + "/deep/er/f.fk"))
+    test_assert_word("folder", "/U", git_status_of(root + "/deep/er"))
+}
+
+-- a remote's branch: a local branch of the same name that tracks something
+-- else is left alone, and the new one is named after the remote
+task t6() -> void {
+    pilot up = temp("sortie-git-up-")
+    test_assert_int("upstream", 0, sh("git init -q -b main && git config user.name T && git config user.email t@e && git config commit.gpgsign false && echo a > a.fk && git add . && git commit -q -m a && git branch x", up))
+    pilot root = temp("sortie-git-down-")
+    test_assert_int("clone", 0, sh("git clone -q \"" + up + "\" . && git branch x", root))
+    git_open(root, root)
+    git_wait()
+    git_list_branches()
+    git_wait()
+    pilot mut at = 0 - 1
+    for each i in 0..git_branch_count() {
+        if git_branch_is_remote(i) and git_branch_name(i) == "origin/x" { at = i }
+    }
+    test_assert("origin/x listed", at >= 0)
+    git_switch_to(at)
+    git_wait()
+    test_assert_word("a new local branch", "origin-x", git_branch())
+    test_assert_word("tracking origin/x", "origin/x", sh_out("git rev-parse --abbrev-ref origin-x@\{upstream\}", root))
+    test_assert_word("x untouched", "", sh_out("git config branch.x.merge || true", root))
+    -- asked again: the branch made the first time is reused
+    git_switch("main")
+    git_wait()
+    git_list_branches()
+    git_wait()
+    for each i in 0..git_branch_count() {
+        if git_branch_is_remote(i) and git_branch_name(i) == "origin/x" { at = i }
+    }
+    git_switch_to(at)
+    git_wait()
+    test_assert_int("switched", 0, git_last_exit())
+    test_assert_word("same branch again", "origin-x", git_branch())
+}
+
+-- the patch text: context lines, CRLF ends, quoted names
+task t5() -> void {
+    pilot mut a: List<word> = ["x"]
+    pilot mut b: List<word> = ["new", "x"]
+    test_assert_word("insert at top", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n x\n", git_hunk_patch("f", "x\n", b, 0, 0, 0, 1, true))
+    test_assert_word("delete", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,1 @@\n-new\n x\n", git_hunk_patch("f", "new\nx\n", a, 0, 1, 0, 0, true))
+    pilot mut d: List<word> = ["1", "2", "3", "4", "FIVE", "6", "7", "8", "9"]
+    test_assert_word("the whole text as context", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,9 +1,9 @@\n 1\n 2\n 3\n 4\n-5\n+FIVE\n 6\n 7\n 8\n 9\n", git_hunk_patch("f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", d, 4, 1, 4, 1, true))
+    pilot mut g: List<word> = ["x", "z"]
+    test_assert_word("crlf", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n", git_hunk_patch("f", "x\r\ny\r\n", g, 1, 1, 1, 1, true))
+    test_assert_word("no newline", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+z\n\\ No newline at end of file\n", git_hunk_patch("f", "x\ny", g, 1, 1, 1, 1, false))
+    -- line ends taken line by line: a CRLF line, then a last line with none
+    test_assert_word("mixed ends", "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n x\r\n-y\n\\ No newline at end of file\n+z\r\n", git_hunk_patch("f", "x\r\ny", g, 1, 1, 1, 1, true))
+    test_assert_word("plain name", "a/f.fk", git_patch_path("a/f.fk"))
+    test_assert_word("quoted name", "\"a/t\\tb\\\\c\\\"\"", git_patch_path("a/t\tb\\c\""))
+}
+
+task main() -> void {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+    t6()
+    say "git tests passed"
+}

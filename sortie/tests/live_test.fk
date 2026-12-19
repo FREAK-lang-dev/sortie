@@ -1,0 +1,205 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::live::{lv_toml, lv_is_module, lv_sync, lv_put, lv_mirror, lv_cleanup, lv_error, lv_remove_tree}
+use self::hq::{hq_unmirror, hq_merge_problems_as, hq_set_problems, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_use_freak, hq_check_mirrored, hq_checking_mirror, hq_poll, hq_busy, hq_windows, hq_check, hq_take_cut_live, hq_stop}
+use self::tree::{tree_kind_of, tree_join}
+
+task read_text(path: word) -> word {
+    pilot t = fs::read_ticket(path)
+    pilot mut out = "(missing)"
+    if fs::result_ok(t) { out = fs::result_word(t) }
+    fs::result_release(t)
+    give back out
+}
+
+task temp_folder(prefix: word) -> word {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, prefix)
+    pilot mut root = ""
+    if fs::result_ok(made) { root = fs::result_word(made) }
+    fs::result_release(made)
+    give back root
+}
+
+-- hangar.toml text: relative path deps point back at the project
+task t1() -> void {
+    pilot toml = "[dependencies]\ncockpit = \"^0.4.0\"\nsumi-x = \{ path = \"../sumi-x\" }\nabs = \{ path = \"/opt/abs\" }\n"
+    pilot out = lv_toml(toml, "/home/a/proj")
+    test_assert_word("relative path made absolute", "[dependencies]\ncockpit = \"^0.4.0\"\nsumi-x = \{ path = \"/home/a/proj/../sumi-x\" }\nabs = \{ path = \"/opt/abs\" }\n", out)
+    test_assert_word("windows project", "x = \{ path = \"C:/p/../y\" }", lv_toml("x = \{ path = \"../y\" }", "C:\\p"))
+}
+
+-- which files are modules
+task t2() -> void {
+    pilot toml = "[project]\nname = \"x\"\nentry = \"src/main.fk\"\n\n[modules]\nnet = \"src/net.fk\"\nui = \"./src/ui.fk\"\n\n[tests]\nnet = \"tests/net_test.fk\"\n"
+    test_assert("declared module", lv_is_module(toml, "src/net.fk"))
+    test_assert("./ prefix is the same file", lv_is_module(toml, "src/ui.fk"))
+    test_assert("the entry isn't a module", not lv_is_module(toml, "src/main.fk"))
+    test_assert("a test isn't a module", not lv_is_module(toml, "tests/net_test.fk"))
+    test_assert("crlf file", lv_is_module("[modules]\r\nnet = \"src/net.fk\"\r\n", "src/net.fk"))
+    test_assert("a trailing comment", lv_is_module("[modules]\nnet = \"src/net.fk\" # the network\n", "src/net.fk"))
+    test_assert("a # inside the quotes is the path's", lv_is_module("[modules]\nab = \"src/a#b.fk\"\n", "src/a#b.fk"))
+    test_assert("a comment after a bare value", lv_is_module("[modules]\nnet = src/net.fk # bare\n", "src/net.fk"))
+    test_assert("a comment after the table header", lv_is_module("[modules]  # the libraries\nnet = \"src/net.fk\"\n", "src/net.fk"))
+    test_assert("another table after it", not lv_is_module("[modules] # m\n[project] # p\nnet = \"src/net.fk\"\n", "src/net.fk"))
+    test_assert("a commented-out line", not lv_is_module("[modules]\n# net = \"src/net.fk\"\n", "src/net.fk"))
+}
+
+-- a mirror follows its project: copies, unsaved text, removals
+task t3() -> void {
+    pilot proj = temp_folder("sortie-live-test-")
+    if proj == "" {
+        test_assert("make the test folder", false)
+        give back
+    }
+    fs::make_dir(tree_join(proj, "src"))
+    fs::make_dir(tree_join(proj, ".git"))
+    fs::make_dir(tree_join(proj, "hangar_modules"))
+    fs::write(tree_join(proj, "hangar.toml"), "[project]\nname = \"t\"\nreadme = \"README.md\"\n[dependencies]\nd = \{ path = \"../d\" }\n")
+    fs::write(tree_join(proj, "README.md"), "hi\n")
+    fs::write(tree_join(proj, "src/a.fk"), "task a() -> int \{ give back 1 }\n")
+    fs::write(tree_join(proj, "src/notes.txt"), "not copied\n")
+    fs::write(tree_join(proj, ".git/HEAD"), "ref\n")
+    fs::write(tree_join(proj, "hangar_modules/x.fk"), "skipped\n")
+
+    pilot root = lv_sync(proj)
+    test_assert_word("mirror made", "", lv_error())
+    test_assert("mirror is elsewhere", root != "" and root != proj)
+    test_assert_word("source copied", "task a() -> int \{ give back 1 }\n", read_text(tree_join(root, "src/a.fk")))
+    test_assert_word("readme copied", "hi\n", read_text(tree_join(root, "README.md")))
+    test_assert_word("toml points back", "[project]\nname = \"t\"\nreadme = \"README.md\"\n[dependencies]\nd = \{ path = \"" + proj + "/../d\" }\n", read_text(tree_join(root, "hangar.toml")))
+    test_assert_int("other files deeper down aren't copied", 0, tree_kind_of(tree_join(root, "src/notes.txt")))
+    test_assert_int(".git isn't copied", 0, tree_kind_of(tree_join(root, ".git")))
+    test_assert_int("hangar_modules isn't copied", 0, tree_kind_of(tree_join(root, "hangar_modules")))
+    test_assert_word("same mirror next time", root, lv_mirror(proj))
+
+    -- unsaved text, then the disk file comes back on the next sync
+    test_assert("put unsaved text", lv_put(proj, "src/a.fk", "task a() -> int \{ give back 2 }\n"))
+    test_assert_word("unsaved text in the mirror", "task a() -> int \{ give back 2 }\n", read_text(tree_join(root, "src/a.fk")))
+    test_assert("put a new nested file", lv_put(proj, "src/deep/b.fk", "b\n"))
+    test_assert_word("nested folders made", "b\n", read_text(tree_join(root, "src/deep/b.fk")))
+    pilot again = lv_sync(proj)
+    test_assert_word("disk text is back", "task a() -> int \{ give back 1 }\n", read_text(tree_join(root, "src/a.fk")))
+    test_assert_int("a file only the editor had is gone", 0, tree_kind_of(tree_join(root, "src/deep/b.fk")))
+
+    -- changed and deleted on disk
+    fs::write(tree_join(proj, "src/a.fk"), "task a() -> int \{ give back 33 }\n")
+    fs::write(tree_join(proj, "src/c.fk"), "c\n")
+    pilot gone = fs::remove_checked(tree_join(proj, "README.md"))
+    fs::result_release(gone)
+    pilot third = lv_sync(proj)
+    test_assert_word("a change on disk is copied", "task a() -> int \{ give back 33 }\n", read_text(tree_join(root, "src/a.fk")))
+    test_assert_word("a new file is copied", "c\n", read_text(tree_join(root, "src/c.fk")))
+    test_assert_int("a deleted file goes", 0, tree_kind_of(tree_join(root, "README.md")))
+
+    -- a top-level file that becomes a folder, and back
+    fs::write(tree_join(proj, "util"), "a file\n")
+    pilot s4 = lv_sync(proj)
+    test_assert_word("top-level file copied", "a file\n", read_text(tree_join(root, "util")))
+    pilot g4 = fs::remove_checked(tree_join(proj, "util"))
+    fs::result_release(g4)
+    fs::make_dir(tree_join(proj, "util"))
+    fs::write(tree_join(proj, "util/x.fk"), "x\n")
+    pilot s5 = lv_sync(proj)
+    test_assert_word("file to folder", "", lv_error())
+    test_assert_word("the folder's file copied", "x\n", read_text(tree_join(root, "util/x.fk")))
+    lv_remove_tree(tree_join(proj, "util"), 0)
+    fs::write(tree_join(proj, "util"), "a file again\n")
+    pilot s6 = lv_sync(proj)
+    test_assert_word("folder to file", "", lv_error())
+    test_assert_word("the file copied over the old folder", "a file again\n", read_text(tree_join(root, "util")))
+
+    lv_cleanup()
+    test_assert_int("cleanup removes the mirror", 0, tree_kind_of(root))
+    lv_remove_tree(proj, 0)
+    test_assert_int("remove a whole folder", 0, tree_kind_of(proj))
+}
+
+-- a mirrored check names the real files, and a module's missing main()
+-- isn't a problem
+task t4() -> void {
+    test_assert_word("under the mirror", "/p/src/a.fk", hq_unmirror("/tmp/m1/src/a.fk", "/tmp/m1", "/p"))
+    test_assert_word("the mirror itself", "/p", hq_unmirror("/tmp/m1", "/tmp/m1", "/p"))
+    test_assert_word("a sibling with the same start", "/tmp/m10/a.fk", hq_unmirror("/tmp/m10/a.fk", "/tmp/m1", "/p"))
+    test_assert_word("no mirror", "/x/a.fk", hq_unmirror("/x/a.fk", "", ""))
+    test_assert_word("windows slashes", "C:\\p/src/a.fk", hq_unmirror("C:\\t\\m\\src\\a.fk", "C:\\t\\m", "C:\\p"))
+
+    pilot mut none: List<word> = []
+    hq_set_problems(none, "")
+    pilot mut lines: List<word> = []
+    lines.push("type error: program requires a usable task main() entry or executable script statements (line 1)")
+    lines.push(" --> /tmp/m1/src/a.fk:1:1")
+    lines.push("type error: cannot initialize int binding 'zz' with word (line 21)")
+    lines.push(" --> /tmp/m1/src/a.fk:21:1")
+    lines.push("type error: bad call (line 4)")
+    lines.push(" --> src/b.fk:4:1")
+    hq_merge_problems_as("/p/src/a.fk", lines, "/tmp/m1", "/tmp/m1", "/p", true)
+    test_assert_int("main() dropped for a module", 2, hq_problem_count())
+    test_assert_word("real path", "/p/src/a.fk", hq_problem_path(0))
+    test_assert_int("line kept", 21, hq_problem_line(0))
+    test_assert_word("message", "type error: cannot initialize int binding 'zz' with word", hq_problem_msg(0))
+    test_assert_word("relative path from the mirror maps too", "/p/src/b.fk", hq_problem_path(1))
+
+    hq_merge_problems_as("/p/src/main.fk", lines, "/tmp/m1", "/tmp/m1", "/p", false)
+    test_assert_int("an entry keeps main()", 3, hq_problem_count())
+}
+
+-- end to end with a stand-in freak that prints check output for the path
+-- it was given
+task t5() -> void {
+    if hq_windows() { give back }
+    pilot dir = temp_folder("sortie-live-fake-")
+    pilot script = tree_join(dir, "freak")
+    fs::write(script, "#!/bin/sh\necho \"type error: program requires a usable task main() entry (line 1)\"\necho \" --> $2:1:1\"\necho \"type error: oops (line 2)\"\necho \" --> $2:2:1\"\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    pilot mut none: List<word> = []
+    hq_set_problems(none, "")
+    test_assert("check starts", hq_check_mirrored("/p/src/a.fk", "/tmp/m2/src/a.fk", "/tmp", "/q", true))
+    test_assert("it is a mirrored check", hq_checking_mirror())
+    repeat 500 times {
+        if hq_busy(1) {
+            pilot changed = hq_poll()
+            time::sleep(10)
+        }
+    }
+    test_assert("check finished", not hq_busy(1))
+    test_assert_int("one problem", 1, hq_problem_count())
+    test_assert_word("named by its real path", "/q/m2/src/a.fk", hq_problem_path(0))
+    test_assert_int("its line", 2, hq_problem_line(0))
+    lv_remove_tree(dir, 0)
+}
+
+-- a check of unsaved text cut short by a newer check is handed back to
+-- the window, to check that text again
+task t6() -> void {
+    if hq_windows() { give back }
+    pilot dir = temp_folder("sortie-live-slow-")
+    pilot script = tree_join(dir, "freak")
+    fs::write(script, "#!/bin/sh\nsleep 5\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    test_assert_word("nothing cut yet", "", hq_take_cut_live())
+    test_assert("live check starts", hq_check_mirrored("/p/src/a.fk", "/tmp/m3/src/a.fk", "/tmp", "/q", false))
+    test_assert("a saved file's check starts", hq_check("/p/src/b.fk", "/tmp", false))
+    test_assert_word("the cut live check comes back", "/p/src/a.fk", hq_take_cut_live())
+    test_assert_word("once", "", hq_take_cut_live())
+    -- a saved file's check cut short isn't a live one
+    test_assert("another check", hq_check("/p/src/c.fk", "/tmp", false))
+    test_assert_word("not live", "", hq_take_cut_live())
+    -- nor one cut by a check of the same file, saved
+    test_assert("live again", hq_check_mirrored("/p/src/a.fk", "/tmp/m3/src/a.fk", "/tmp", "/q", false))
+    test_assert("the file itself", hq_check("/p/src/a.fk", "/tmp", false))
+    test_assert_word("its saved check stands in", "", hq_take_cut_live())
+    hq_stop(1)
+    lv_remove_tree(dir, 0)
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+    t6()
+}
