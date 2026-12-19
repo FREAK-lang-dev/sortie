@@ -560,8 +560,9 @@ task paste_text(text: word) -> void {
         search_type(text)
         give back
     }
-    -- the diff view covers the file: nothing lands in it unseen
-    if df[0] > 0 { give back }
+    -- the diff view covers the file: nothing lands in it unseen; an
+    -- image tab is read-only (a late clipboard answer included)
+    if df[0] > 0 or tab_is_image() { give back }
     sh_break_group()
     sh_insert_text(text)
     sh_break_group()
