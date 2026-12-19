@@ -61,6 +61,9 @@ pilot mut hq_tl2: List<word> = []
 pilot mut hq_tl3: List<word> = []
 pilot mut hq_tl4: List<word> = []
 pilot mut hq_tl5: List<word> = []
+-- result lines ("TEST name [path]: outcome") of a `freak test` in slot 0
+-- that hq_take_tests hasn't handed out yet
+pilot mut hq_tests: List<word> = []
 -- [lines added since hq_take_changes, the freak executable ("" not found yet)]
 pilot mut hq_seen: List<int> = [0]
 pilot mut hq_exe: List<word> = [""]
@@ -244,8 +247,17 @@ task hq_push_line(slot: int, line: word) -> void {
         hq_trim(hq_tl5)
         give back
     }
+    if hq_kind[0] == 4 and line.starts_with("TEST ") { hq_tests.push(line) }
     hq_lines.push(hq_tidy(line))
     hq_trim(hq_lines)
+}
+
+-- The test result lines slot 0's `freak test` printed since the last call.
+task hq_take_tests() -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..hq_tests.length() { out.push(hq_tests[i]) }
+    hq_tests.clear()
+    give back out
 }
 
 -- Keeps the last HQ_KEEP lines once a list grows 1000 past that.
@@ -413,7 +425,10 @@ task hq_reset(slot: int, kind: int, label: word, cwd: word) -> void {
         hq_live[slot] = 0
         hq_in_open[slot] = 0
     }
-    if slot == 0 { hq_lines.clear() } else { hq_check_lines.clear() }
+    if slot == 0 {
+        hq_lines.clear()
+        hq_tests.clear()
+    } else { hq_check_lines.clear() }
     hq_tail_out[slot] = ""
     hq_tail_err[slot] = ""
     hq_out_n[slot] = 0

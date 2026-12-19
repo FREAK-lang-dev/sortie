@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -353,6 +353,28 @@ task t15() -> void {
     }
     test_assert_int("task exit code", 4, hq_exit_of(0))
     test_assert_int("task kind", 6, hq_kind_of(0))
+    test_assert_int("a task's TEST lines aren't results", 0, hq_take_tests().length())
+}
+
+-- a `freak test` hands its TEST result lines over once each
+task t16() -> void {
+    if hq_windows() { give back }
+    pilot script = "/tmp/sortie-hq-test-" + int_to_word(process::pid()) + ".sh"
+    fs::write(script, "#!/bin/sh\necho 'TEST one [tests/one_test.fk]: passed'\necho '  build: passed'\nsleep 0.3\necho 'TEST two [tests/two_test.fk]: failed'\necho '1 passed, 1 failed (2 tests)'\n")
+    pilot made = process::exec("chmod 700 " + script)
+    hq_use_freak(script)
+    pilot mut args: List<word> = ["test"]
+    test_assert("test starts", hq_start(0, 4, args, "/tmp"))
+    test_assert("first result", wait_line("TEST one [tests/one_test.fk]: passed"))
+    pilot first = hq_take_tests()
+    test_assert_int("one result so far", 1, first.length())
+    test_assert_word("result line", "TEST one [tests/one_test.fk]: passed", first[0])
+    test_assert("summary", wait_line("1 passed, 1 failed (2 tests)"))
+    pilot second = hq_take_tests()
+    test_assert_int("then the other", 1, second.length())
+    test_assert_word("second line", "TEST two [tests/two_test.fk]: failed", second[0])
+    test_assert_int("nothing twice", 0, hq_take_tests().length())
+    fs::delete(script)
 }
 
 task main() {
@@ -372,4 +394,5 @@ task main() {
     t11()
     t12()
     t15()
+    t16()
 }
