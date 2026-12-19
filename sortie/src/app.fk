@@ -3,11 +3,11 @@
 -- painted with sumi; cockpit-sumi runs the window, events and damage repaint.
 
 use cockpit::{Cockpit, cockpit_theme_dark}
-use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
+use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_over_picture, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets}
-use self::hq::{hq_find, hq_find_freak, hq_slashes, hq_start, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
@@ -16,8 +16,11 @@ use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_ro
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
+use kagami::{Kagami, gaze_limit, kagami_ok, kagami_curse, kagami_release, width_of, height_of, format_of, resize, from_rgba}
+use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has, MD_HEADING, MD_PARA, MD_CODE, MD_BULLET, MD_NUMBER, MD_QUOTE, MD_RULE, MD_TABLE, MS_BOLD, MS_ITALIC, MS_CODE, MS_LINK, MS_STRIKE}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
+use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -105,8 +108,11 @@ task iro_color(kind: int) -> int {
 --  67 when open files were last compared with the disk, 68 the edit count
 --  auto save last saw, 69 when it changed, 70 source control list scroll
 --  px, 71 the branch picker waits for git's branch list, 72 what git's
---  log is wanted for (0 nothing, 1 file history, 2 the log tab)]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+--  log is wanted for (0 nothing, 1 file history, 2 the log tab), 73 the
+--  terminal the panel shows (an hq slot, 2 to 5), 74 what the command
+--  bar's pick list is for (PICK_*), 75 the Testing or Hangar view's
+--  scroll px, 76 Markdown preview beside the editor (1 on)]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -114,10 +120,20 @@ pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 
 --  its replace text, the query its results are for, why that regex isn't
 --  valid ("" when it is), the open tabs the session file last saved, the
 --  folder the search results are for, the .gitignore those results
---  couldn't read ("" none), the folder git looks at, the commit message]
-pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+--  couldn't read ("" none), the folder git looks at, the commit message,
+--  the run configuration F5 runs ("" plain freak run)]
+pilot mut ap_w: List<word> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 -- terminal lines sent, oldest first
 pilot mut ap_hist: List<word> = []
+-- terminal tabs: their hq slots in tab order; per slot, the line typed in
+-- it while another terminal showed; the tabs' x spans painted last frame
+-- (x0, x1, slot each; slot -1 the + button, -2 the kill button)
+pilot mut tm_open: List<int> = []
+pilot mut tm_typed: List<word> = ["", "", "", "", "", ""]
+-- a split terminal: [left slot, right slot] shown side by side while the
+-- terminal on show is one of them ([-1, -1] none)
+pilot mut tm_pair: List<int> = [0 - 1, 0 - 1]
+pilot mut tm_x: List<int> = []
 -- the window, kept between sortie_step calls
 pilot mut ap_cockpit: List<Cockpit> = []
 
@@ -171,6 +187,8 @@ task side_w() -> int {
 task ed_x() -> int { give back ACT_W + side_w() }
 task ed_y() -> int { give back MB_H + TAB_H }
 task ed_w() -> int { give back ap[24] - ed_x() }
+-- the text's own width: the editor area less a Markdown preview beside it
+task pane_w() -> int { give back ed_w() - preview_w() }
 task ed_h() -> int { give back ap[25] - MB_H - TAB_H - STATUS_H - panel_h() }
 task panel_h() -> int {
     if ap[30] == 1 { give back ap[31] }
@@ -195,7 +213,7 @@ task gutter_w() -> int {
     give back d * cell_w() + 36
 }
 task text_x() -> int { give back ed_x() + gutter_w() }
-task text_w() -> int { give back ed_w() - gutter_w() - 14 }
+task text_w() -> int { give back pane_w() - gutter_w() - 14 }
 task page_lines() -> int {
     pilot n = ed_h() / LH - 1
     if n < 1 { give back 1 }
@@ -291,14 +309,21 @@ task sortie_open_file(path: word) -> bool {
         activate(open)
         give back true
     }
-    pilot t = fs::read_ticket(path)
-    if not fs::result_ok(t) {
-        status("Couldn't open " + path + ": " + fs::result_error(t))
+    -- an image opens as a picture: its bytes are no text to edit
+    pilot mut text = ""
+    if not is_image(path) {
+        pilot t = fs::read_ticket(path)
+        if not fs::result_ok(t) {
+            status("Couldn't open " + path + ": " + fs::result_error(t))
+            fs::result_release(t)
+            give back false
+        }
+        text = fs::result_word(t)
         fs::result_release(t)
+    } else if not fs::exists(path) {
+        status("Couldn't open " + path + ": it isn't there")
         give back false
     }
-    pilot text = fs::result_word(t)
-    fs::result_release(t)
     leave_tab()
     stash()
     pilot id = ap[17]
@@ -329,6 +354,10 @@ task sortie_open_file(path: word) -> bool {
 task save_active() -> void {
     pilot a = ap[1]
     if a < 0 { give back }
+    if is_image(tb_name[a]) {
+        status("Images open read-only in Sortie; there is nothing to save.")
+        give back
+    }
     -- a new tab has no file yet
     if tb_path[a] == "" {
         ask_save_as()
@@ -345,6 +374,7 @@ task save_active() -> void {
         tb_clash[a] = 0
         status("Saved " + tb_name[a])
         pilot was_prefs = prefs_saved(path)
+        plan_saved(path)
         git_refresh()
         check_file(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
@@ -409,6 +439,14 @@ task disk_changed(i: int, st: word) -> void {
         tb_stamp[i] = st
         tb_clash[i] = 1
         status(tb_name[i] + " was deleted outside Sortie; Save writes it again (auto save won't)")
+        give back
+    }
+    if is_image(tb_name[i]) {
+        -- the picture decodes again from the new stamp
+        tb_stamp[i] = st
+        tb_clash[i] = 0
+        if i == ap[1] { status("Reloaded " + tb_name[i] + " (changed outside Sortie)") }
+        sumi_redraw()
         give back
     }
     pilot mut dirty = tb_dirty[i] == 1
@@ -1142,6 +1180,12 @@ task click_editor(x: int, y: int) -> void {
         touched()
         give back
     }
+    -- the run arrow on a test's main(): runs that test
+    if x >= ed_x() + 4 and x < ed_x() + 20 and x < text_x() and p[0] == test_main_line() {
+        test_run_one(tg[3])
+        ap[9] = 0
+        give back
+    }
     -- a change mark at the gutter's left edge: peek at the change
     if x < ed_x() + 7 and peek_change_at(p[0]) {
         ap[9] = 0
@@ -1251,16 +1295,21 @@ task press(x: int, y: int) -> void {
             ap[6] = 2
             give back
         }
-        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else { click_tree(y) }
+        if ap[63] == 1 { press_search(x, y) } else if ap[63] == 2 { press_scm(x, y) } else if ap[63] == 3 { press_tests(x, y) } else if ap[63] == 4 { press_hangar(x, y) } else { click_tree(y) }
         give back
     }
     if y < MB_H + TAB_H {
         click_tabs(x)
         give back
     }
-    -- the diff view has no caret to place
-    if df[0] > 0 {
+    -- the diff view has no caret to place, nor has the Markdown preview
+    if df[0] > 0 or (preview_w() > 0 and x >= ed_x() + pane_w()) {
         ap[12] = 0
+        give back
+    }
+    if tab_is_image() {
+        ap[12] = 0
+        if y >= ed_y() + IV_HEAD_H { iv_click() }
         give back
     }
     click_editor(x, y)
@@ -1297,10 +1346,14 @@ task wheel(dy: int) -> void {
         ap[64] = ap[64] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[63] == 2 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[70] = ap[70] - dy * ROW_H * 3
+    } else if ap[16] == 1 and (ap[63] == 3 or ap[63] == 4) and ap[20] < ed_x() and ap[20] >= ACT_W {
+        ap[75] = ap[75] - dy * ROW_H * 3
     } else if ap[16] == 1 and ap[20] < ed_x() and ap[20] >= ACT_W {
         ap[3] = ap[3] - dy * ROW_H * 3
     } else if df[0] > 0 and ap[20] >= ed_x() {
         diff_wheel(dy)
+    } else if tab_is_image() and ap[20] >= ed_x() {
+        iv_wheel(dy)
     } else if shift() {
         ap[5] = ap[5] - dy * cell_w() * 8
     } else {
@@ -1341,6 +1394,7 @@ task handle_events() -> void {
             } else if pressed != 0 and tree_key(key) {
             } else if pressed != 0 and input_key(key) {
             } else if pressed != 0 and diff_key(key) {
+            } else if pressed != 0 and image_key(key) {
             } else if pressed != 0 and completion_key(key) {
             } else if pressed != 0 {
                 -- an editing key the explorer didn't take moves focus to the editor
@@ -1365,7 +1419,7 @@ task handle_events() -> void {
                 pl_type(char_to_word(ch))
             } else if ch >= 32 and search_has_focus() and (not ctrl() or alt()) {
                 search_type(char_to_word(ch))
-            } else if ch >= 32 and df[0] > 0 {
+            } else if ch >= 32 and (df[0] > 0 or tab_is_image()) {
                 -- the diff view is read-only, whichever side has focus: the
                 -- file under it is hidden
             } else if ch >= 32 and ap[1] >= 0 and (not ctrl() or alt()) {
@@ -1494,6 +1548,27 @@ task paint_activity() -> void {
         sumi_rect(36 - bw2 / 2, o + 212, bw2, 15, 7, C_CHANGED, 255)
         sumi_text_snapped(40 - bw2 / 2, o + 223, badge2, 10, 0, C_ACT, 255)
     }
+    -- testing: a flask
+    pilot tc = act_color(ACT_TESTS)
+    ln(20, o + 251, 28, o + 251, 24, tc)
+    ln(21, o + 251, 21, o + 259, 24, tc)
+    ln(27, o + 251, 27, o + 259, 24, tc)
+    ln(21, o + 259, 14, o + 274, 24, tc)
+    ln(27, o + 259, 34, o + 274, 24, tc)
+    ln(14, o + 274, 34, o + 274, 24, tc)
+    pilot nf = tests_failed()
+    if nf > 0 {
+        pilot mut badge3 = word_from_int(nf)
+        if nf > 99 { badge3 = "99+" }
+        pilot bw3 = sumi_text_width(badge3, 10, 0) + 8
+        sumi_rect(36 - bw3 / 2, o + 260, bw3, 15, 7, C_ERR, 255)
+        sumi_text_snapped(40 - bw3 / 2, o + 271, badge3, 10, 0, C_ACT, 255)
+    }
+    -- hangar: a crate with its lid
+    pilot hc = act_color(ACT_HANGAR)
+    sumi_stroke(14, o + 302, 20, 18, 2, 2, hc, 255)
+    ln(14, o + 308, 33, o + 308, 22, hc)
+    ln(22, o + 312, 26, o + 312, 22, hc)
 }
 
 -- ── activity bar: one 48 px slot per icon under the Sortie mark ────────
@@ -1502,7 +1577,9 @@ fixed pilot ACT_EXPLORER = 1
 fixed pilot ACT_SEARCH = 2
 fixed pilot ACT_PROBLEMS = 3
 fixed pilot ACT_GIT = 4
-fixed pilot ACT_SLOTS = 4
+fixed pilot ACT_TESTS = 5
+fixed pilot ACT_HANGAR = 6
+fixed pilot ACT_SLOTS = 6
 
 task act_slot(y: int) -> int {
     if y < MB_H + 48 { give back 0 }
@@ -1516,6 +1593,8 @@ task act_on(slot: int) -> bool {
     if slot == ACT_SEARCH { give back ap[16] == 1 and ap[63] == 1 }
     if slot == ACT_PROBLEMS { give back ap[30] == 1 and ap[32] == 1 }
     if slot == ACT_GIT { give back ap[16] == 1 and ap[63] == 2 }
+    if slot == ACT_TESTS { give back ap[16] == 1 and ap[63] == 3 }
+    if slot == ACT_HANGAR { give back ap[16] == 1 and ap[63] == 4 }
     give back false
 }
 
@@ -1547,6 +1626,10 @@ task act_press(slot: int) -> void {
             ap[16] = 0
             if ap[12] == 8 { ap[12] = 0 }
         } else { open_scm() }
+    } else if slot == ACT_TESTS {
+        if act_on(ACT_TESTS) { ap[16] = 0 } else { open_tests() }
+    } else if slot == ACT_HANGAR {
+        if act_on(ACT_HANGAR) { ap[16] = 0 } else { open_hangar() }
     } else if slot == ACT_PROBLEMS {
         if act_on(ACT_PROBLEMS) {
             ap[30] = 0
@@ -1564,6 +1647,8 @@ task act_tip(slot: int) -> word {
     if slot == ACT_SEARCH { give back "Search   Ctrl+Shift+F" }
     if slot == ACT_PROBLEMS { give back "Problems   Ctrl+Shift+M" }
     if slot == ACT_GIT { give back "Source Control   Ctrl+Shift+G" }
+    if slot == ACT_TESTS { give back "Testing" }
+    if slot == ACT_HANGAR { give back "Hangar Packages" }
     give back ""
 }
 
@@ -1923,7 +2008,7 @@ task paint_peek() -> void {
     pilot mut n = shown
     if n > most { n = most }
     pilot x = ed_x() + gutter_w() - 8
-    pilot w = ed_w() - gutter_w() - 12
+    pilot w = pane_w() - gutter_w() - 12
     pilot mut last = b0 + blen - 1
     if blen == 0 { last = b0 - 1 }
     if last < 0 { last = 0 }
@@ -3147,6 +3232,14 @@ task paint_sidebar() -> void {
         paint_scm()
         give back
     }
+    if ap[63] == 3 {
+        paint_tests()
+        give back
+    }
+    if ap[63] == 4 {
+        paint_hangar()
+        give back
+    }
     sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
     if not folder_open() {
         sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
@@ -3424,20 +3517,663 @@ task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     }
 }
 
+-- ── image viewer ──────────────────────────────────────────────────────
+-- An image file opens in a read-only tab: kagami decodes it, the visible
+-- part is blended over a checkerboard, and cockpit-sumi lays it over the
+-- frame (sumi has no image op). Click toggles fit / actual size,
+-- Ctrl+wheel zooms, the wheel and arrow keys pan, 0 fits, 1 is 100%.
+
+fixed pilot IV_HEAD_H = 34
+fixed pilot IV_PAD = 16
+-- files bigger than this aren't decoded (kagami reads at most 64 MiB)
+fixed pilot IV_MAX_BYTES = 67108864
+fixed pilot C_IV_CHECK_A = 0x2A2B38
+fixed pilot C_IV_CHECK_B = 0x222330
+
+-- the decoded image (0 or 1) and the picture shown (0 or 1)
+pilot mut iv_img: List<Kagami> = []
+-- the image scaled down for a zoom under 100% (0 or 1)
+pilot mut iv_small: List<Kagami> = []
+pilot mut iv_pic: List<Kagami> = []
+-- [canonical path + "|" + disk stamp decoded, why it couldn't be]
+pilot mut iv_src: List<word> = ["", ""]
+-- [zoom % (0 = fit), pan x, pan y, picture generation, decode waits a
+--  frame (1), zoom of iv_small, picture x, picture y, picture w,
+--  picture h, view x, view y, view w, view h]
+pilot mut iv: List<int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+-- what the picture was made from: [decode count, zoom %, pan x, pan y, view w, view h]
+pilot mut iv_made: List<int> = [0 - 1, 0, 0, 0, 0, 0]
+pilot mut iv_decodes: List<int> = [0]
+-- the zoom shown, in percent
+pilot mut iv_shown_zoom: List<int> = [100]
+
+pilot mut iv_steps: List<int> = [10, 25, 33, 50, 67, 100, 150, 200, 300, 400, 600, 800, 1600]
+
+task is_image(name: word) -> bool {
+    pilot n = name.to_lower()
+    give back n.ends_with(".png") or n.ends_with(".jpg") or n.ends_with(".jpeg") or n.ends_with(".bmp") or n.ends_with(".qoi") or n.ends_with(".ppm") or n.ends_with(".pgm") or n.ends_with(".pbm") or n.ends_with(".pnm") or n.ends_with(".gif") or n.ends_with(".webp")
+}
+
+task tab_is_image() -> bool {
+    if ap[1] < 0 { give back false }
+    give back is_image(tb_name[ap[1]])
+}
+
+-- Editing actions an image tab refuses (it has no text to change or save).
+task image_read_only(act: word) -> bool {
+    if not tab_is_image() or df[0] > 0 { give back false }
+    if act == "paste" { give back ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus() }
+    give back act == "save" or act == "save_as" or act == "cut" or act == "copy" or act == "undo" or act == "redo" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_change" or act == "prev_change" or act == "peek_change" or act == "next_conflict" or act == "md_preview"
+}
+
+task iv_max(a: int, b: int) -> int {
+    if a > b { give back a }
+    give back b
+}
+
+task iv_drop(list: List<Kagami>) -> void {
+    pilot mut l = list
+    for each i in 0..l.length() { kagami_release(l[i]) }
+    l.clear()
+}
+
+-- Decodes the active image tab's file when it isn't the one decoded (or
+-- it changed on disk). The first frame only says "Opening", so the
+-- window shows that before the decode holds it.
+task iv_ensure() -> bool {
+    pilot a = ap[1]
+    pilot key = tb_canon[a] + "|" + tb_stamp[a]
+    if key == iv_src[0] { give back true }
+    if iv[4] == 0 {
+        iv[4] = 1
+        sumi_redraw()
+        give back false
+    }
+    iv[4] = 0
+    iv_drop(iv_img)
+    iv_drop(iv_small)
+    iv_drop(iv_pic)
+    iv_src[0] = key
+    iv_src[1] = ""
+    iv[0] = 0
+    iv[1] = 0
+    iv[2] = 0
+    iv[5] = 0
+    iv_decodes[0] = iv_decodes[0] + 1
+    pilot img = gaze_limit(tb_canon[a], IV_MAX_BYTES)
+    if kagami_ok(img) {
+        iv_img.push(img)
+    } else {
+        iv_src[1] = kagami_curse(img)
+        kagami_release(img)
+    }
+    sumi_redraw()
+    give back true
+}
+
+-- The zoom shown, in percent: the fit zoom when iv[0] is 0 (never more
+-- than 100%, so small images stay crisp).
+task iv_zoom(vw: int, vh: int) -> int {
+    if iv[0] > 0 { give back iv[0] }
+    pilot iw = width_of(iv_img[0])
+    pilot ih = height_of(iv_img[0])
+    pilot mut z = 100
+    if iw * z / 100 > vw { z = vw * 100 / iw }
+    if ih * z / 100 > vh { z = vh * 100 / ih }
+    if z < 1 { z = 1 }
+    give back z
+}
+
+task iv_clamp_pan(sw: int, sh: int, vw: int, vh: int) -> void {
+    pilot mut most_x = sw - vw
+    if most_x < 0 { most_x = 0 }
+    pilot mut most_y = sh - vh
+    if most_y < 0 { most_y = 0 }
+    if iv[1] > most_x { iv[1] = most_x }
+    if iv[2] > most_y { iv[2] = most_y }
+    if iv[1] < 0 { iv[1] = 0 }
+    if iv[2] < 0 { iv[2] = 0 }
+}
+
+-- Builds the picture: the visible part of the image at zoom z, blended
+-- over a checkerboard. Under 100% it samples a smoothly scaled copy,
+-- from 100% up the image itself (nearest pixel: you see the pixels).
+task iv_make(z: int, pw: int, ph: int) -> void {
+    pilot full = iv_img[0]
+    pilot sw = width_of(full) * z / 100
+    pilot sh = height_of(full) * z / 100
+    pilot mut fw = sw
+    if fw > pw { fw = pw }
+    pilot mut fh = sh
+    if fh > ph { fh = ph }
+    if fw < 1 or fh < 1 { give back }
+    pilot mut f = z
+    pilot mut src = full
+    if z < 100 {
+        if iv_small.length() == 0 or iv[5] != z {
+            iv_drop(iv_small)
+            iv_small.push(resize(full, iv_max(sw, 1), iv_max(sh, 1)))
+            iv[5] = z
+        }
+        src = iv_small[0]
+        f = 100
+    }
+    pilot srcw = width_of(src)
+    pilot srch = height_of(src)
+    pilot mut px = src.px
+    pilot mut out = ByteBuffer::with_capacity(fw * fh * 4)
+    for each vy in 0..fh {
+        pilot mut sy = (iv[2] + vy) * 100 / f
+        if sy >= srch { sy = srch - 1 }
+        pilot mut last_sx = 0 - 1
+        pilot mut r = 0
+        pilot mut g = 0
+        pilot mut b = 0
+        pilot mut al = 0
+        for each vx in 0..fw {
+            pilot mut sx = (iv[1] + vx) * 100 / f
+            if sx >= srcw { sx = srcw - 1 }
+            if sx != last_sx {
+                if sx != last_sx + 1 { px.seek((sy * srcw + sx) * 4) }
+                r = px.read_byte()
+                g = px.read_byte()
+                b = px.read_byte()
+                al = px.read_byte()
+                last_sx = sx
+            }
+            if al == 255 {
+                out.write_byte(r)
+                out.write_byte(g)
+                out.write_byte(b)
+            } else {
+                pilot mut bg = C_IV_CHECK_A
+                if ((vx / 8) + (vy / 8)) % 2 == 1 { bg = C_IV_CHECK_B }
+                pilot br = bg / 65536
+                pilot bgg = bg / 256 % 256
+                pilot bb = bg % 256
+                out.write_byte((r * al + br * (255 - al)) / 255)
+                out.write_byte((g * al + bgg * (255 - al)) / 255)
+                out.write_byte((b * al + bb * (255 - al)) / 255)
+            }
+            out.write_byte(255)
+        }
+    }
+    iv_drop(iv_pic)
+    iv_pic.push(from_rgba(fw, fh, out))
+}
+
+task iv_header(x0: int, y0: int, w: int) -> void {
+    sumi_rect(x0, y0, w, IV_HEAD_H, 0, C_SIDE, 255)
+    sumi_rect(x0, y0 + IV_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
+    pilot name: word = tb_name[ap[1]]
+    sumi_text_snapped(x0 + 14, y0 + 22, name, 13, 1, C_TEXT, 255)
+    pilot mut info = ""
+    if iv_img.length() > 0 {
+        pilot img = iv_img[0]
+        info = word_from_int(width_of(img)) + " x " + word_from_int(height_of(img)) + "   " + format_of(img) + "   " + word_from_int(iv_shown_zoom[0]) + "%"
+        if iv[0] == 0 { info = info + " (fit)" }
+    }
+    sumi_text_snapped(x0 + 28 + sumi_text_width(name, 13, 1), y0 + 22, info, 12, 0, C_DIM, 255)
+    pilot hint = "Click: fit / 100%   Ctrl+wheel: zoom"
+    sumi_text_snapped(x0 + w - 14 - sumi_text_width(hint, 12, 0), y0 + 22, hint, 12, 0, C_FAINT, 255)
+}
+
+-- Paints the image tab and works out where the picture goes (iv[6..13]);
+-- sortie_step shows it with sumi_over_picture.
+task paint_image(x0: int, y0: int, w: int, h: int) -> void {
+    iv[8] = 0
+    pilot ready = iv_ensure()
+    if iv_img.length() > 0 { iv_make_ready(x0, y0, w, h) }
+    iv_header(x0, y0, w)
+    pilot by = y0 + IV_HEAD_H
+    if not ready {
+        sumi_text_snapped(x0 + IV_PAD, by + 30, "Opening " + tb_name[ap[1]] + "...", 13, 0, C_DIM, 255)
+        give back
+    }
+    if iv_img.length() == 0 {
+        sumi_text_snapped(x0 + IV_PAD, by + 30, "Sortie can't show this image.", 13, 0, C_TEXT, 255)
+        sumi_text_snapped(x0 + IV_PAD, by + 54, iv_src[1], 12, 0, C_DIM, 255)
+        give back
+    }
+    -- under the picture: the same checkerboard colour, so a frame painted
+    -- while a menu hides the picture doesn't flash
+    sumi_rect(iv[6], iv[7], iv[8], iv[9], 0, C_IV_CHECK_B, 255)
+}
+
+task iv_make_ready(x0: int, y0: int, w: int, h: int) -> void {
+    pilot vx = x0 + IV_PAD
+    pilot vy = y0 + IV_HEAD_H + IV_PAD
+    pilot vw = w - 2 * IV_PAD
+    pilot vh = h - IV_HEAD_H - 2 * IV_PAD
+    if vw < 8 or vh < 8 { give back }
+    pilot z = iv_zoom(vw, vh)
+    pilot sw = width_of(iv_img[0]) * z / 100
+    pilot sh = height_of(iv_img[0]) * z / 100
+    iv_clamp_pan(sw, sh, vw, vh)
+    if iv_made[0] != iv_decodes[0] or iv_made[1] != z or iv_made[2] != iv[1] or iv_made[3] != iv[2] or iv_made[4] != vw or iv_made[5] != vh {
+        iv_make(z, vw, vh)
+        iv_made[0] = iv_decodes[0]
+        iv_made[1] = z
+        iv_made[2] = iv[1]
+        iv_made[3] = iv[2]
+        iv_made[4] = vw
+        iv_made[5] = vh
+        iv[3] = iv[3] + 1
+    }
+    if iv_pic.length() == 0 { give back }
+    pilot pw = width_of(iv_pic[0])
+    pilot ph = height_of(iv_pic[0])
+    -- centred when smaller than the view
+    iv[6] = vx + (vw - pw) / 2
+    iv[7] = vy + (vh - ph) / 2
+    iv[8] = pw
+    iv[9] = ph
+    iv[10] = vx
+    iv[11] = vy
+    iv[12] = vw
+    iv[13] = vh
+    iv_shown_zoom[0] = z
+}
+
+-- The picture is laid on top only while nothing sumi draws could be over it.
+task iv_showing() -> bool {
+    if ap[1] < 0 or df[0] > 0 or not tab_is_image() or iv_pic.length() == 0 or iv[8] == 0 { give back false }
+    if ap[49] != 0 or ap[35] > 0 { give back false }
+    -- an activity bar tip reaching past the sidebar
+    if ap[20] < ACT_W and ap[19] != 1 and now() - ap[40] >= HOVER_MS and act_tip(act_slot(ap[21])) != "" {
+        pilot tip_w = sumi_text_width(act_tip(act_slot(ap[21])), 12, 0) + 26
+        if ACT_W + tip_w >= ed_x() { give back false }
+    }
+    give back true
+}
+
+task iv_set_zoom(z: int) -> void {
+    if iv_img.length() == 0 { give back }
+    -- keep the middle of the view where it was
+    pilot old = iv_shown_zoom[0]
+    pilot cx = (iv[1] + iv[12] / 2) * 100 / iv_max(old, 1)
+    pilot cy = (iv[2] + iv[13] / 2) * 100 / iv_max(old, 1)
+    iv[0] = z
+    pilot nz = iv_max(iv_zoom(iv[12], iv[13]), 1)
+    iv[1] = cx * nz / 100 - iv[12] / 2
+    iv[2] = cy * nz / 100 - iv[13] / 2
+    sumi_redraw()
+}
+
+task iv_zoom_step(up: bool) -> void {
+    pilot cur = iv_shown_zoom[0]
+    pilot mut z = cur
+    if up {
+        for each i in 0..iv_steps.length() {
+            if iv_steps[i] > cur and z == cur { z = iv_steps[i] }
+        }
+    } else {
+        for each i in 0..iv_steps.length() {
+            if iv_steps[i] < cur { z = iv_steps[i] }
+        }
+    }
+    iv_set_zoom(z)
+}
+
+task iv_wheel(dy: int) -> void {
+    if ctrl() {
+        iv_zoom_step(dy > 0)
+        give back
+    }
+    if shift() { iv[1] = iv[1] - dy * 60 } else { iv[2] = iv[2] - dy * 60 }
+}
+
+task iv_click() -> void {
+    if iv_img.length() == 0 { give back }
+    if iv[0] == 0 { iv_set_zoom(100) } else { iv_set_zoom(0) }
+}
+
+-- Keys while an image tab has focus: panning and zoom keys; keys that
+-- would edit text are kept here (an image tab has none).
+task image_key(key: int) -> bool {
+    if df[0] > 0 or not tab_is_image() or ap[12] != 0 or bar_has_focus() or input_has_focus() or search_has_focus() { give back false }
+    pilot c = ctrl()
+    if c and (key == 26 or key == 25 or key == 24 or key == 22 or key == 4 or key == 1 or key == 6 or key == 8 or key == 11 or key == K_SLASH or key == K_ENTER) { give back true }
+    if c { give back false }
+    if alt() { give back false }
+    pilot page = iv[13] - 40
+    if key == K_UP { iv[2] = iv[2] - 40 }
+    else if key == K_DOWN { iv[2] = iv[2] + 40 }
+    else if key == K_LEFT { iv[1] = iv[1] - 40 }
+    else if key == K_RIGHT { iv[1] = iv[1] + 40 }
+    else if key == K_PAGE_UP { iv[2] = iv[2] - page }
+    else if key == K_PAGE_DOWN { iv[2] = iv[2] + page }
+    else if key == K_HOME { iv[2] = 0 }
+    else if key == K_END { iv[2] = 1000000000 }
+    else if key == 27 { iv_set_zoom(0) }
+    else if key == 28 { iv_set_zoom(100) }
+    else { give back key > 0 and key < 47 }
+    give back true
+}
+
+-- ── Markdown preview beside the editor (Ctrl+K V, Ctrl+Shift+V) ──
+
+fixed pilot PV_PAD = 24
+fixed pilot C_PV_LINK = 0x7FB2FF
+fixed pilot C_PV_EM = 0xC9B8FF
+fixed pilot C_PV_CODE_BG = 0x20212E
+
+-- the laid-out page, in pixels from the pane's left and the page's top:
+-- text pieces (x, baseline, size, weight, colour, text) and boxes (x, y,
+-- w, h, corner, colour), with the page y where each block's source line
+-- starts so the page can follow the editor's scroll. pv_key = [tab id,
+-- edit count, fills, width, page height]: the page is laid out again
+-- when one of the first four changes.
+pilot mut pv_key: List<int> = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0]
+pilot mut pv_tx: List<int> = []
+pilot mut pv_ty: List<int> = []
+pilot mut pv_ts: List<int> = []
+pilot mut pv_tw: List<int> = []
+pilot mut pv_tc: List<int> = []
+pilot mut pv_tt: List<word> = []
+pilot mut pv_bx: List<int> = []
+pilot mut pv_by: List<int> = []
+pilot mut pv_bw: List<int> = []
+pilot mut pv_bh: List<int> = []
+pilot mut pv_br: List<int> = []
+pilot mut pv_bc: List<int> = []
+pilot mut pv_line: List<int> = []
+pilot mut pv_liney: List<int> = []
+
+task is_markdown(name: word) -> bool {
+    pilot n = name.to_lower()
+    give back n.ends_with(".md") or n.ends_with(".markdown") or n.ends_with(".mdown") or n.ends_with(".mkd")
+}
+
+task tab_is_markdown() -> bool {
+    if ap[1] < 0 { give back false }
+    give back is_markdown(tb_name[ap[1]])
+}
+
+-- The preview's width: half the editor area while it is on for a
+-- Markdown tab (and no diff hides the file), else 0.
+task preview_w() -> int {
+    if ap[76] != 1 or df[0] > 0 or not tab_is_markdown() { give back 0 }
+    give back (ap[24] - ed_x()) / 2
+}
+
+task toggle_preview() -> void {
+    if not tab_is_markdown() {
+        status("The preview is for Markdown files (.md).")
+        give back
+    }
+    if ap[76] == 1 { ap[76] = 0 } else { ap[76] = 1 }
+    sumi_redraw()
+}
+
+task pv_text(x: int, y: int, size: int, weight: int, color: int, text: word) -> void {
+    pv_tx.push(x)
+    pv_ty.push(y)
+    pv_ts.push(size)
+    pv_tw.push(weight)
+    pv_tc.push(color)
+    pv_tt.push(text)
+}
+
+task pv_box(x: int, y: int, w: int, h: int, corner: int, color: int) -> void {
+    pv_bx.push(x)
+    pv_by.push(y)
+    pv_bw.push(w)
+    pv_bh.push(h)
+    pv_br.push(corner)
+    pv_bc.push(color)
+}
+
+task pv_lh(size: int) -> int { give back size + size / 2 + 3 }
+
+task pv_trim_end(t: word) -> word {
+    pilot mut n = t.length()
+    repeat while n > 0 and t.byte_at(n - 1) == 32 { n -= 1 }
+    give back t.substring(0, n)
+}
+
+-- Puts down one finished piece of a line: its text plus the code box,
+-- link underline or strike line its style asks for.
+task pv_piece(x: int, top: int, lh: int, size: int, style: int, piece: word, color: int, weight: int, fsize: int) -> void {
+    if piece == "" { give back }
+    pilot w = sumi_text_width(piece, fsize, weight)
+    pilot base = top + (lh + size) / 2 - 1
+    if md_has(style, MS_CODE) { pv_box(x - 3, top + 2, w + 6, lh - 4, 3, C_PV_CODE_BG) }
+    pv_text(x, base, fsize, weight, color, piece)
+    if md_has(style, MS_LINK) { pv_box(x, base + 2, w, 1, 0, color) }
+    if md_has(style, MS_STRIKE) { pv_box(x, base - size / 3, w, 1, 0, color) }
+}
+
+-- Lays out one block's inline text from x0 to x1, wrapping at spaces,
+-- the first line's top at y. Gives back the y under the last line.
+task pv_flow(text: word, x0: int, x1: int, y: int, size: int, bold: bool, color: int) -> int {
+    md_inline(text)
+    pilot lh = pv_lh(size)
+    pilot mut top = y
+    pilot mut x = x0
+    for each r in 0..md_runs() {
+        pilot style = md_run_style(r)
+        pilot t = md_run_text(r)
+        pilot mut weight = 0
+        pilot mut fsize = size
+        pilot mut c = color
+        if bold or md_has(style, MS_BOLD) { weight = 1 }
+        if md_has(style, MS_ITALIC) {
+            c = C_PV_EM
+            if weight == 0 { weight = 2 }
+        }
+        if md_has(style, MS_CODE) {
+            weight = 3
+            fsize = 13
+            c = C_ACCENT
+        }
+        if md_has(style, MS_LINK) { c = C_PV_LINK }
+        -- one line's worth of this run, put down when the line breaks
+        pilot mut piece = ""
+        pilot mut px = x
+        pilot mut i = 0
+        repeat while i < t.length() {
+            if t.byte_at(i) == 10 {
+                pv_piece(px, top, lh, size, style, piece, c, weight, fsize)
+                piece = ""
+                top += lh
+                x = x0
+                px = x
+                i += 1
+                continue
+            }
+            pilot mut j = i
+            pilot space = t.byte_at(i) == 32
+            repeat while j < t.length() and t.byte_at(j) != 10 and (t.byte_at(j) == 32) == space { j += 1 }
+            pilot tok = t.substring(i, j - i)
+            i = j
+            if space {
+                -- no spaces at the start of a wrapped line
+                if x == x0 and piece == "" { continue }
+                piece = piece + tok
+                x += sumi_text_width(tok, fsize, weight)
+                continue
+            }
+            pilot tw = sumi_text_width(tok, fsize, weight)
+            if x + tw > x1 and x > x0 {
+                pv_piece(px, top, lh, size, style, pv_trim_end(piece), c, weight, fsize)
+                piece = ""
+                top += lh
+                x = x0
+                px = x
+            }
+            piece = piece + tok
+            x += tw
+        }
+        pv_piece(px, top, lh, size, style, piece, c, weight, fsize)
+    }
+    give back top + lh
+}
+
+task pv_heading_size(level: int) -> int {
+    if level == 1 { give back 24 }
+    if level == 2 { give back 20 }
+    if level == 3 { give back 16 }
+    give back 14
+}
+
+-- Lays the active tab's Markdown out for a pane `width` wide.
+task pv_build(width: int) -> void {
+    pv_tx.clear()
+    pv_ty.clear()
+    pv_ts.clear()
+    pv_tw.clear()
+    pv_tc.clear()
+    pv_tt.clear()
+    pv_bx.clear()
+    pv_by.clear()
+    pv_bw.clear()
+    pv_bh.clear()
+    pv_br.clear()
+    pv_bc.clear()
+    pv_line.clear()
+    pv_liney.clear()
+    md_parse(sh_text())
+    pilot left = PV_PAD
+    pilot mut right = width - PV_PAD
+    if right < left + 80 { right = left + 80 }
+    pilot mut y = 18
+    pilot n = md_count()
+    for each b in 0..n {
+        pilot kind = md_kind(b)
+        pilot level = md_level(b)
+        pilot text = md_text(b)
+        pilot mut next = 0
+        if b + 1 < n { next = md_kind(b + 1) }
+        pv_line.push(md_line(b))
+        pv_liney.push(y)
+        if kind == MD_HEADING {
+            if b > 0 { y += 8 }
+            y = pv_flow(text, left, right, y, pv_heading_size(level), true, C_TEXT)
+            if level <= 2 {
+                pv_box(left, y + 3, right - left, 1, 0, C_BORDER)
+                y += 8
+            }
+            y += 6
+        } else if kind == MD_PARA {
+            y = pv_flow(text, left, right, y, 14, false, C_TEXT) + 8
+        } else if kind == MD_CODE {
+            pilot first = level == 1 or level == 3
+            pilot last = level == 2 or level == 3
+            pilot mut pad_top = 0
+            if first { pad_top = 8 }
+            pilot mut pad_bottom = 0
+            if last { pad_bottom = 8 }
+            pv_box(left, y, right - left, pad_top + 18 + pad_bottom, 0, C_PV_CODE_BG)
+            pv_text(left + 12, y + pad_top + 13, 13, 3, C_TEXT, text.replace("\t", "    "))
+            y += pad_top + 18 + pad_bottom
+            if last { y += 12 }
+        } else if kind == MD_BULLET or kind == MD_NUMBER {
+            pilot indent = left + level * 20
+            pilot lh = pv_lh(14)
+            if kind == MD_BULLET {
+                pv_box(indent + 5, y + lh / 2 - 2, 5, 5, 2, C_DIM)
+            } else {
+                pilot label = md_num(b) + "."
+                pv_text(indent + 16 - sumi_text_width(label, 14, 0), y + (lh + 14) / 2 - 1, 14, 0, C_DIM, label)
+            }
+            y = pv_flow(text, indent + 22, right, y, 14, false, C_TEXT) + 2
+            if next != MD_BULLET and next != MD_NUMBER { y += 8 }
+        } else if kind == MD_QUOTE {
+            pilot start = y
+            y = pv_flow(text, left + 16, right, y, 14, false, C_DIM)
+            pv_box(left, start, 3, y - start, 0, C_ACCENT)
+            y += 10
+        } else if kind == MD_RULE {
+            y += 6
+            pv_box(left, y, right - left, 1, 0, C_BORDER)
+            y += 14
+        } else if kind == MD_TABLE {
+            pilot cells = text.split("\t")
+            pilot cols = cells.length()
+            pilot colw = (right - left) / cols
+            pilot header = level == 1
+            pilot mut bottom = y + pv_lh(13) + 8
+            pilot start_box = pv_bx.length()
+            for each k in 0..cols {
+                pilot cx = left + k * colw
+                pilot end = pv_flow(cells[k].trim(), cx + 8, cx + colw - 8, y + 4, 13, header, C_TEXT) + 4
+                if end > bottom { bottom = end }
+            }
+            if header { pv_box(left, y, right - left, bottom - y, 0, C_SIDE) }
+            pv_box(left, bottom - 1, right - left, 1, 0, C_BORDER)
+            y = bottom
+            if next != MD_TABLE { y += 12 }
+        }
+    }
+    pv_key[4] = y + 40
+}
+
+-- The page y that matches source line `line`, between the blocks around it.
+task pv_y_of(line: int) -> int {
+    pilot n = pv_line.length()
+    if n == 0 { give back 0 }
+    pilot mut k = 0
+    repeat while k + 1 < n and pv_line[k + 1] <= line { k += 1 }
+    if line <= pv_line[k] { give back pv_liney[k] }
+    if k + 1 >= n { give back pv_liney[k] }
+    pilot span = pv_line[k + 1] - pv_line[k]
+    give back pv_liney[k] + (pv_liney[k + 1] - pv_liney[k]) * (line - pv_line[k]) / span
+}
+
+task paint_preview(x0: int, y0: int, w: int, h: int) -> void {
+    pilot id = tb_id[ap[1]]
+    if pv_key[0] != id or pv_key[1] != sh_changes() or pv_key[2] != sh_fills() or pv_key[3] != w {
+        pv_build(w)
+        pv_key[0] = id
+        pv_key[1] = sh_changes()
+        pv_key[2] = sh_fills()
+        pv_key[3] = w
+    }
+    sumi_rect(x0, y0, w, h, 0, C_SIDE, 255)
+    sumi_rect(x0, y0, 1, h, 0, C_BORDER, 255)
+    -- the page follows the editor: its top shows the editor's top line
+    -- (the wheel over the preview scrolls the editor)
+    pilot top_line = fold_line_at(ap[4] / LH)
+    pilot mut sy = pv_y_of(top_line)
+    pilot most = pv_key[4] - h
+    if sy > most { sy = most }
+    if sy < 0 { sy = 0 }
+    sumi_clip(x0 + 1, y0, w - 1, h)
+    for each i in 0..pv_bx.length() {
+        pilot by = y0 + pv_by[i] - sy
+        if by + pv_bh[i] >= y0 and by < y0 + h { sumi_rect(x0 + pv_bx[i], by, pv_bw[i], pv_bh[i], pv_br[i], pv_bc[i], 255) }
+    }
+    for each i in 0..pv_tx.length() {
+        pilot ty = y0 + pv_ty[i] - sy
+        if ty + 12 >= y0 and ty - pv_ts[i] - 12 < y0 + h { sumi_text_snapped(x0 + pv_tx[i], ty, pv_tt[i], pv_ts[i], pv_tw[i], pv_tc[i], 255) }
+    }
+    if pv_tx.length() == 0 and pv_bx.length() == 0 {
+        sumi_text_snapped(x0 + PV_PAD, y0 + 32, "Nothing to preview yet.", 13, 0, C_DIM, 255)
+    }
+    sumi_unclip()
+}
+
 task paint_editor() -> void {
     pilot x0 = ed_x()
     pilot y0 = ed_y()
-    pilot w = ed_w()
+    pilot full = ed_w()
     pilot h = ed_h()
-    sumi_rect(x0, y0, w, h, 0, C_EDITOR, 255)
+    sumi_rect(x0, y0, full, h, 0, C_EDITOR, 255)
     if df[0] > 0 {
-        paint_diff(x0, y0, w, h)
+        paint_diff(x0, y0, full, h)
         give back
     }
     if ap[1] < 0 {
-        if folder_open() { paint_welcome(x0, y0, w, h) } else { paint_start(x0, y0, w, h) }
+        if folder_open() { paint_welcome(x0, y0, full, h) } else { paint_start(x0, y0, full, h) }
         give back
     }
+    if tab_is_image() {
+        paint_image(x0, y0, full, h)
+        give back
+    }
+    pilot w = pane_w()
+    if preview_w() > 0 { paint_preview(x0 + w, y0, full - w, h) }
     sumi_scroll_layer(x0, y0, w, h, ap[4])
     sumi_clip(x0, y0, w, h)
     pilot cw = cell_w()
@@ -3544,6 +4280,7 @@ task paint_editor() -> void {
         if i < cm_marks.length() and cm_marks[i] > 0 { paint_change_mark(cm_marks[i], x0, y) }
         if sev == 1 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
         if sev == 2 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
+        if sev == 0 and i == test_main_line() { paint_run_arrow(x0 + 8, y + 4, test_color(tx_state[tg[3]])) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
@@ -3629,6 +4366,11 @@ task paint_status() -> void {
     }
     sumi_text_snapped(94, y + 16, left, 12, 0, lc, 255)
     if ap[1] < 0 { give back }
+    if tab_is_image() {
+        pilot iw = "Image (read-only)"
+        sumi_text_snapped(w - 16 - sumi_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
+        give back
+    }
     pilot l = sh_cursor_line() + 1
     pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
     pilot mut right = "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
@@ -3726,6 +4468,7 @@ task save_all(auto: bool) -> word {
                 tb_stamp[i] = disk_stamp(tb_canon[i])
                 tb_clash[i] = 0
                 pilot was_prefs = prefs_saved(tb_path[i])
+                plan_saved(tb_path[i])
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -3752,6 +4495,10 @@ task start_job(kind: int) -> void {
         give back
     }
     pilot proj = project_of(target)
+    if kind == 3 and ap_w[20] != "" {
+        run_config(ap_w[20], proj)
+        give back
+    }
     pilot mut verb = "run"
     if kind == 2 { verb = "build" }
     if kind == 4 { verb = "test" }
@@ -3774,6 +4521,687 @@ task start_job(kind: int) -> void {
     pilot started = hq_start(0, kind, args, cwd)
     -- a run may ask for input: typing goes to it until Esc or a click
     if started and kind == 3 { ap[12] = 3 }
+}
+
+-- ── run configurations and tasks (sortie.toml) ──────────────────────────
+-- sortie.toml sits beside hangar.toml (or in the opened folder). F5 runs
+-- the configuration picked in Run > Select Run Configuration; Run > Run
+-- Task... runs a task's command line in the output panel. Lines Sortie
+-- can't use show up as problems in sortie.toml.
+
+-- what the command bar's pick list is for (ap[74])
+fixed pilot PICK_RUN = 1
+fixed pilot PICK_TASK = 2
+
+-- the pick list's rows: what a row stands for, its label, its note
+pilot mut pk_key: List<word> = []
+pilot mut pk_label: List<word> = []
+pilot mut pk_note: List<word> = []
+
+-- The folder sortie.toml belongs in: the project's (hangar.toml) folder
+-- around the active file or the explorer's folder, else the explorer's.
+task plan_dir() -> word {
+    pilot mut target = tree_root()
+    if ap[1] >= 0 and tb_path[ap[1]] != "" { target = tb_path[ap[1]] }
+    pilot proj = project_of(target)
+    if proj != "" { give back proj }
+    if tree_root() != "" { give back canon(tree_root()) }
+    give back ""
+}
+
+task plan_path(dir: word) -> word {
+    if dir == "" { give back "" }
+    give back tree_join(dir, "sortie.toml")
+}
+
+-- Reads dir's sortie.toml (none: nothing). Its unusable lines become
+-- problems in it; gives back false when there is no file.
+task load_plan(dir: word) -> bool {
+    pilot path = plan_path(dir)
+    pilot mut text = ""
+    pilot mut found = false
+    if path != "" and tree_kind_of(path) == 1 {
+        pilot r = fs::read_ticket(path)
+        if fs::result_ok(r) {
+            text = fs::result_word(r)
+            found = true
+        }
+        fs::result_release(r)
+    }
+    pilot errors = fp_load(text)
+    if path != "" {
+        pilot mut lines: List<word> = []
+        for each i in 0..fp_error_count() {
+            pilot e = fp_error(i)
+            pilot mut line = 1
+            pilot mut why = e
+            if e.starts_with("line ") {
+                pilot colon = hq_find(e, ": ")
+                if colon > 5 {
+                    line = e.substring(5, colon - 5).to_int()
+                    why = e.substring(colon + 2, e.length() - colon - 2)
+                }
+            }
+            lines.push("sortie.toml warning: " + why + " (line " + word_from_int(line) + ")")
+            lines.push(" --> " + path + ":" + word_from_int(line) + ":1")
+        }
+        hq_merge_problems(canon_or(path), lines, dir)
+    }
+    give back found
+}
+
+-- path's real form when it exists, else path itself
+task canon_or(path: word) -> word {
+    if tree_kind_of(path) == 0 { give back path }
+    give back canon(path)
+}
+
+-- Saving sortie.toml reloads it, so its problems show at once.
+task plan_saved(path: word) -> void {
+    if tree_base(path) == "hangar.toml" {
+        tests_load(true)
+        hangar_load(true)
+    }
+    if tree_base(path) != "sortie.toml" { give back }
+    pilot found = load_plan(dir_of(canon(path)))
+    if fp_error_count() == 0 { status("sortie.toml: " + word_from_int(fp_run_count()) + " run configurations, " + word_from_int(fp_task_count()) + " tasks") }
+}
+
+-- A folder from sortie.toml: relative ones are inside dir.
+task plan_folder(dir: word, sub: word) -> word {
+    if sub == "" or sub == "." { give back dir }
+    if hq_absolute(sub) { give back sub }
+    give back tree_join(dir, sub)
+}
+
+-- Runs configuration `name` of the project proj ("" a lone folder).
+task run_config(name: word, proj: word) -> void {
+    pilot dir = plan_dir()
+    pilot found = load_plan(dir)
+    pilot i = fp_run_index(name)
+    if i < 0 {
+        ap_w[20] = ""
+        status("sortie.toml has no run configuration " + name + " any more; F5 runs the project again.")
+        give back
+    }
+    pilot mut args: List<word> = ["run"]
+    if fp_run_file(i) != "" { args.push(plan_folder(dir, fp_run_file(i))) }
+    else if proj == "" {
+        if ap[1] < 0 or not tab_is_freak() {
+            status("Run configuration " + name + " needs a file = \"...\" (no hangar.toml here).")
+            give back
+        }
+        args.push(canon(tb_path[ap[1]]))
+    }
+    pilot flags = fp_run_flags(i)
+    for each f in 0..flags.length() { args.push(flags[f]) }
+    -- the program may run in another folder: freak still finds the project
+    if proj != "" { args.push("--manifest-path=" + tree_join(proj, "hangar.toml")) }
+    pilot pargs = fp_run_args(i)
+    if pargs.length() > 0 {
+        args.push("--")
+        for each a in 0..pargs.length() { args.push(pargs[a]) }
+    }
+    pilot cwd = plan_folder(dir, fp_run_cwd(i))
+    if tree_kind_of(cwd) != 2 {
+        status("Run configuration " + name + ": cwd " + cwd + " isn't a folder.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start_env(0, 3, args, cwd, fp_run_env(i))
+    if started { ap[12] = 3 }
+}
+
+-- Opens a pick list (PICK_RUN or PICK_TASK) in the command bar.
+task open_pick(what: int) -> void {
+    pilot dir = plan_dir()
+    if dir == "" {
+        status("Open a folder first: sortie.toml lives in it.")
+        give back
+    }
+    pilot found = load_plan(dir)
+    pk_key.clear()
+    pk_label.clear()
+    pk_note.clear()
+    if what == PICK_RUN {
+        pk_key.push("")
+        pk_label.push("default")
+        pk_note.push("freak run, the project's entry or the open file")
+        for each i in 0..fp_run_count() {
+            pk_key.push(fp_run_name(i))
+            pk_label.push(fp_run_name(i))
+            pilot mut note = fp_run_file(i)
+            if note == "" { note = "the project's entry" }
+            pilot a = fp_run_args(i)
+            if a.length() > 0 { note = note + "  " + fp_show_args(a) }
+            if fp_run_cwd(i) != "" { note = note + "   in " + fp_run_cwd(i) }
+            pk_note.push(note)
+        }
+        pk_key.push("+edit")
+        pk_label.push("Edit run configurations...")
+        pk_note.push(tree_base(plan_path(dir)))
+    } else {
+        for each i in 0..fp_task_count() {
+            pk_key.push(fp_task_name(i))
+            pk_label.push(fp_task_name(i))
+            pk_note.push(fp_task_command(i))
+        }
+        pk_key.push("+edit")
+        pk_label.push("Edit tasks...")
+        pk_note.push(tree_base(plan_path(dir)))
+    }
+    ap[74] = what
+    pl_open(PL_PICK)
+}
+
+-- Opens sortie.toml, writing the template first when there is none.
+task edit_plan() -> void {
+    pilot dir = plan_dir()
+    if dir == "" {
+        status("Open a folder first: sortie.toml lives in it.")
+        give back
+    }
+    pilot path = plan_path(dir)
+    if tree_kind_of(path) == 0 {
+        pilot mut entry = ""
+        pilot man = tree_join(dir, "hangar.toml")
+        if tree_kind_of(man) == 1 {
+            pilot r = fs::read_ticket(man)
+            if fs::result_ok(r) {
+                fp_manifest(fs::result_word(r))
+                entry = fp_project_entry()
+            }
+            fs::result_release(r)
+        }
+        pilot w = fs::write_checked(path, fp_template(entry))
+        pilot ok_w = fs::result_ok(w)
+        if not ok_w { status("Couldn't write " + path + ": " + fs::result_error(w)) }
+        fs::result_release(w)
+        if not ok_w { give back }
+        after_files_changed(path)
+    }
+    pilot opened = sortie_open_file(path)
+}
+
+-- Runs task `name` from sortie.toml in the output panel.
+task run_task(name: word) -> void {
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    pilot dir = plan_dir()
+    pilot found = load_plan(dir)
+    pilot i = fp_task_index(name)
+    if i < 0 or fp_task_command(i).trim() == "" {
+        status("sortie.toml has no task " + name + " with a command.")
+        give back
+    }
+    pilot cwd = plan_folder(dir, fp_task_cwd(i))
+    if tree_kind_of(cwd) != 2 {
+        status("Task " + name + ": cwd " + cwd + " isn't a folder.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start_shell(6, fp_task_command(i), cwd, fp_task_env(i))
+}
+
+-- ── testing: the [tests] of hangar.toml ─────────────────────────────────
+-- The Testing view lists the project's test files with their last result.
+-- Run All is `freak test` (results arrive as its TEST lines); one test is
+-- `freak run <its file>` (exit code 0 passes). A test file's main() gets a
+-- run arrow in the gutter.
+
+-- per test: name, path from the project folder, state (TS_*)
+pilot mut tx_name: List<word> = []
+pilot mut tx_path: List<word> = []
+pilot mut tx_state: List<int> = []
+-- [the project folder the list is for]
+pilot mut tx_dir: List<word> = [""]
+-- the test job going: [kind (0 none, 4 all, 7 one), the one's index]
+pilot mut tx_run: List<int> = [0, 0]
+-- the run arrow's place: [tab id, edit count, main() line (-1 none), test]
+pilot mut tg: List<int> = [0 - 1, 0 - 1, 0 - 1, 0]
+
+fixed pilot TS_NONE = 0
+fixed pilot TS_RUNNING = 1
+fixed pilot TS_PASSED = 2
+fixed pilot TS_FAILED = 3
+fixed pilot TS_BUILD = 4
+fixed pilot TS_OTHER = 5
+
+-- The project whose tests show: around the open file, else the folder's.
+task tests_proj() -> word {
+    pilot mut target = tree_root()
+    if ap[1] >= 0 and tb_path[ap[1]] != "" { target = tb_path[ap[1]] }
+    give back project_of(target)
+}
+
+-- Reads the project's [tests]. A test of the same name keeps its last
+-- result when the list is for the same project (force: read even then).
+task tests_load(force: bool) -> void {
+    pilot proj = tests_proj()
+    if not force and proj == tx_dir[0] { give back }
+    pilot same = proj == tx_dir[0]
+    pilot mut old_n: List<word> = []
+    pilot mut old_s: List<int> = []
+    if same {
+        for each i in 0..tx_name.length() {
+            old_n.push(tx_name[i])
+            old_s.push(tx_state[i])
+        }
+    }
+    tx_name.clear()
+    tx_path.clear()
+    tx_state.clear()
+    tx_dir[0] = proj
+    tg[0] = 0 - 1
+    if proj == "" { give back }
+    fp_manifest(disk_text(tree_join(proj, "hangar.toml")))
+    for each i in 0..fp_test_count() {
+        tx_name.push(fp_test_name(i))
+        tx_path.push(fp_test_path(i).replace("\\", "/"))
+        pilot mut st = TS_NONE
+        for each k in 0..old_n.length() {
+            if old_n[k] == fp_test_name(i) { st = old_s[k] }
+        }
+        tx_state.push(st)
+    }
+}
+
+task tests_failed() -> int {
+    pilot mut n = 0
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_FAILED or tx_state[i] == TS_BUILD or tx_state[i] == TS_OTHER { n += 1 }
+    }
+    give back n
+}
+
+task test_index(name: word) -> int {
+    for each i in 0..tx_name.length() {
+        if tx_name[i] == name { give back i }
+    }
+    give back 0 - 1
+}
+
+task test_color(st: int) -> int {
+    if st == TS_PASSED { give back C_OK }
+    if st == TS_RUNNING { give back C_ACCENT }
+    if st == TS_FAILED or st == TS_BUILD or st == TS_OTHER { give back C_ERR }
+    give back C_DIM
+}
+
+task test_state_word(st: int) -> word {
+    if st == TS_PASSED { give back "passed" }
+    if st == TS_RUNNING { give back "running" }
+    if st == TS_FAILED { give back "failed" }
+    if st == TS_BUILD { give back "didn't build" }
+    if st == TS_OTHER { give back "didn't finish" }
+    give back ""
+}
+
+task open_tests() -> void {
+    ap[16] = 1
+    ap[63] = 3
+    if ap[12] == 6 or ap[12] == 7 or ap[12] == 8 { ap[12] = 0 }
+    tests_load(true)
+    sumi_redraw()
+}
+
+-- Run All: `freak test` in the project.
+task test_run_all() -> void {
+    tests_load(false)
+    if tx_dir[0] == "" {
+        status("Open a project (a folder with a hangar.toml) to run its tests.")
+        give back
+    }
+    start_job(4)
+    if hq_busy(0) and hq_kind_of(0) == 4 {
+        for each i in 0..tx_state.length() { tx_state[i] = TS_RUNNING }
+        tx_run[0] = 4
+    }
+}
+
+-- One test: `freak run <its file>` in the project folder.
+task test_run_one(i: int) -> void {
+    if i < 0 or i >= tx_name.length() or tx_dir[0] == "" { give back }
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    tests_stop_marks()
+    pilot mut args: List<word> = ["run", tx_path[i]]
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start(0, 7, args, tx_dir[0])
+    if started {
+        tx_state[i] = TS_RUNNING
+        tx_run[0] = 7
+        tx_run[1] = i
+    }
+}
+
+-- Tests still marked running go back to "not run" (their job was stopped
+-- or replaced).
+task tests_stop_marks() -> void {
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_RUNNING { tx_state[i] = TS_NONE }
+    }
+    tx_run[0] = 0
+}
+
+-- Each frame: results the running `freak test` printed.
+task tests_take() -> void {
+    pilot lines = hq_take_tests()
+    for each i in 0..lines.length() {
+        pilot r = fp_test_result(lines[i])
+        if r.length() == 3 {
+            pilot k = test_index(r[0])
+            if k >= 0 {
+                pilot o = r[2]
+                if o == "passed" { tx_state[k] = TS_PASSED }
+                else if o == "failed" { tx_state[k] = TS_FAILED }
+                else if o == "build_failed" { tx_state[k] = TS_BUILD }
+                else { tx_state[k] = TS_OTHER }
+            }
+        }
+    }
+    if lines.length() > 0 { sumi_redraw() }
+    -- another job took slot 0 while tests ran
+    if tx_run[0] != 0 and hq_kind_of(0) != tx_run[0] { tests_stop_marks() }
+}
+
+-- The test job ended: a single test passes on exit code 0.
+task tests_job_ended() -> void {
+    if tx_run[0] == 7 and hq_kind_of(0) == 7 and tx_run[1] < tx_state.length() {
+        if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { tx_state[tx_run[1]] = TS_PASSED }
+        else if hq_status_of(0) == 7 { tx_state[tx_run[1]] = TS_NONE }
+        else { tx_state[tx_run[1]] = TS_FAILED }
+        tx_run[0] = 0
+    }
+    if tx_run[0] == 4 { tests_stop_marks() }
+}
+
+-- The line of main() in the open file when it is one of the tests (-1
+-- otherwise); tg[3] is then that test.
+task test_main_line() -> int {
+    if ap[1] < 0 or df[0] > 0 { give back 0 - 1 }
+    pilot id = tb_id[ap[1]]
+    if tg[0] == id and tg[1] == sh_changes() { give back tg[2] }
+    tg[0] = id
+    tg[1] = sh_changes()
+    tg[2] = 0 - 1
+    tests_load(false)
+    pilot rel = rel_in(tb_canon[ap[1]], tx_dir[0])
+    if rel == "" { give back 0 - 1 }
+    pilot mut k = 0 - 1
+    for each i in 0..tx_path.length() {
+        if tx_path[i] == rel { k = i }
+    }
+    if k < 0 { give back 0 - 1 }
+    for each l in 0..sh_line_count() {
+        pilot t = sh_line(l).trim()
+        if t.starts_with("task main(") or t.starts_with("launch task main(") {
+            tg[2] = l
+            tg[3] = k
+            give back l
+        }
+    }
+    give back 0 - 1
+}
+
+-- A small "play" triangle with its top left corner at x, y.
+task paint_run_arrow(x: int, y: int, color: int) -> void {
+    ln(x, y, x, y + 11, 22, color)
+    ln(x, y, x + 9, y + 6, 22, color)
+    ln(x, y + 11, x + 9, y + 6, 22, color)
+}
+
+task paint_tests() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "TESTING", 11, 2, C_DIM, 255)
+    tests_load(false)
+    if tx_dir[0] == "" {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its tests.", 13, 0, C_DIM, 255)
+        give back
+    }
+    sumi_text_snapped(x0 + 16, MB_H + 51, tree_base(tx_dir[0]).to_upper(), 12, 1, C_TEXT, 255)
+    if tx_name.length() == 0 {
+        sumi_text_snapped(x0 + 16, MB_H + 84, "No tests yet. List them in hangar.toml:", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 106, "[tests]", FS, MONO, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 126, "math = \"tests/math_test.fk\"", FS, MONO, C_TEXT, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 152, "A test passes when its main() ends", 12, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 170, "with exit code 0.", 12, 0, C_DIM, 255)
+        give back
+    }
+    pilot mut bw = 96
+    if hq_busy(0) and tx_run[0] != 0 {
+        button(x0 + 16, MB_H + 66, bw, 26, "Stop", "stop", true)
+    } else {
+        button(x0 + 16, MB_H + 66, bw, 26, "Run All", "test_all", true)
+    }
+    button(x0 + 28 + bw, MB_H + 66, 60, 26, "Refresh", "tests_refresh", false)
+    -- passed / failed counts
+    pilot mut np = 0
+    pilot mut nf = 0
+    for each i in 0..tx_state.length() {
+        if tx_state[i] == TS_PASSED { np += 1 }
+        if tx_state[i] == TS_FAILED or tx_state[i] == TS_BUILD or tx_state[i] == TS_OTHER { nf += 1 }
+    }
+    pilot mut sum = word_from_int(tx_name.length()) + " tests"
+    pilot mut sc = C_DIM
+    if np + nf > 0 { sum = word_from_int(np) + " passed, " + word_from_int(nf) + " failed of " + word_from_int(tx_name.length()) }
+    if nf > 0 { sc = C_ERR } else if np == tx_name.length() { sc = C_OK }
+    sumi_text_snapped(x0 + 16, MB_H + 116, sum, 12, 0, sc, 255)
+    pilot top = MB_H + 128
+    pilot mut most = tx_name.length() * ROW_H - (h - top)
+    if most < 0 { most = 0 }
+    if ap[75] > most { ap[75] = most }
+    if ap[75] < 0 { ap[75] = 0 }
+    sumi_clip(x0, top, sw - 1, h - top)
+    for each i in 0..tx_name.length() {
+        pilot y = top + i * ROW_H - ap[75]
+        if y + ROW_H >= top and y < h {
+            pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
+            pilot active = ap[1] >= 0 and rel_in(tb_canon[ap[1]], tx_dir[0]) == tx_path[i]
+            if over or active { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
+            pilot st = tx_state[i]
+            pilot cy = y + ROW_H / 2
+            if st == TS_NONE { sumi_stroke(x0 + 16, cy - 5, 10, 10, 5, 2, C_DIM, 255) }
+            else { sumi_rect(x0 + 16, cy - 5, 10, 10, 5, test_color(st), 255) }
+            sumi_text_snapped(x0 + 34, y + 16, tx_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = sumi_text_width(tx_name[i], 13, 0)
+            pilot mut note = tx_path[i]
+            if st != TS_NONE { note = test_state_word(st) }
+            sumi_text_snapped(x0 + 44 + nw, y + 16, note, 12, 0, C_DIM, 255)
+            -- the run arrow at the right edge
+            pilot ax = x0 + sw - 28
+            pilot mut ac = C_DIM
+            if over and ap[20] >= ax - 6 { ac = C_OK }
+            sumi_rect(ax - 6, y, 28, ROW_H, 0, C_SIDE, 255)
+            if over or active { sumi_rect(ax - 6, y, 28, ROW_H, 0, C_HOVER, 255) }
+            paint_run_arrow(ax, y + 6, ac)
+        }
+    }
+    sumi_unclip()
+}
+
+-- A click in the Testing view: the arrow runs that test, the row opens it.
+task press_tests(x: int, y: int) -> void {
+    pilot top = MB_H + 128
+    if y < top or tx_dir[0] == "" { give back }
+    pilot i = (y - top + ap[75]) / ROW_H
+    if i < 0 or i >= tx_name.length() { give back }
+    if x >= ACT_W + side_w() - 34 {
+        test_run_one(i)
+        give back
+    }
+    pilot opened = sortie_open_file(tree_join(tx_dir[0], tx_path[i]))
+}
+
+-- ── the Hangar view: the project's packages ─────────────────────────────
+-- Lists hangar.toml's [dependencies]. Add, remove, update, install,
+-- outdated and search run `freak hangar ...` in the output panel (slot 0,
+-- kind 8); the list reloads when the job ends. Nothing here publishes.
+
+pilot mut hg_name: List<word> = []
+pilot mut hg_spec: List<word> = []
+-- [project folder, project name, its version]
+pilot mut hg_dir: List<word> = ["", "", ""]
+
+task hangar_load(force: bool) -> void {
+    pilot proj = tests_proj()
+    if not force and proj == hg_dir[0] { give back }
+    hg_name.clear()
+    hg_spec.clear()
+    hg_dir[0] = proj
+    hg_dir[1] = ""
+    hg_dir[2] = ""
+    if proj == "" { give back }
+    fp_manifest(disk_text(tree_join(proj, "hangar.toml")))
+    hg_dir[1] = fp_project_name()
+    hg_dir[2] = fp_project_version()
+    for each i in 0..fp_dep_count() {
+        hg_name.push(fp_dep_name(i))
+        hg_spec.push(fp_dep_spec(i))
+    }
+}
+
+task open_hangar() -> void {
+    ap[16] = 1
+    ap[63] = 4
+    if ap[12] == 6 or ap[12] == 7 or ap[12] == 8 { ap[12] = 0 }
+    hangar_load(true)
+    sumi_redraw()
+}
+
+-- Runs `freak <args>` (args start with "hangar") in the project folder.
+task hangar_job(args: List<word>) -> void {
+    hangar_load(false)
+    if hg_dir[0] == "" {
+        status("Open a project (a folder with a hangar.toml) first.")
+        give back
+    }
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
+    ap[30] = 1
+    ap[32] = 0
+    ap[34] = 1
+    ap_w[5] = ""
+    drop_input_paste(0)
+    pilot started = hq_start(0, 8, args, hg_dir[0])
+}
+
+task hangar_simple(verb: word) -> void {
+    pilot mut args: List<word> = ["hangar", verb]
+    hangar_job(args)
+}
+
+task paint_hangar() -> void {
+    pilot sw = side_w()
+    pilot x0 = ACT_W
+    pilot h = ap[25] - STATUS_H
+    sumi_text_snapped(x0 + 16, MB_H + 23, "HANGAR PACKAGES", 11, 2, C_DIM, 255)
+    hangar_load(false)
+    if hg_dir[0] == "" {
+        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its packages.", 13, 0, C_DIM, 255)
+        give back
+    }
+    pilot mut title = hg_dir[1]
+    if title == "" { title = tree_base(hg_dir[0]) }
+    sumi_text_snapped(x0 + 16, MB_H + 51, title.to_upper(), 12, 1, C_TEXT, 255)
+    if hg_dir[2] != "" { sumi_text_snapped(x0 + 24 + sumi_text_width(title.to_upper(), 12, 1), MB_H + 51, hg_dir[2], 12, 0, C_DIM, 255) }
+    pilot busy = hq_busy(0) and hq_kind_of(0) == 8
+    if busy { button(x0 + 16, MB_H + 66, 120, 26, "Stop", "stop", true) }
+    else { button(x0 + 16, MB_H + 66, 120, 26, "Add Package", "hg_add", true) }
+    -- the other commands as links, two rows of them
+    pilot mut lx = x0 + 150
+    button(lx, MB_H + 66, 52, 26, "Search", "hg_search", false)
+    pilot l1 = x0 + 16
+    button(l1, MB_H + 98, 46, 22, "Install", "hg_install", false)
+    button(l1 + 60, MB_H + 98, 52, 22, "Update", "hg_update", false)
+    button(l1 + 126, MB_H + 98, 64, 22, "Outdated", "hg_outdated", false)
+    button(l1 + 204, MB_H + 98, 32, 22, "Tree", "hg_tree", false)
+    pilot mut sum = word_from_int(hg_name.length()) + " dependencies"
+    if hg_name.length() == 1 { sum = "1 dependency" }
+    if hg_name.length() == 0 { sum = "No dependencies yet." }
+    sumi_text_snapped(x0 + 16, MB_H + 140, sum, 12, 0, C_DIM, 255)
+    button(x0 + sw - 96, MB_H + 126, 80, 20, "hangar.toml", "hg_manifest", false)
+    pilot top = MB_H + 152
+    pilot mut most = hg_name.length() * ROW_H - (h - top)
+    if most < 0 { most = 0 }
+    if ap[75] > most { ap[75] = most }
+    if ap[75] < 0 { ap[75] = 0 }
+    sumi_clip(x0, top, sw - 1, h - top)
+    for each i in 0..hg_name.length() {
+        pilot y = top + i * ROW_H - ap[75]
+        if y + ROW_H >= top and y < h {
+            pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
+            if over { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            sumi_rect(x0 + 18, y + ROW_H / 2 - 3, 6, 6, 2, 0xF9C97C, 255)
+            sumi_text_snapped(x0 + 32, y + 16, hg_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = sumi_text_width(hg_name[i], 13, 0)
+            sumi_text_snapped(x0 + 42 + nw, y + 16, hg_spec[i], 12, 0, C_DIM, 255)
+            if over and not busy {
+                -- update and remove, at the right edge
+                pilot rx = x0 + sw - 74
+                sumi_rect(rx - 6, y, 80, ROW_H, 0, C_HOVER, 255)
+                sumi_text_snapped(rx, y + 16, "update", 12, 0, 0x82AAFF, 255)
+                ln(rx + 54, y + 8, rx + 62, y + 16, 18, C_ERR)
+                ln(rx + 62, y + 8, rx + 54, y + 16, 18, C_ERR)
+            }
+        }
+    }
+    sumi_unclip()
+}
+
+-- A click on a package row: update or remove at the right edge (remove
+-- asks first); elsewhere it opens hangar.toml at that line.
+task press_hangar(x: int, y: int) -> void {
+    pilot top = MB_H + 152
+    if y < top or hg_dir[0] == "" { give back }
+    pilot i = (y - top + ap[75]) / ROW_H
+    if i < 0 or i >= hg_name.length() { give back }
+    if hq_busy(0) and hq_kind_of(0) == 8 { give back }
+    pilot rx = ACT_W + side_w() - 74
+    if x >= rx + 48 {
+        ask_box(ASK_HANGAR_REMOVE, hg_name[i], "Remove " + hg_name[i] + " from " + tree_base(hg_dir[0]) + "'s hangar.toml?")
+        give back
+    }
+    if x >= rx - 6 {
+        pilot mut args: List<word> = ["hangar", "update", hg_name[i]]
+        hangar_job(args)
+        give back
+    }
+    pilot man = tree_join(hg_dir[0], "hangar.toml")
+    pilot lines = disk_text(man).split("\n")
+    pilot mut at = 1
+    for each l in 0..lines.length() {
+        pilot t: word = lines[l]
+        pilot tt = t.trim()
+        if tt.starts_with(hg_name[i] + " ") or tt.starts_with(hg_name[i] + "=") or tt.starts_with("\"" + hg_name[i] + "\"") { at = l + 1 }
+    }
+    open_at(man, at)
 }
 
 -- Checks a .fk file in the background; its errors become problems.
@@ -3935,6 +5363,14 @@ task key_global(key: int) -> bool {
         open_scm()
         give back true
     }
+    if c and s and key == 32 {
+        do_action("split_terminal")
+        give back true
+    }
+    if c and s and key == 22 and tab_is_markdown() and editor_has_focus() {
+        toggle_preview()
+        give back true
+    }
     if key == K_F5 and alt() and not c {
         -- the diff view, when open, steps through its own changes
         if df[0] > 0 { diff_step(not s) } else if ap[1] >= 0 { next_change(not s) }
@@ -4044,7 +5480,7 @@ task panel_rows() -> int {
 
 task panel_total() -> int {
     if ap[32] == 1 { give back hq_problem_count() }
-    if ap[32] == 2 { give back hq_term_line_count() }
+    if ap[32] == 2 { give back hq_term_line_count(ap[73]) }
     give back hq_line_count()
 }
 
@@ -4097,6 +5533,32 @@ task out_color(line: word) -> int {
     give back C_TEXT
 }
 
+-- The first line shown of terminal slot: the panel's scroll for the one on
+-- show, the last lines for the other half of a split.
+task term_first_row(slot: int, rows: int) -> int {
+    if slot == ap[73] { give back ap[33] }
+    pilot mut first = hq_term_line_count(slot) - rows
+    if first < 0 { first = 0 }
+    give back first
+}
+
+-- One terminal's lines from `first` and its input row, in a pane w wide.
+task paint_term_pane(slot: int, x0: int, by: int, w: int, rows: int, first: int) -> void {
+    pilot mark = term_mark()
+    pilot mut i = first
+    repeat while i < hq_term_line_count(slot) and i < first + rows + 1 {
+        pilot line = hq_term_line(slot, i)
+        pilot y = by + (i - first) * OUT_LH
+        pilot mut color = C_TEXT
+        if line.starts_with(mark) { color = C_ACCENT }
+        else if line.starts_with("(") { color = C_DIM }
+        if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
+        if line != "" and slot == ap[73] { paint_link(line, x0 + 16, y) }
+        i += 1
+    }
+    paint_input_row(slot, x0, by + rows * OUT_LH + 2, w)
+}
+
 task paint_panel() -> void {
     if ap[30] != 1 { give back }
     settle_panel()
@@ -4113,11 +5575,8 @@ task paint_panel() -> void {
     pilot mut right = job_summary()
     pilot mut rc = C_DIM
     if ap[32] == 2 {
-        right = "Ctrl+Shift+J"
-        if hq_term_live() {
-            right = tree_base(hq_label_of(2)) + "   " + secs(hq_elapsed(2))
-            rc = C_ACCENT
-        }
+        right = ""
+        paint_term_tabs(x0 + 88 + w1 + w2 + w3, y0, x0 + w - 16)
     }
     else if hq_busy(0) { rc = C_ACCENT }
     else if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { rc = C_OK }
@@ -4140,19 +5599,24 @@ task paint_panel() -> void {
         }
         if hq_input_open() { paint_input_row(0, x0, by + rows * OUT_LH + 2, w) }
     } else if ap[32] == 2 {
-        pilot mut i = ap[33]
-        pilot mark = term_mark()
-        repeat while i < hq_term_line_count() and i < ap[33] + rows + 1 {
-            pilot line = hq_term_line(i)
-            pilot y = by + (i - ap[33]) * OUT_LH
-            pilot mut color = C_TEXT
-            if line.starts_with(mark) { color = C_ACCENT }
-            else if line.starts_with("(") { color = C_DIM }
-            if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
-            if line != "" { paint_link(line, x0 + 16, y) }
-            i += 1
+        pilot other = term_partner()
+        if tm_open.length() == 0 { sumi_text_snapped(x0 + 16, by + 14, "No terminals open. The + above (or Terminal > New Terminal) opens one.", 12, 0, C_DIM, 255) }
+        else if other < 0 { paint_term_pane(ap[73], x0, by, w, rows, ap[33]) }
+        else {
+            -- the split keeps its left / right order whichever has focus
+            pilot half = w / 2
+            pilot left = tm_pair[0]
+            pilot right_slot = tm_pair[1]
+            sumi_unclip()
+            sumi_clip(x0, by, half - 1, h - PANEL_HEAD - 4)
+            paint_term_pane(left, x0, by, half - 1, rows, term_first_row(left, rows))
+            sumi_unclip()
+            sumi_clip(x0 + half, by, w - half, h - PANEL_HEAD - 4)
+            paint_term_pane(right_slot, x0 + half, by, w - half, rows, term_first_row(right_slot, rows))
+            sumi_unclip()
+            sumi_clip(x0, by, w, h - PANEL_HEAD - 4)
+            sumi_rect(x0 + half - 1, by - 4, 1, h - PANEL_HEAD, 0, C_BORDER, 255)
         }
-        paint_input_row(2, x0, by + rows * OUT_LH + 2, w)
     } else {
         if n == 0 {
             sumi_text_snapped(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
@@ -4308,6 +5772,7 @@ task press_panel(x: int, y: int) -> void {
         pilot mut tab = 2
         if x < ed_x() + 52 + w1 + w2 { tab = 1 }
         if x < ed_x() + 28 + w1 { tab = 0 }
+        if tab == 2 and ap[32] == 2 and press_term_tabs(x) { give back }
         if tab == 2 {
             term_open()
             give back
@@ -4320,16 +5785,27 @@ task press_panel(x: int, y: int) -> void {
         give back
     }
     pilot by = y0 + PANEL_HEAD + 4
+    -- a click in the other half of a split moves focus there
+    if ap[32] == 2 and term_partner() >= 0 {
+        pilot half = (ap[24] - ed_x()) / 2
+        pilot mut want = tm_pair[0]
+        if x >= ed_x() + half { want = tm_pair[1] }
+        if want != ap[73] {
+            term_show(want)
+            ap[12] = 4
+            give back
+        }
+    }
     if ap[32] != 1 and y >= by and y < by + panel_rows() * OUT_LH {
         pilot row = (y - by) / OUT_LH + ap[33]
         if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0) { give back }
-        if ap[32] == 2 and row < hq_term_line_count() and open_link(hq_term_line(row), 2) { give back }
+        if ap[32] == 2 and row < hq_term_line_count(ap[73]) and open_link(hq_term_line(ap[73], row), ap[73]) { give back }
     }
     if ap[32] == 1 {
         pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]
         goto_problem(row)
     } else if ap[32] == 2 {
-        ap[12] = 4
+        if tm_open.length() > 0 { ap[12] = 4 }
     } else if hq_input_open() {
         ap[12] = 3
     }
@@ -4341,8 +5817,8 @@ task press_panel(x: int, y: int) -> void {
 -- the editor. The terminal tab always ends in one; Enter runs the line in
 -- the shell (starting a new shell when the last one ended).
 
--- The hq slot the focused input line writes to: 0 the run, 2 the
--- terminal, -1 when no input line has focus.
+-- The hq slot the focused input line writes to: 0 the run, 2 to 5 the
+-- terminal on show, -1 when no input line has focus.
 task input_slot() -> int {
     -- an open picker owns typing, Enter and pastes; focus comes back after
     if bar_has_focus() { give back 0 - 1 }
@@ -4351,7 +5827,7 @@ task input_slot() -> int {
         -- the run ended or the panel went away: typing goes back to the editor
         ap[12] = 0
     } else if ap[12] == 4 {
-        if ap[30] == 1 and ap[32] == 2 { give back 2 }
+        if ap[30] == 1 and ap[32] == 2 and tm_open.length() > 0 { give back ap[73] }
         ap[12] = 0
     }
     give back 0 - 1
@@ -4365,8 +5841,12 @@ task editor_has_focus() -> bool {
     give back ap[1] >= 0 and ap[12] == 0 and not bar_has_focus() and not input_has_focus() and not search_has_focus()
 }
 
--- ap_w index of a slot's input line
-task input_at(slot: int) -> int { give back 5 + slot / 2 }
+-- ap_w index of a slot's input line: the run's, or the terminal on show
+-- (the others keep theirs in tm_typed)
+task input_at(slot: int) -> int {
+    if slot == 0 { give back 5 }
+    give back 6
+}
 
 task input_type(text: word) -> void {
     pilot at = input_at(input_slot())
@@ -4386,7 +5866,7 @@ task input_send() -> void {
     pilot line = ap_w[at]
     ap_w[at] = ""
     ap[34] = 1
-    if slot == 2 {
+    if slot >= 2 {
         term_send(line)
         give back
     }
@@ -4399,27 +5879,209 @@ task term_mark() -> word {
     give back "$ "
 }
 
+-- Starts a shell in the terminal on show, in the project folder
+-- (hangar.toml) when there is one, so freak commands work.
 task term_start() -> void {
-    ap[34] = 1
-    -- the project folder (hangar.toml) when there is one, so freak commands work
     pilot mut cwd = project_of(tree_root())
     if cwd == "" { cwd = tree_root() }
+    term_start_in(cwd)
+}
+
+task term_start_in(cwd: word) -> void {
+    ap[34] = 1
+    if not tm_has(ap[73]) { tm_open.push(ap[73]) }
     drop_input_paste(2)
-    pilot started = hq_term_start(cwd)
+    pilot started = hq_term_start(ap[73], cwd)
+}
+
+task tm_has(slot: int) -> bool {
+    for each i in 0..tm_open.length() {
+        if tm_open[i] == slot { give back true }
+    }
+    give back false
+}
+
+-- Shows another terminal: the typed line stays with the one it was typed in.
+task term_show(slot: int) -> void {
+    if slot == ap[73] { give back }
+    drop_input_paste(2)
+    tm_typed[ap[73]] = ap_w[6]
+    ap[73] = slot
+    ap_w[6] = tm_typed[slot]
+    tm_typed[slot] = ""
+    ap[47] = ap_hist.length()
+    ap[33] = 0
+    ap[34] = 1
+    sumi_redraw()
+}
+
+-- Opens a new terminal tab with a fresh shell in cwd ("" the project folder).
+task term_new(cwd: word) -> void {
+    pilot mut free = 0 - 1
+    for each s in 2..6 {
+        if free < 0 and not tm_has(s) { free = s }
+    }
+    if free < 0 {
+        status("Sortie keeps up to 4 terminals; close one first (Terminal > Kill Terminal).")
+        term_open()
+        give back
+    }
+    hq_term_clear(free)
+    term_show(free)
+    ap[30] = 1
+    ap[32] = 2
+    ap[12] = 4
+    if cwd == "" { term_start() } else { term_start_in(cwd) }
+    sumi_redraw()
+}
+
+-- Stops the terminal on show and closes its tab; the next one shows.
+task term_kill() -> void {
+    if tm_open.length() == 0 { give back }
+    pilot slot = ap[73]
+    if slot == tm_pair[0] or slot == tm_pair[1] { term_unsplit() }
+    hq_term_stop(slot)
+    hq_term_clear(slot)
+    pilot mut at = 0
+    pilot mut kept: List<int> = []
+    for each i in 0..tm_open.length() {
+        if tm_open[i] == slot { at = i } else { kept.push(tm_open[i]) }
+    }
+    tm_open.clear()
+    for each i in 0..kept.length() { tm_open.push(kept[i]) }
+    ap_w[6] = ""
+    if tm_open.length() == 0 {
+        if ap[12] == 4 { ap[12] = 0 }
+        sumi_redraw()
+        give back
+    }
+    if at >= tm_open.length() { at = tm_open.length() - 1 }
+    ap[73] = tm_open[at]
+    ap_w[6] = tm_typed[ap[73]]
+    tm_typed[ap[73]] = ""
+    ap[33] = 0
+    ap[34] = 1
+    sumi_redraw()
+}
+
+-- The next (step 1) or previous (-1) terminal tab.
+task term_step(step: int) -> void {
+    pilot n = tm_open.length()
+    if n < 2 { give back }
+    pilot mut at = 0
+    for each i in 0..n {
+        if tm_open[i] == ap[73] { at = i }
+    }
+    term_show(tm_open[(at + step + n) % n])
+}
+
+-- The split's other terminal when the one on show is half of a split,
+-- else -1.
+task term_partner() -> int {
+    if tm_pair[0] < 0 or not tm_has(tm_pair[0]) or not tm_has(tm_pair[1]) { give back 0 - 1 }
+    if ap[73] == tm_pair[0] { give back tm_pair[1] }
+    if ap[73] == tm_pair[1] { give back tm_pair[0] }
+    give back 0 - 1
+}
+
+-- Terminal > Split Terminal (Ctrl+Shift+5): a new shell beside the one on
+-- show; a second split replaces the first.
+task term_split() -> void {
+    if tm_open.length() == 0 {
+        term_new("")
+        give back
+    }
+    pilot left = ap[73]
+    pilot before = tm_open.length()
+    term_new("")
+    if tm_open.length() == before { give back }
+    tm_pair[0] = left
+    tm_pair[1] = ap[73]
+    sumi_redraw()
+}
+
+-- Terminal > Unsplit: the two terminals go back to plain tabs.
+task term_unsplit() -> void {
+    tm_pair[0] = 0 - 1
+    tm_pair[1] = 0 - 1
+    sumi_redraw()
+}
+
+-- Terminal tabs in the panel header between x and right: "1 bash" per
+-- shell, then + (new) and the kill button.
+task paint_term_tabs(x: int, y0: int, right: int) -> void {
+    tm_x.clear()
+    pilot mut tx = x
+    for each i in 0..tm_open.length() {
+        pilot slot = tm_open[i]
+        pilot mut name = "shell"
+        if hq_label_of(slot) != "" { name = tree_base(hq_label_of(slot)) }
+        if name.ends_with(".exe") { name = name.substring(0, name.length() - 4) }
+        pilot mut label = word_from_int(i + 1) + " " + name
+        if slot == tm_pair[1] and tm_has(tm_pair[0]) { label = label + "  |" }
+        pilot tw = sumi_text_width(label, 12, 0) + 16
+        if tx + tw + 60 > right { break }
+        pilot on = slot == ap[73]
+        if on { sumi_rect(tx, y0 + 6, tw, PANEL_HEAD - 10, 4, C_PICK, 255) }
+        pilot mut color = C_DIM
+        if on { color = C_TEXT }
+        if hq_term_live(slot) { sumi_rect(tx + 4, y0 + 15, 4, 4, 2, C_OK, 255) }
+        sumi_text_snapped(tx + 11, y0 + 19, label, 12, 0, color, 255)
+        tm_x.push(tx)
+        tm_x.push(tx + tw)
+        tm_x.push(slot)
+        tx = tx + tw + 4
+    }
+    -- + opens a terminal, the bin closes the one on show
+    sumi_text_snapped(tx + 6, y0 + 20, "+", 15, 0, C_TEXT, 255)
+    tm_x.push(tx)
+    tm_x.push(tx + 22)
+    tm_x.push(0 - 1)
+    if tm_open.length() > 0 {
+        pilot kx = tx + 28
+        ln(kx + 4, y0 + 10, kx + 12, y0 + 18, 18, C_DIM)
+        ln(kx + 12, y0 + 10, kx + 4, y0 + 18, 18, C_DIM)
+        tm_x.push(kx)
+        tm_x.push(kx + 18)
+        tm_x.push(0 - 2)
+    }
+    if hq_term_live(ap[73]) {
+        pilot info = secs(hq_elapsed(ap[73]))
+        sumi_text_snapped(right - sumi_text_width(info, 12, 0), y0 + 19, info, 12, 0, C_ACCENT, 255)
+    }
+}
+
+-- A click on the terminal tabs. Gives back true when it hit one.
+task press_term_tabs(x: int) -> bool {
+    pilot mut i = 0
+    repeat while i + 2 < tm_x.length() {
+        if x >= tm_x[i] and x < tm_x[i + 1] {
+            pilot slot = tm_x[i + 2]
+            if slot == 0 - 1 { term_new("") }
+            else if slot == 0 - 2 { term_kill() }
+            else {
+                term_show(slot)
+                ap[12] = 4
+            }
+            give back true
+        }
+        i += 3
+    }
+    give back false
 }
 
 task term_send(line: word) -> void {
     if line != "" and (ap_hist.length() == 0 or ap_hist[ap_hist.length() - 1] != line) { ap_hist.push(line) }
     ap[47] = ap_hist.length()
     if line == "clear" or line == "cls" {
-        hq_term_clear()
+        hq_term_clear(ap[73])
         give back
     }
-    if not hq_term_live() {
+    if not hq_term_live(ap[73]) {
         term_start()
         if line == "" { give back }
     }
-    pilot sent = hq_send_to(2, line, term_mark())
+    pilot sent = hq_send_to(ap[73], line, term_mark())
 }
 
 -- Shows the terminal tab with its input line focused; the shell starts the
@@ -4432,7 +6094,12 @@ task term_open() -> void {
     }
     ap[34] = 1
     ap[12] = 4
-    if not hq_term_live() and hq_term_line_count() == 0 { term_start() }
+    if tm_open.length() == 0 {
+        ap[73] = 2
+        hq_term_clear(2)
+    }
+    if tm_open.length() > 0 and not tm_has(ap[73]) { ap[73] = tm_open[0] }
+    if not hq_term_live(ap[73]) and hq_term_line_count(ap[73]) == 0 { term_start() }
     sumi_redraw()
 }
 
@@ -4472,8 +6139,8 @@ task input_key(key: int) -> bool {
     }
     if ctrl() and not shift() and (key == 4 or key == 26) {
         if ap_w[at] != "" { input_send() }
-        if slot == 2 {
-            hq_end_input_at(2)
+        if slot >= 2 {
+            hq_end_input_at(slot)
         } else {
             hq_end_input()
             ap[12] = 0
@@ -4484,19 +6151,24 @@ task input_key(key: int) -> bool {
         request_paste()
         give back true
     }
-    if slot == 2 and ctrl() and not shift() and key == 3 {
+    if slot >= 2 and ctrl() and not shift() and key == 3 {
         -- no selection here, so Ctrl+C stops the shell like a console would
         ap_w[6] = ""
-        hq_term_stop()
+        hq_term_stop(slot)
         ap[34] = 1
         give back true
     }
-    if slot == 2 and ctrl() and not shift() and key == 12 {
-        hq_term_clear()
+    if slot >= 2 and ctrl() and not shift() and key == 12 {
+        hq_term_clear(slot)
         ap[33] = 0
         give back true
     }
-    if slot == 2 and (key == K_UP or key == K_DOWN) {
+    -- Alt+Left/Right: the previous or next terminal
+    if slot >= 2 and alt() and (key == K_LEFT or key == K_RIGHT) {
+        if key == K_LEFT { term_step(0 - 1) } else { term_step(1) }
+        give back true
+    }
+    if slot >= 2 and (key == K_UP or key == K_DOWN) {
         if key == K_UP { term_history(0 - 1) } else { term_history(1) }
         ap[11] = now()
         give back true
@@ -4520,24 +6192,27 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
     pilot mut mark = C_DIM
     if focused { mark = C_ACCENT }
     pilot mut sign = ">"
-    if slot == 2 { sign = term_mark().trim() }
+    if slot >= 2 { sign = term_mark().trim() }
     sumi_text_snapped(x0 + 4, y + 14, sign, FS, MONO, mark, 255)
     pilot tx = x0 + 16
-    if ap_w[at] == "" {
+    -- the other half of a split keeps its typed line in tm_typed
+    pilot mut typed: word = ap_w[at]
+    if slot >= 2 and slot != ap[73] { typed = tm_typed[slot] }
+    if typed == "" {
         pilot mut hint = "Click here to type input for the program"
         if focused { hint = "Input for the program: Enter sends, Ctrl+D ends input, Esc goes back to the editor" }
-        if slot == 2 {
+        if slot >= 2 {
             hint = "Click here to type a command"
-            if focused and not hq_term_live() { hint = "Enter starts a new shell" }
+            if focused and not hq_term_live(slot) { hint = "Enter starts a new shell" }
             else if focused { hint = "Enter runs it; Up/Down history, Ctrl+C stops the shell, Ctrl+L clears, Esc back to the editor" }
         }
         sumi_text_snapped(tx, y + 14, hint, 12, 0, C_DIM, 255)
         if focused { sumi_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
         give back
     }
-    sumi_text_snapped(tx, y + 14, ap_w[at], FS, MONO, C_TEXT, 255)
+    sumi_text_snapped(tx, y + 14, typed, FS, MONO, C_TEXT, 255)
     if focused {
-        pilot cx = tx + sumi_text_width(ap_w[at], FS, MONO)
+        pilot cx = tx + sumi_text_width(typed, FS, MONO)
         sumi_rect(cx + 1, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255)
     }
 }
@@ -4606,6 +6281,8 @@ fixed pilot PL_BRANCH = 9
 -- file history: the file's commits; a pick opens that commit's diff
 fixed pilot PL_LOG = 10
 fixed pilot PL_FIX = 11
+-- a list of named things to pick (run configurations, tasks: ap[74])
+fixed pilot PL_PICK = 13
 fixed pilot PL_ROWS = 12
 fixed pilot PL_ROW_H = 26
 fixed pilot C_FOUND = 0x5C4A18
@@ -4668,6 +6345,11 @@ task pl_refresh() -> void {
         pl_symbols()
     } else if ap[35] == PL_FIX {
         for each i in 0..fx_count() { pl_items.push(i) }
+    } else if ap[35] == PL_PICK {
+        pilot q = pl_text().trim()
+        for each i in 0..pk_label.length() {
+            if q == "" or scout_score(q, pk_label[i]) >= 0 { pl_items.push(i) }
+        }
     } else if ap[35] == PL_LOG {
         pilot q = pl_text().trim()
         for each i in 0..git_log_rows() {
@@ -5129,7 +6811,8 @@ task auto_save_tick() -> void {
 -- Each folder remembers its open files, caret lines and active tab in
 -- session.txt next to recent.txt; opening the folder again brings them
 -- back. Blocks: "folder<TAB>path", then "tab<TAB>line<TAB>col<TAB>path"
--- lines and "active<TAB>n". The newest folder comes first; 20 are kept.
+-- lines, "active<TAB>n" and "run<TAB>name" (the picked run
+-- configuration). The newest folder comes first; 20 are kept.
 
 fixed pilot SESSION_FOLDERS = 20
 
@@ -5160,7 +6843,7 @@ task session_shape() -> word {
         pilot p: word = tb_path[i]
         if p != "" { out = out + "\n" + p }
     }
-    give back out + "\n" + word_from_int(ap[1])
+    give back out + "\n" + word_from_int(ap[1]) + "\n" + ap_w[20]
 }
 
 task save_session() -> void {
@@ -5181,6 +6864,8 @@ task save_session() -> void {
         }
     }
     block.push("active\t" + word_from_int(active))
+    -- the run configuration F5 runs (Run > Select Run Configuration)
+    if ap_w[20] != "" { block.push("run\t" + ap_w[20]) }
     -- keep the other folders' blocks, newest first
     pilot old = session_lines()
     pilot mut folders = 1
@@ -5214,9 +6899,12 @@ task restore_session(root: word) -> void {
     pilot mut mine = false
     pilot mut opened: List<int> = []
     pilot mut active = 0 - 1
+    -- another folder's pick doesn't carry over
+    ap_w[20] = ""
     for each i in 0..lines.length() {
         pilot l: word = lines[i]
         if l.starts_with("folder\t") { mine = same_path(l.substring(7, l.length() - 7), root) }
+        else if mine and l.starts_with("run\t") { ap_w[20] = l.substring(4, l.length() - 4) }
         else if mine and l.starts_with("tab\t") {
             pilot f = l.split("\t")
             if f.length() >= 4 {
@@ -5258,7 +6946,10 @@ task open_target(target: word) -> bool {
     ap[3] = 0
     ap[16] = 1
     remember_folder(root)
-    if kind == 1 { pilot opened = sortie_open_file(path) }
+    if kind == 1 {
+        ap_w[20] = ""
+        pilot opened = sortie_open_file(path)
+    }
     else { restore_session(root) }
     sumi_redraw()
     give back true
@@ -5291,6 +6982,17 @@ task pl_accept() -> void {
             pilot fix = pl_items[ap[36]]
             pl_close()
             apply_fix(fix)
+        } else { pl_close() }
+    } else if mode == PL_PICK {
+        if ap[36] < pl_items.length() {
+            pilot key: word = pk_key[pl_items[ap[36]]]
+            pilot label: word = pk_label[pl_items[ap[36]]]
+            pl_close()
+            if key == "+edit" { edit_plan() }
+            else if ap[74] == PICK_RUN {
+                ap_w[20] = key
+                status("F5 runs " + label)
+            } else if ap[74] == PICK_TASK { run_task(key) }
         } else { pl_close() }
     } else if mode == PL_LOG {
         if ap[36] < pl_items.length() {
@@ -5498,6 +7200,8 @@ task paint_palette() -> void {
     if mode == PL_SYMBOL and ap[1] < 0 { hint = "Open a file first; Ctrl+T looks in the whole folder." }
     if mode == PL_WSYMBOL and rows == 0 { hint = "No definitions in the folder match." }
     if mode == PL_LOG and rows == 0 { hint = "No commit matches." }
+    if mode == PL_PICK and rows == 0 { hint = "Nothing matches." }
+    if mode == PL_PICK and ap[74] == PICK_TASK and pk_key.length() == 1 { hint = "No tasks yet: add [task.NAME] tables with a command to sortie.toml." }
     if mode == PL_BRANCH {
         pilot typed = pl_text().trim()
         if typed != "" and branch_name_new(typed) {
@@ -5524,6 +7228,8 @@ task paint_palette() -> void {
     if mode == PL_LOG { prompt = "History of " + tree_base(lh[1]) + ": pick a commit to see its change" }
     if mode == PL_FIX { prompt = "Quick fix: " + problem_msg_at(qf[1]) }
     if mode == PL_BRANCH { prompt = "Switch to branch (on " + git_branch() + "), or type a new name" }
+    if mode == PL_PICK and ap[74] == PICK_RUN { prompt = "Pick what F5 runs (now: " + run_label() + ")" }
+    if mode == PL_PICK and ap[74] == PICK_TASK { prompt = "Run a task" }
     if mode == PL_NAME { prompt = name_prompt() }
     pilot mut shown = pl_text()
     pilot mut color = C_TEXT
@@ -5553,6 +7259,10 @@ task paint_palette() -> void {
         } else if mode == PL_FIX {
             name = fx_label_of(pl_items[i])
             where_at = ""
+        } else if mode == PL_PICK {
+            name = pk_label[pl_items[i]]
+            where_at = pk_note[pl_items[i]]
+            if ap[74] == PICK_RUN and pk_key[pl_items[i]] == ap_w[20] { name = name + "  *" }
         } else if mode == PL_LOG {
             pilot t = git_log_row_text(pl_items[i])
             name = t
@@ -6578,6 +8288,8 @@ task update_completion() -> void {
     ap[38] = 0
     -- completion inserts at one caret: none while there are more
     if sh_caret_count() > 1 { give back }
+    -- FREAK names are no help in Markdown, TOML or any other file
+    if not tab_is_freak() { give back }
     pilot p = typed_prefix()
     if p.length() < 2 and not p.contains("::") { give back }
     pilot hits = radar_complete(p, CP_ROWS)
@@ -6915,7 +8627,7 @@ task paint_hover() -> void {
     if now() - ap[40] < HOVER_MS { give back }
     pilot mx = ap[20]
     pilot my = ap[21]
-    if mx < text_x() or my < ed_y() or my >= ed_y() + ed_h() or mx >= ed_x() + ed_w() - 14 { give back }
+    if mx < text_x() or my < ed_y() or my >= ed_y() + ed_h() or mx >= ed_x() + pane_w() - 14 { give back }
     pilot p = pos_at(mx, my)
     pilot line = sh_line(p[0])
     -- only when the mouse is over text, not past the line's end
@@ -7001,6 +8713,8 @@ fixed pilot NAME_SAVE_AS = 4
 fixed pilot NAME_OPEN_FILE = 5
 fixed pilot NAME_BRANCH = 6
 fixed pilot NAME_SYMBOL = 7
+fixed pilot NAME_HANGAR_ADD = 8
+fixed pilot NAME_HANGAR_SEARCH = 9
 -- the command bar's yes/no box (ap[59]): what Enter does
 fixed pilot ASK_TRASH = 1
 fixed pilot ASK_DELETE = 2
@@ -7008,6 +8722,7 @@ fixed pilot ASK_OVERWRITE = 3
 fixed pilot ASK_REPLACE_FILES = 4
 fixed pilot ASK_DISCARD = 5
 fixed pilot ASK_COMMIT_ALL = 6
+fixed pilot ASK_HANGAR_REMOVE = 7
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -7024,6 +8739,12 @@ task menu_title(m: int) -> word {
 
 task folder_open() -> bool { give back tree_root() != "" }
 
+-- What F5 runs: "default" or the picked run configuration's name.
+task run_label() -> word {
+    if ap_w[20] == "" { give back "default" }
+    give back ap_w[20]
+}
+
 task reveal_label() -> word {
     if hq_windows() { give back "Reveal in File Explorer" }
     give back "Open Containing Folder"
@@ -7037,16 +8758,16 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "md_preview|Markdown Preview to the Side|Ctrl+K V", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
     }
     if m == 5 {
-        give back ["run|Run|F5", "stop|Stop|Shift+F5", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T"]
+        give back ["run|Run (" + run_label() + ")|F5", "stop|Stop|Shift+F5", "-", "pick_run|Select Run Configuration...|", "edit_runs|Edit Run Configurations|", "-", "run_task|Run Task...|", "-", "build|Build|Ctrl+Shift+B", "test|Test|Ctrl+Shift+T", "test_file|Run This Test File|", "testing|Show Testing|"]
     }
     if m == 6 {
-        give back ["terminal|New Terminal|Ctrl+Shift+J", "stop_terminal|Stop Terminal|"]
+        give back ["terminal|Show Terminal|Ctrl+Shift+J", "new_terminal|New Terminal|", "-", "next_terminal|Next Terminal|Alt+Right", "prev_terminal|Previous Terminal|Alt+Left", "-", "stop_terminal|Stop Shell|Ctrl+C", "kill_terminal|Kill Terminal|", "-", "split_terminal|Split Terminal|Ctrl+Shift+5", "unsplit_terminal|Unsplit Terminal|"]
     }
     if m == 7 {
         give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "git_stop|Stop Git Command|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_diff|Open Changes|", "git_blame|Toggle Line Blame|", "git_history|File History...|", "git_log|Show Log|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "next_conflict|Next Conflict|"]
@@ -7066,7 +8787,7 @@ task menu_items(m: int) -> List<word> {
 -- Greyed-out items do nothing.
 task menu_enabled(act: word) -> bool {
     pilot has_tab = ap[1] >= 0
-    if diff_read_only(act) { give back false }
+    if diff_read_only(act) or image_read_only(act) { give back false }
     if act == "save" or act == "save_as" or act == "close_editor" or act == "undo" or act == "redo" or act == "cut" or act == "copy" or act == "paste" or act == "find" or act == "replace" or act == "select_all" or act == "dup_line" or act == "caret_above" or act == "caret_below" or act == "next_match" or act == "all_matches" or act == "fold" or act == "fold_all" or act == "unfold_all" or act == "toggle_comment" or act == "move_up" or act == "move_down" or act == "copy_down" or act == "delete_line" or act == "goto_line" or act == "goto_def" or act == "rename_symbol" or act == "quick_fix" or act == "signature_help" or act == "next_conflict" or act == "next_change" or act == "prev_change" or act == "peek_change" { give back has_tab }
     if act == "find_next" { give back has_tab and ap_w[4] != "" }
     if act == "git_stop" { give back git_running() }
@@ -7074,11 +8795,18 @@ task menu_enabled(act: word) -> bool {
     if act == "git_log" { give back git_ready() }
     if act == "git_stage_file" or act == "git_unstage_file" or act == "git_diff" or act == "git_blame" or act == "git_history" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
     if act == "scm" { give back folder_open() }
+    if act == "md_preview" { give back tab_is_markdown() }
+    if act == "pick_run" or act == "edit_runs" or act == "run_task" or act == "testing" or act == "hangar" { give back folder_open() }
+    if act == "test_file" { give back test_main_line() >= 0 }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
     if act == "stop" { give back hq_busy(0) }
-    if act == "stop_terminal" { give back hq_term_live() }
+    if act == "stop_terminal" { give back hq_term_live(ap[73]) and tm_has(ap[73]) }
+    if act == "kill_terminal" { give back tm_open.length() > 0 }
+    if act == "split_terminal" { give back tm_open.length() < 4 }
+    if act == "unsplit_terminal" { give back tm_pair[0] >= 0 }
+    if act == "next_terminal" or act == "prev_terminal" { give back tm_open.length() > 1 }
     give back true
 }
 
@@ -7379,7 +9107,7 @@ task right_press(x: int, y: int) -> void {
     if y < MB_H or y >= ap[25] - STATUS_H or x < ACT_W { give back }
     if ap[16] == 1 and x < ed_x() {
         -- the Search view has no file menu: its rows are hits, not tree rows
-        if not folder_open() or ap[63] == 1 or ap[63] == 2 { give back }
+        if not folder_open() or ap[63] != 0 { give back }
         ap[12] = 1
         pilot row = (y - TREE_Y + ap[3]) / ROW_H
         if y >= TREE_Y and row >= 0 and row < tree_count() {
@@ -7391,7 +9119,7 @@ task right_press(x: int, y: int) -> void {
             ap[54] = 0 - 1
             ap[56] = CTX_ROOT
         }
-    } else if x >= ed_x() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 {
+    } else if x >= ed_x() and x < ed_x() + pane_w() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 and not tab_is_image() {
         -- (over the diff view there is no editor menu: the file is hidden)
         ap[56] = CTX_EDITOR
         ap[12] = 0
@@ -7840,6 +9568,10 @@ task do_action(act: word) -> void {
         status("The diff view is read-only; close it (Esc) to edit the file.")
         give back
     }
+    if image_read_only(act) {
+        status("Images open read-only in Sortie.")
+        give back
+    }
     if act.starts_with("recent:") {
         pilot i = act.substring(7, act.length() - 7).to_int()
         if i >= 0 and i < recent.length() { pilot opened = open_target(recent[i]) }
@@ -7948,7 +9680,13 @@ task do_action(act: word) -> void {
         ap[32] = 0
     }
     else if act == "terminal" { term_open() }
-    else if act == "stop_terminal" { hq_term_stop() }
+    else if act == "stop_terminal" { hq_term_stop(ap[73]) }
+    else if act == "new_terminal" { term_new("") }
+    else if act == "kill_terminal" { term_kill() }
+    else if act == "split_terminal" { term_split() }
+    else if act == "unsplit_terminal" { term_unsplit() }
+    else if act == "next_terminal" { term_step(1) }
+    else if act == "prev_terminal" { term_step(0 - 1) }
     else if act == "goto_file" { pl_open(PL_FILES) }
     else if act == "goto_symbol" { pl_open(PL_SYMBOL) }
     else if act == "goto_wsymbol" { pl_open(PL_WSYMBOL) }
@@ -8013,6 +9751,23 @@ task do_action(act: word) -> void {
     else if act == "stop" { hq_stop(0) }
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
+    else if act == "testing" { open_tests() }
+    else if act == "md_preview" { toggle_preview() }
+    else if act == "hangar" { open_hangar() }
+    else if act == "hg_add" { if hg_dir[0] != "" { name_box(NAME_HANGAR_ADD, hg_dir[0], "") } }
+    else if act == "hg_search" { if hg_dir[0] != "" { name_box(NAME_HANGAR_SEARCH, hg_dir[0], "") } }
+    else if act == "hg_install" { hangar_simple("install") }
+    else if act == "hg_update" { hangar_simple("update") }
+    else if act == "hg_outdated" { hangar_simple("outdated") }
+    else if act == "hg_tree" { hangar_simple("tree") }
+    else if act == "hg_manifest" { if hg_dir[0] != "" { pilot opened = sortie_open_file(tree_join(hg_dir[0], "hangar.toml")) } }
+    else if act == "test_all" { test_run_all() }
+    else if act == "test_file" { if test_main_line() >= 0 { test_run_one(tg[3]) } }
+    else if act == "tests_refresh" { tests_load(true) }
+    else if act.starts_with("test_one:") { test_run_one(act.substring(9, act.length() - 9).to_int()) }
+    else if act == "pick_run" { open_pick(PICK_RUN) }
+    else if act == "edit_runs" { edit_plan() }
+    else if act == "run_task" { open_pick(PICK_TASK) }
     else if act == "quick_start" { open_quick_start() }
     else if act == "about" { status("Sortie " + sortie_version() + " Developer Preview: the FREAK IDE, written in FREAK. freak: " + hq_find_freak()) }
     else if act == "fcut" or act == "fcopy" {
@@ -8051,11 +9806,11 @@ task do_action(act: word) -> void {
         if not deck_reveal(canon(p), is_dir) { status("Couldn't find a file manager to open.") }
     }
     else if act == "open_term" {
-        term_open()
+        -- a new terminal in that folder, like VS Code's Open in Terminal
         pilot mut dir = picked_path()
         if dir == "" { dir = tree_root() }
         if tree_kind_of(dir) == 1 { dir = dir_of(dir) }
-        pilot started = hq_term_start(canon(dir))
+        term_new(canon(dir))
     }
     else if act == "refresh" { after_files_changed("") }
     else if act == "rename" { rename_path(picked_path()) }
@@ -8183,6 +9938,8 @@ task name_prompt() -> word {
     if k == NAME_OPEN_FILE { give back "Full path of the file to open" }
     if k == NAME_BRANCH { give back "New branch name" }
     if k == NAME_SYMBOL { give back "New name for " + rn_w[0] }
+    if k == NAME_HANGAR_ADD { give back "Package to add, and a version if you like (kagami ^0.1.0)" }
+    if k == NAME_HANGAR_SEARCH { give back "Search hangar.freaklang.dev for" }
     give back "File name"
 }
 
@@ -8190,6 +9947,8 @@ task name_hint() -> word {
     pilot k = ap[59]
     pilot mut where_at = rel_path(ap_w[7])
     if same_path(ap_w[7], tree_root()) { where_at = tree_root_name() }
+    if k == NAME_HANGAR_ADD { give back "Enter runs freak hangar add in " + tree_base(hg_dir[0]) + "; a path or git URL works too (name --path dir)." }
+    if k == NAME_HANGAR_SEARCH { give back "Enter runs freak hangar search; results show in the output panel." }
     if k == NAME_SAVE_AS { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_OPEN_FILE { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_SYMBOL {
@@ -8214,6 +9973,16 @@ task name_hint() -> word {
 task name_accept() -> void {
     pilot kind = ap[59]
     pilot text = pl_text()
+    if kind == NAME_HANGAR_ADD or kind == NAME_HANGAR_SEARCH {
+        pilot words = fp_split_args(text)
+        if words.length() == 0 { give back }
+        pl_close()
+        pilot mut args: List<word> = ["hangar", "add"]
+        if kind == NAME_HANGAR_SEARCH { args[1] = "search" }
+        for each i in 0..words.length() { args.push(words[i]) }
+        hangar_job(args)
+        give back
+    }
     if kind == NAME_SYMBOL {
         rename_symbol_apply(text.trim())
         give back
@@ -8289,6 +10058,11 @@ task ask_accept() -> void {
     pilot kind = ap[59]
     pilot target = ap_w[7]
     pl_close()
+    if kind == ASK_HANGAR_REMOVE {
+        pilot mut args: List<word> = ["hangar", "remove", target]
+        hangar_job(args)
+        give back
+    }
     if kind == ASK_TRASH {
         -- one helper at a time: a picker still open isn't a missing trash
         if deck_busy() {
@@ -8400,8 +10174,12 @@ task file_key(key: int) -> bool {
         ap[55] = 0
         if fresh {
             ap[13] = 0
+            -- a second key pressed without Ctrl (Ctrl+K S, Ctrl+K V) would
+            -- type its letter too
+            if not ctrl() or alt() { key_eat[0] = 1 }
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
+            else if key == 22 { do_action("md_preview") }
             else if key == 6 { do_action("close_folder") }
             else if (key == 12 or key == 27 or key == 10) and editor_has_focus() {
                 -- folding: Ctrl+K Ctrl+L at the caret, Ctrl+K Ctrl+0 all,
@@ -8417,7 +10195,7 @@ task file_key(key: int) -> bool {
                     if key == 3 { comment_lines(1) } else { comment_lines(2) }
                 }
             }
-            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C, Ctrl+K Ctrl+U or Ctrl+K Ctrl+L).") }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K V, Ctrl+K Ctrl+C, Ctrl+K Ctrl+U or Ctrl+K Ctrl+L).") }
             give back true
         }
     }
@@ -8492,10 +10270,17 @@ task sortie_frame(p: Cockpit) -> bool {
     git_tick()
     blame_tick()
     if deck_poll() { deck_done() }
+    tests_take()
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
         refresh_tree()
         refresh_files()
+        tests_job_ended()
+        if hq_kind_of(0) == 8 {
+            -- add/remove/update changed hangar.toml (and the lock)
+            hangar_load(true)
+            tests_load(true)
+        }
     }
     if hq_busy(0) { ap[37] = 1 } else { ap[37] = 0 }
     -- a check cut short by a newer one runs again
@@ -8532,7 +10317,12 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_menu()
     sumi_ink_cockpit(false)
     pilot t2 = time::monotonic_ns()
-    sumi_over()
+    if iv_showing() {
+        pilot pic = iv_pic[0]
+        sumi_over_picture(iv[6], iv[7], iv[8], iv[9], pic.px, iv[10], iv[11], iv[12], iv[13], iv[3], true)
+    } else {
+        sumi_over()
+    }
     if ap[23] == 1 and sumi_plan_rows() > 0 {
         pilot t3 = time::monotonic_ns()
         pilot a = (t1 - t0) / 1000
@@ -8562,7 +10352,7 @@ task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
 task sortie_end() -> void {
     hq_stop(0)
     hq_stop(1)
-    hq_term_stop()
+    for each s in 2..6 { hq_term_stop(s) }
     -- drops queued git jobs and stops the running one
     git_open("", "")
     lv_cleanup()

@@ -169,9 +169,63 @@ task sumi_ink_cockpit(with_clear: bool) -> void {
 -- ui::move_pixels, and the changed rows are painted band by band. Nothing
 -- changed: nothing is painted.
 task sumi_over() -> void {
+    pilot none = ByteBuffer::new()
+    sumi_over_picture(0, 0, 0, 0, none, 0, 0, 0, 0, 0, false)
+    none.release()
+}
+
+-- The picture of the last frame shown with sumi_over_picture: [shown (1),
+-- x, y, w, h, generation, clip x, clip y, clip w, clip h].
+pilot mut cs_pic: List<int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+task cs_rows_meet(a0: int, a1: int, b0: int, b1: int) -> bool { give back a0 < b1 and b0 < a1 }
+
+-- sumi_over with a picture on top: w x h RGBA pixels (alpha is ignored:
+-- blend before) at x, y, cut to the clip rectangle. Sumi has no image
+-- op, so the picture is laid over the painted frame, and nothing sumi
+-- draws can cover it: leave it out (show = false) while a menu or popup
+-- would overlap it. Bump `generation` whenever the pixels change; the
+-- picture is drawn again only then, when it moved, or when sumi painted
+-- rows under it. When it goes away or shrinks, the whole frame is painted
+-- again so no stale pixels stay.
+task sumi_over_picture(x: int, y: int, w: int, h: int, rgba: ByteBuffer, clip_x: int, clip_y: int, clip_w: int, clip_h: int, generation: int, show: bool) -> void {
+    pilot had = cs_pic[0] == 1
+    pilot same = cs_pic[1] == x and cs_pic[2] == y and cs_pic[3] == w and cs_pic[4] == h and cs_pic[5] == generation and cs_pic[6] == clip_x and cs_pic[7] == clip_y and cs_pic[8] == clip_w and cs_pic[9] == clip_h
+    pilot mut fresh = show and not (had and same)
+    if had and (not show or not same) { cs_state[4] = 1 }
+    cs_pic[0] = 0
+    if show { cs_pic[0] = 1 }
+    cs_pic[1] = x
+    cs_pic[2] = y
+    cs_pic[3] = w
+    cs_pic[4] = h
+    cs_pic[5] = generation
+    cs_pic[6] = clip_x
+    cs_pic[7] = clip_y
+    cs_pic[8] = clip_w
+    cs_pic[9] = clip_h
     pilot window = cs_state[0]
-    pilot w = ui::get_width(window)
+    pilot win_w = ui::get_width(window)
     sumi_plan(cs_state[4] == 1 or cs_state[5] == 1)
+    -- sumi paints whole rows: the picture goes on again over any it touched
+    if show and not fresh {
+        if sumi_plan_move() and cs_rows_meet(y, y + h, sumi_plan_y(), sumi_plan_y() + sumi_plan_h()) { fresh = true }
+        for each i in 0..sumi_plan_spans() {
+            if cs_rows_meet(y, y + h, sumi_plan_start(i), sumi_plan_end(i)) { fresh = true }
+        }
+    }
+    sumi_over_painted(win_w, fresh)
+    if fresh {
+        ui::set_clip(window, clip_x, clip_y, clip_w, clip_h)
+        ui::draw_pixels(window, x, y, w, h, rgba)
+        ui::reset_clip(window)
+    }
+    ui::end_frame(window)
+}
+
+-- The planned bands, painted (ui::end_frame is left to the caller).
+task sumi_over_painted(w: int, picture: bool) -> void {
+    pilot window = cs_state[0]
     if process::env("SUMI_PLAN_DEBUG") == "1" {
         pilot pm = sumi_plan_move()
         pilot pd = sumi_plan_dy()
@@ -184,10 +238,9 @@ task sumi_over() -> void {
         }
     }
     cs_state[4] = 0
-    if not sumi_plan_move() and sumi_plan_spans() == 0 {
+    if not sumi_plan_move() and sumi_plan_spans() == 0 and not picture {
         cs_state[2] = cs_state[2] + 1
         ui::begin_frame(window)
-        ui::end_frame(window)
         if cs_input[1] > 0 { time::sleep(cs_input[1]) }
         give back
     }
@@ -217,7 +270,6 @@ task sumi_over() -> void {
         }
     }
     band.release()
-    ui::end_frame(window)
     cs_state[1] = cs_state[1] + 1
 }
 

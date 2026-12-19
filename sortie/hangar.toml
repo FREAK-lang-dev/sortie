@@ -23,6 +23,8 @@ live = "src/live.fk"
 fixes = "src/fixes.fk"
 diff = "src/diff.fk"
 git = "src/git.fk"
+flight = "src/flight.fk"
+md = "src/md.fk"
 app = "src/app.fk"
 
 [exports]
@@ -60,6 +62,7 @@ iro_brackets = "iro::iro_brackets"
 [dependencies]
 cockpit = "^0.4.0"
 sumi = "^0.1.0"
+kagami = "^0.2.0"
 cockpit-sumi = { path = "../cockpit-sumi" }
 
 [tests]
@@ -77,3 +80,5 @@ live = "tests/live_test.fk"
 fixes = "tests/fixes_test.fk"
 diff = "tests/diff_test.fk"
 git = "tests/git_test.fk"
+flight = "tests/flight_test.fk"
+md = "tests/md_test.fk"

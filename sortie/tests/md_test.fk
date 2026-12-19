@@ -1,0 +1,125 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has}
+
+fixed pilot HEADING = 1
+fixed pilot PARA = 2
+fixed pilot CODE = 3
+fixed pilot BULLET = 4
+fixed pilot NUMBER = 5
+fixed pilot QUOTE = 6
+fixed pilot RULE = 7
+fixed pilot TABLE = 8
+fixed pilot BLANK = 9
+
+-- headings, paragraphs joined over lines, blank separators
+task t1() -> void {
+    md_parse("# Sortie ##\n\nFirst line\nsecond line\n\n\n## Two\nSetext\n---\n#not a heading\n####### seven")
+    test_assert_int("blocks", 7, md_count())
+    test_assert_int("h1", HEADING, md_kind(0))
+    test_assert_int("h1 level", 1, md_level(0))
+    test_assert_word("closing #s dropped", "Sortie", md_text(0))
+    test_assert_int("one blank for two", BLANK, md_kind(1))
+    test_assert_int("para", PARA, md_kind(2))
+    test_assert_word("lines joined", "First line second line", md_text(2))
+    test_assert_int("para line", 2, md_line(2))
+    test_assert_int("blank", BLANK, md_kind(3))
+    test_assert_int("h2", 2, md_level(4))
+    test_assert_int("setext heading", HEADING, md_kind(5))
+    test_assert_word("setext text", "Setext", md_text(5))
+    test_assert_int("setext level", 2, md_level(5))
+    test_assert_int("#word is text", PARA, md_kind(6))
+    test_assert_word("joined with the next", "#not a heading ####### seven", md_text(6))
+}
+
+-- fenced and indented code keep their lines; the fence marks first/last
+task t2() -> void {
+    md_parse("Text\n```freak\ntask main() \{\n\tsay \"hi\"\n\}\n```\n\n    indented\n    more\n~~~\none\n~~~")
+    test_assert_int("para", PARA, md_kind(0))
+    test_assert_int("code", CODE, md_kind(1))
+    test_assert_word("first code line", "task main() \{", md_text(1))
+    test_assert_int("first of the fence", 1, md_level(1))
+    test_assert_word("tab to spaces", "    say \"hi\"", md_text(2))
+    test_assert_int("middle", 0, md_level(2))
+    test_assert_int("last of the fence", 2, md_level(3))
+    test_assert_int("blank", BLANK, md_kind(4))
+    test_assert_word("indented code", "indented", md_text(5))
+    test_assert_int("indented code is its own box", 3, md_level(5))
+    test_assert_word("indented more", "more", md_text(6))
+    test_assert_int("a one-line fence is first and last", 3, md_level(7))
+    test_assert_int("count", 8, md_count())
+}
+
+-- lists, quotes, rules, tables
+task t3() -> void {
+    md_parse("- one\n  * nested\n+ [ ] box\n1. first\n12) twelfth\n> quoted\n***\n| a | b |\n|---|:-:|\n| 1 | 2 |\n-\n3.x")
+    test_assert_int("bullet", BULLET, md_kind(0))
+    test_assert_word("bullet text", "one", md_text(0))
+    test_assert_int("nested depth", 1, md_level(1))
+    test_assert_word("box kept", "[ ] box", md_text(2))
+    test_assert_int("number", NUMBER, md_kind(3))
+    test_assert_word("number text", "first", md_text(3))
+    test_assert_word("its number", "1", md_num(3))
+    test_assert_word("paren number", "12", md_num(4))
+    test_assert_int("quote", QUOTE, md_kind(5))
+    test_assert_word("quote text", "quoted", md_text(5))
+    test_assert_int("rule", RULE, md_kind(6))
+    test_assert_int("table row", TABLE, md_kind(7))
+    test_assert_word("cells", "a\tb", md_text(7))
+    test_assert_int("header row", 1, md_level(7))
+    test_assert_word("body row (the rule row is dropped)", "1\t2", md_text(8))
+    test_assert_int("body level", 0, md_level(8))
+    test_assert_int("a lone dash is text", PARA, md_kind(9))
+    test_assert_word("3.x is text too", "- 3.x", md_text(9))
+}
+
+-- an unclosed fence runs to the end
+task t4() -> void {
+    md_parse("```\na\nb")
+    test_assert_int("two code lines", 2, md_count())
+    test_assert_int("first", 1, md_level(0))
+    test_assert_int("last", 2, md_level(1))
+    md_parse("")
+    test_assert_int("empty", 0, md_count())
+}
+
+-- inline runs: bold, italic, code, links, strike, escapes
+task t5() -> void {
+    md_inline("plain **bold *both* bold** and `x * y` then _it_ snake_case_name")
+    test_assert_word("plain", "plain ", md_run_text(0))
+    test_assert_int("plain style", 0, md_run_style(0))
+    test_assert_word("bold", "bold ", md_run_text(1))
+    test_assert_int("bold style", 1, md_run_style(1))
+    test_assert_word("both", "both", md_run_text(2))
+    test_assert_int("both style", 3, md_run_style(2))
+    test_assert_word("bold again", " bold", md_run_text(3))
+    test_assert_word("code", "x * y", md_run_text(5))
+    test_assert_int("code style", 4, md_run_style(5))
+    test_assert_word("underscore italic", "it", md_run_text(7))
+    test_assert_int("italic", 2, md_run_style(7))
+    test_assert_word("snake_case stays", " snake_case_name", md_run_text(8))
+    test_assert_int("runs", 9, md_runs())
+    md_inline("see [the **docs**](https://freaklang.dev) or <https://x.y> ~~old~~ \\*lit\\* ![logo](a.png) 2 * 3")
+    test_assert_word("before", "see ", md_run_text(0))
+    test_assert_word("link", "the ", md_run_text(1))
+    test_assert("link style", md_has(md_run_style(1), 8))
+    test_assert_word("link url", "https://freaklang.dev", md_run_url(1))
+    test_assert_word("bold in link", "docs", md_run_text(2))
+    test_assert("bold link", md_has(md_run_style(2), 8) and md_has(md_run_style(2), 1))
+    test_assert_word("autolink", "https://x.y", md_run_text(4))
+    test_assert_word("strike", "old", md_run_text(6))
+    test_assert_int("strike style", 16, md_run_style(6))
+    test_assert_word("escaped stars", " *lit* ", md_run_text(7))
+    test_assert_word("image", "[image: logo]", md_run_text(8))
+    test_assert_word("lone star", " 2 * 3", md_run_text(9))
+    md_inline("``a ` b`` unclosed `tick")
+    test_assert_word("double ticks", "a ` b", md_run_text(0))
+    test_assert_word("unclosed tick stays", " unclosed `tick", md_run_text(1))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+}

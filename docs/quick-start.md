@@ -81,6 +81,33 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Alt+F5 / Shift+Alt+F5 next / previous change | same; click a gutter bar to peek, stage or revert that change |
 | Git: Open Changes, file history, blame | Git menu: Open Changes (diff side by side or inline), File History, Git Log, Toggle Line Blame |
 | Settings (Ctrl+,) and Keyboard Shortcuts | File > Settings and Keys: settings.txt with auto save and `key ctrl+shift+p = goto_file` lines |
+| launchSettings.json / run configurations | `sortie.toml` `[run.NAME]` tables; Run > Select Run Configuration... |
+| Tasks (tasks.json) | `sortie.toml` `[task.NAME]` tables; Run > Run Task... |
+| Test Explorer | Testing view (flask icon): Run All, run one test, a gutter arrow on `main()` |
+| NuGet package manager | Hangar view (crate icon): add, update, remove, search |
+| Several terminals, Ctrl+Shift+5 split | + in the terminal tabs, Alt+Left / Alt+Right switch; Ctrl+Shift+5 splits |
+| Markdown preview (Ctrl+K V) | same, or Ctrl+Shift+V |
+
+## Run configurations and tasks
+
+Put a `sortie.toml` next to `hangar.toml` (Run > Edit Run Configurations
+writes an example):
+
+```toml
+[run.demo]
+args = ["--level", "3"]          # the program's arguments
+env = { LOG = "debug" }          # extra environment variables
+cwd = "data"                     # working folder, relative to this file
+flags = ["--c"]                  # extra `freak run` flags
+# file = "src/tool.fk"           # another entry file
+
+[task.outdated]
+command = "freak hangar outdated"  # any shell command
+cwd = "."
+```
+
+Run > Select Run Configuration... picks what F5 runs; Run > Run Task...
+starts a task in the output panel.
 
 ## FREAK for C# developers
 

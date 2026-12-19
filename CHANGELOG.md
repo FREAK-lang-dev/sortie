@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+Run and tasks
+- Run configurations in a `sortie.toml` next to `hangar.toml`: each
+  `[run.NAME]` table sets the file to run, program `args`, `env`, the
+  working folder (`cwd`) and extra `freak run` flags. Run > Select Run
+  Configuration... picks the one F5 runs (the folder remembers it), Run >
+  Edit Run Configurations opens the file with an example.
+- Tasks: `[task.NAME]` tables run a shell command (`command`, `cwd`, `env`)
+  from Run > Run Task... into the output panel. Lines sortie.toml can't use
+  show in Problems with their line number.
+
+Testing
+- Testing view (the flask icon, or Run > Show Testing): every test of
+  hangar.toml with its last result, live while `freak test` runs, and a red
+  count of failures on the icon. Run All, Stop, or run one test from its
+  row.
+- A run arrow in the gutter on a test file's `main()` runs that test and
+  turns green or red with the result.
+
+Hangar
+- Hangar view (the crate icon): the project's dependencies with their
+  versions; Add Package, Search, Install, Update (all or one), Outdated,
+  Tree and Remove (asks first). The list follows hangar.toml.
+
+Terminals
+- Up to four terminals, each in its own tab with its own shell: + opens
+  another, the X kills one, Alt+Left / Alt+Right switches. Terminal > New
+  Terminal, Next / Previous Terminal and Kill Terminal.
+- Split Terminal (Ctrl+Shift+5, or the Terminal menu) shows a new shell
+  beside the current one; click a half to type there. Unsplit Terminal
+  puts them back in tabs.
+
+Viewers
+- Markdown preview beside the editor (Ctrl+K V, Ctrl+Shift+V, or View >
+  Markdown Preview to the Side): headings, emphasis, code, links, lists,
+  quotes, tables and rules, updated as you type and following the
+  editor's scroll.
+- Images open in a read-only viewer tab: PNG, JPEG, BMP, QOI and PNM.
+  It fits the view; click for 100%, Ctrl+wheel zooms, the wheel and arrow
+  keys pan, 0 fits and 1 shows actual size.
+
+Fixes
+- FREAK completions no longer pop up in Markdown, TOML or other non-.fk
+  files.
+- The second key of a Ctrl+K chord (Ctrl+K S, Ctrl+K V) no longer types
+  its letter.
+
 Git
 - Changed files are coloured in the explorer and on their tabs (modified,
   added, deleted, conflicted, ignored); folders with changes get a dot.

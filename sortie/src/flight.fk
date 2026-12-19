@@ -1,0 +1,626 @@
+-- sortie::flight: flight plans. Reads the project's sortie.toml (run
+-- configurations and tasks), the parts of hangar.toml the Testing and
+-- Hangar views show, and the result lines `freak test` prints.
+--
+-- sortie.toml lives beside hangar.toml (or in the opened folder):
+--
+--   [run.game]                    -- F5 runs the picked configuration
+--   file = "src/main.fk"          -- optional; the project's entry by default
+--   args = ["--level", "3"]       -- the program's arguments (or one string)
+--   env = { FREAK_LOG = "debug" } -- environment variables for the program
+--   cwd = "examples"              -- the program's folder, from the project's
+--   flags = ["--c", "--O3"]       -- more `freak run` options
+--
+--   [task.lint]                   -- Run > Run Task...
+--   command = "freak check src/app.fk"
+--   cwd = "."
+--   env = { NAME = "value" }
+--
+-- Values are TOML on one line: "strings" (with \" \\ \n \t escapes),
+-- 'literal strings', [arrays of strings] and { inline = "tables" }.
+-- Numbers and true/false are kept as their text.
+
+-- run configurations: name, file, cwd; their lists flat with the index of
+-- the configuration each entry belongs to
+pilot mut fp_rn: List<word> = []
+pilot mut fp_rfile: List<word> = []
+pilot mut fp_rcwd: List<word> = []
+-- tasks: name, command, cwd, the line of their header
+pilot mut fp_tn: List<word> = []
+pilot mut fp_tline: List<int> = []
+pilot mut fp_tcmd: List<word> = []
+pilot mut fp_tcwd: List<word> = []
+-- list entries: owner kind (1 run args, 2 run env, 3 run flags, 4 task
+-- env), owner index, value ("NAME=value" for env)
+pilot mut fp_lk: List<int> = []
+pilot mut fp_li: List<int> = []
+pilot mut fp_lv: List<word> = []
+-- "line N: what is wrong" for each line sortie.toml couldn't use
+pilot mut fp_err: List<word> = []
+
+fixed pilot FP_ARGS = 1
+fixed pilot FP_ENV = 2
+fixed pilot FP_FLAGS = 3
+fixed pilot FP_TASK_ENV = 4
+
+-- hangar.toml: [project] name, version, entry; [tests]; [dependencies]
+pilot mut fp_proj: List<word> = ["", "", ""]
+pilot mut fp_test_n: List<word> = []
+pilot mut fp_test_p: List<word> = []
+pilot mut fp_dep_n: List<word> = []
+pilot mut fp_dep_s: List<word> = []
+
+-- ── TOML values ─────────────────────────────────────────────────────────
+
+-- The parsed value of the last fp_value call: kind (0 bad, 1 string,
+-- 2 array, 3 inline table, 4 bare word), its items (strings; tables give
+-- "key=value"), why it was bad, and where parsing stopped.
+pilot mut fv_kind: List<int> = [0, 0]
+pilot mut fv_items: List<word> = []
+pilot mut fv_why: List<word> = [""]
+
+task fp_space(b: int) -> bool { give back b == 32 or b == 9 or b == 13 }
+
+task fp_skip(s: word, from: int) -> int {
+    pilot mut i = from
+    repeat while i < s.length() and fp_space(s.byte_at(i)) { i += 1 }
+    give back i
+}
+
+-- A string starting at s[from] (a " or '). Sets fv_items to [its text]
+-- and gives back the index after its closing quote, or -1 when it isn't
+-- closed (fv_why says so).
+task fp_string(s: word, from: int) -> int {
+    pilot q = s.byte_at(from)
+    pilot mut out = ""
+    pilot mut start = from + 1
+    pilot mut i = from + 1
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if b == q {
+            out = out + s.substring(start, i - start)
+            fv_items.push(out)
+            give back i + 1
+        }
+        if q == 34 and b == 92 and i + 1 < s.length() {
+            out = out + s.substring(start, i - start)
+            pilot e = s.byte_at(i + 1)
+            if e == 110 { out = out + "\n" }
+            else if e == 116 { out = out + "\t" }
+            else if e == 114 { out = out + "\r" }
+            else { out = out + s.substring(i + 1, 1) }
+            i += 2
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    fv_why[0] = "a string isn't closed"
+    give back 0 - 1
+}
+
+-- A bare word (number, true/false, or a key) from s[from] up to a stop
+-- byte: space, = , ] } or #.
+task fp_bare_end(s: word, from: int) -> int {
+    pilot mut i = from
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if fp_space(b) or b == 61 or b == 44 or b == 93 or b == 125 or b == 35 { break }
+        i += 1
+    }
+    give back i
+}
+
+-- Parses the value in s from index from. Gives back the index after it
+-- (-1 when it is bad; fv_why says why). fv_kind[0] and fv_items hold it.
+task fp_value_at(s: word, from: int) -> int {
+    fv_items.clear()
+    fv_kind[0] = 0
+    fv_why[0] = ""
+    pilot mut i = fp_skip(s, from)
+    if i >= s.length() {
+        fv_why[0] = "a value is missing"
+        give back 0 - 1
+    }
+    pilot b = s.byte_at(i)
+    if b == 34 or b == 39 {
+        pilot e = fp_string(s, i)
+        if e > 0 { fv_kind[0] = 1 }
+        give back e
+    }
+    if b == 91 {
+        i += 1
+        repeat while true {
+            i = fp_skip(s, i)
+            if i >= s.length() {
+                fv_why[0] = "an array isn't closed (keep it on one line)"
+                give back 0 - 1
+            }
+            pilot c = s.byte_at(i)
+            if c == 93 {
+                fv_kind[0] = 2
+                give back i + 1
+            }
+            if c == 34 or c == 39 {
+                i = fp_string(s, i)
+                if i < 0 { give back 0 - 1 }
+            } else {
+                pilot e = fp_bare_end(s, i)
+                if e == i {
+                    fv_why[0] = "an array holds something that isn't a value"
+                    give back 0 - 1
+                }
+                fv_items.push(s.substring(i, e - i))
+                i = e
+            }
+            i = fp_skip(s, i)
+            if i < s.length() and s.byte_at(i) == 44 { i += 1 }
+            else if i < s.length() and s.byte_at(i) != 93 {
+                fv_why[0] = "array items need commas between them"
+                give back 0 - 1
+            }
+        }
+    }
+    if b == 123 {
+        i += 1
+        repeat while true {
+            i = fp_skip(s, i)
+            if i >= s.length() {
+                fv_why[0] = "an inline table isn't closed (keep it on one line)"
+                give back 0 - 1
+            }
+            if s.byte_at(i) == 125 {
+                fv_kind[0] = 3
+                give back i + 1
+            }
+            pilot mut key = ""
+            if s.byte_at(i) == 34 or s.byte_at(i) == 39 {
+                pilot before = fv_items.length()
+                i = fp_string(s, i)
+                if i < 0 { give back 0 - 1 }
+                key = fv_items[before]
+                fv_items.pop()
+            } else {
+                pilot e = fp_bare_end(s, i)
+                key = s.substring(i, e - i)
+                i = e
+            }
+            i = fp_skip(s, i)
+            if key == "" or i >= s.length() or s.byte_at(i) != 61 {
+                fv_why[0] = "inline table entries look like NAME = \"value\""
+                give back 0 - 1
+            }
+            i = fp_skip(s, i + 1)
+            pilot mut val = ""
+            if i < s.length() and (s.byte_at(i) == 34 or s.byte_at(i) == 39) {
+                pilot before = fv_items.length()
+                i = fp_string(s, i)
+                if i < 0 { give back 0 - 1 }
+                val = fv_items[before]
+                fv_items.pop()
+            } else {
+                pilot e = fp_bare_end(s, i)
+                if e == i {
+                    fv_why[0] = "an inline table entry has no value"
+                    give back 0 - 1
+                }
+                val = s.substring(i, e - i)
+                i = e
+            }
+            fv_items.push(key + "=" + val)
+            i = fp_skip(s, i)
+            if i < s.length() and s.byte_at(i) == 44 { i += 1 }
+            else if i < s.length() and s.byte_at(i) != 125 {
+                fv_why[0] = "inline table entries need commas between them"
+                give back 0 - 1
+            }
+        }
+    }
+    pilot e = fp_bare_end(s, i)
+    if e == i {
+        fv_why[0] = "that isn't a value"
+        give back 0 - 1
+    }
+    fv_items.push(s.substring(i, e - i))
+    fv_kind[0] = 4
+    give back e
+}
+
+-- Parses a whole value: anything after it but a # comment is an error.
+-- Gives back true when it parsed.
+task fp_value(s: word) -> bool {
+    pilot e = fp_value_at(s, 0)
+    if e < 0 { give back false }
+    pilot rest = fp_skip(s, e)
+    if rest < s.length() and s.byte_at(rest) != 35 {
+        fv_kind[0] = 0
+        fv_why[0] = "something follows the value (one value per line)"
+        give back false
+    }
+    give back true
+}
+
+task fp_value_kind() -> int { give back fv_kind[0] }
+task fp_value_count() -> int { give back fv_items.length() }
+task fp_value_item(i: int) -> word { give back fv_items[i] }
+task fp_value_why() -> word { give back fv_why[0] }
+
+task fv_items_now() -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..fv_items.length() { out.push(fv_items[i]) }
+    give back out
+}
+
+-- Arguments as one line to show: ones with spaces or quotes get quotes.
+task fp_show_args(args: List<word>) -> word {
+    pilot mut out: List<word> = []
+    for each i in 0..args.length() {
+        pilot a: word = args[i]
+        if a == "" or a.contains(" ") or a.contains("\"") or a.contains("'") { out.push("\"" + a.replace("\\", "\\\\").replace("\"", "\\\"") + "\"") }
+        else { out.push(a) }
+    }
+    give back out.join(" ")
+}
+
+-- Splits a command-line string into arguments: spaces separate, "double"
+-- and 'single' quotes group, \" inside double quotes is a quote.
+task fp_split_args(s: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut cur = ""
+    pilot mut has = false
+    pilot mut q = 0
+    pilot mut i = 0
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if q == 0 and b == 92 and i + 1 < s.length() and (s.byte_at(i + 1) == 34 or s.byte_at(i + 1) == 39 or s.byte_at(i + 1) == 92 or s.byte_at(i + 1) == 32) {
+            -- outside quotes a backslash keeps the next quote, backslash or space
+            cur = cur + s.substring(i + 1, 1)
+            has = true
+            i += 1
+        } else if q == 0 and fp_space(b) {
+            if has { out.push(cur) }
+            cur = ""
+            has = false
+        } else if q == 0 and (b == 34 or b == 39) {
+            q = b
+            has = true
+        } else if q != 0 and b == q {
+            q = 0
+        } else if q == 34 and b == 92 and i + 1 < s.length() and (s.byte_at(i + 1) == 34 or s.byte_at(i + 1) == 92) {
+            cur = cur + s.substring(i + 1, 1)
+            i += 1
+        } else {
+            cur = cur + s.substring(i, 1)
+            has = true
+        }
+        i += 1
+    }
+    if has { out.push(cur) }
+    give back out
+}
+
+-- ── lines and headers ───────────────────────────────────────────────────
+
+-- A header line's name: "[run.game]" gives "run.game", "[task.\"a b\"]"
+-- gives "task.a b"; "" when line isn't a header.
+task fp_header(line: word) -> word {
+    pilot t = line.trim()
+    if not t.starts_with("[") { give back "" }
+    pilot mut out = ""
+    pilot mut i = 1
+    repeat while i < t.length() {
+        pilot b = t.byte_at(i)
+        if b == 93 { give back out }
+        if b == 34 or b == 39 {
+            fv_items.clear()
+            pilot e = fp_string(t, i)
+            if e < 0 { give back "" }
+            out = out + fv_items[0]
+            i = e
+        } else {
+            if not fp_space(b) { out = out + t.substring(i, 1) }
+            i += 1
+        }
+    }
+    give back ""
+}
+
+-- A key = value line: [key, value text], or [] when it isn't one.
+task fp_pair(line: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot t = line.trim()
+    if t == "" or t.starts_with("#") or t.starts_with("[") { give back out }
+    pilot mut key = ""
+    pilot mut i = 0
+    if t.byte_at(0) == 34 or t.byte_at(0) == 39 {
+        fv_items.clear()
+        i = fp_string(t, 0)
+        if i < 0 { give back out }
+        key = fv_items[0]
+    } else {
+        i = fp_bare_end(t, 0)
+        key = t.substring(0, i)
+    }
+    i = fp_skip(t, i)
+    if key == "" or i >= t.length() or t.byte_at(i) != 61 { give back out }
+    out.push(key)
+    out.push(t.substring(i + 1, t.length() - i - 1))
+    give back out
+}
+
+-- ── sortie.toml ─────────────────────────────────────────────────────────
+
+task fp_clear() -> void {
+    fp_rn.clear()
+    fp_rfile.clear()
+    fp_rcwd.clear()
+    fp_tn.clear()
+    fp_tline.clear()
+    fp_tcmd.clear()
+    fp_tcwd.clear()
+    fp_lk.clear()
+    fp_li.clear()
+    fp_lv.clear()
+    fp_err.clear()
+}
+
+task fp_note(n: int, why: word) -> void { fp_err.push("line " + int_to_word(n) + ": " + why) }
+
+task fp_add_list(kind: int, owner: int, items: List<word>) -> void {
+    for each i in 0..items.length() {
+        fp_lk.push(kind)
+        fp_li.push(owner)
+        fp_lv.push(items[i])
+    }
+}
+
+-- Reads sortie.toml's text. Gives back how many lines it couldn't use
+-- (fp_error says which and why); the rest still counts.
+task fp_load(text: word) -> int {
+    fp_clear()
+    pilot lines = text.replace("\r\n", "\n").split("\n")
+    -- 0 outside, 1 a run configuration, 2 a task, 3 another table
+    pilot mut sec = 0
+    for each n in 0..lines.length() {
+        pilot line: word = lines[n]
+        pilot t = line.trim()
+        if t == "" or t.starts_with("#") { continue }
+        if t.starts_with("[") {
+            pilot h = fp_header(t)
+            sec = 3
+            if h == "" {
+                fp_note(n + 1, "a table header isn't closed")
+            } else if h.starts_with("run.") and h.length() > 4 {
+                pilot name = h.substring(4, h.length() - 4)
+                if fp_run_index(name) >= 0 { fp_note(n + 1, "there is already a run configuration called " + name) }
+                else {
+                    fp_rn.push(name)
+                    fp_rfile.push("")
+                    fp_rcwd.push("")
+                    sec = 1
+                }
+            } else if h.starts_with("task.") and h.length() > 5 {
+                pilot name = h.substring(5, h.length() - 5)
+                if fp_task_index(name) >= 0 { fp_note(n + 1, "there is already a task called " + name) }
+                else {
+                    fp_tn.push(name)
+                    fp_tline.push(n + 1)
+                    fp_tcmd.push("")
+                    fp_tcwd.push("")
+                    sec = 2
+                }
+            } else {
+                fp_note(n + 1, "Sortie reads [run.NAME] and [task.NAME] tables; [" + h + "] is skipped")
+            }
+            continue
+        }
+        pilot kv = fp_pair(t)
+        if kv.length() == 0 {
+            fp_note(n + 1, "lines look like key = value")
+            continue
+        }
+        if sec == 0 {
+            fp_note(n + 1, kv[0] + " sits outside a [run.NAME] or [task.NAME] table")
+            continue
+        }
+        if sec == 3 { continue }
+        if not fp_value(kv[1]) {
+            fp_note(n + 1, kv[0] + ": " + fv_why[0])
+            continue
+        }
+        pilot key = kv[0]
+        pilot kind = fv_kind[0]
+        pilot items = fv_items_now()
+        if sec == 1 {
+            pilot r = fp_rn.length() - 1
+            if key == "file" or key == "cwd" {
+                if kind != 1 { fp_note(n + 1, key + " is a \"string\"") }
+                else if key == "file" { fp_rfile[r] = items[0] }
+                else { fp_rcwd[r] = items[0] }
+            } else if key == "args" or key == "flags" {
+                pilot mut k = FP_ARGS
+                if key == "flags" { k = FP_FLAGS }
+                if kind == 1 { fp_add_list(k, r, fp_split_args(items[0])) }
+                else if kind == 2 { fp_add_list(k, r, items) }
+                else { fp_note(n + 1, key + " is a [\"list\", \"of strings\"] or one \"string\"") }
+            } else if key == "env" {
+                if kind != 3 { fp_note(n + 1, "env is a table: env = \{ NAME = \"value\" }") }
+                else { fp_add_list(FP_ENV, r, items) }
+            } else {
+                fp_note(n + 1, "a run configuration has file, args, env, cwd and flags; " + key + " is skipped")
+            }
+        } else {
+            pilot k = fp_tn.length() - 1
+            if key == "command" or key == "cwd" {
+                if kind != 1 { fp_note(n + 1, key + " is a \"string\"") }
+                else if key == "command" { fp_tcmd[k] = items[0] }
+                else { fp_tcwd[k] = items[0] }
+            } else if key == "env" {
+                if kind != 3 { fp_note(n + 1, "env is a table: env = \{ NAME = \"value\" }") }
+                else { fp_add_list(FP_TASK_ENV, k, items) }
+            } else {
+                fp_note(n + 1, "a task has command, cwd and env; " + key + " is skipped")
+            }
+        }
+    }
+    for each k in 0..fp_tn.length() {
+        if fp_tcmd[k].trim() == "" { fp_note(fp_tline[k], "task " + fp_tn[k] + " has no command") }
+    }
+    give back fp_err.length()
+}
+
+task fp_list(kind: int, owner: int) -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..fp_lk.length() {
+        if fp_lk[i] == kind and fp_li[i] == owner { out.push(fp_lv[i]) }
+    }
+    give back out
+}
+
+task fp_run_count() -> int { give back fp_rn.length() }
+task fp_run_name(i: int) -> word { give back fp_rn[i] }
+task fp_run_file(i: int) -> word { give back fp_rfile[i] }
+task fp_run_cwd(i: int) -> word { give back fp_rcwd[i] }
+task fp_run_args(i: int) -> List<word> { give back fp_list(FP_ARGS, i) }
+task fp_run_env(i: int) -> List<word> { give back fp_list(FP_ENV, i) }
+task fp_run_flags(i: int) -> List<word> { give back fp_list(FP_FLAGS, i) }
+task fp_run_index(name: word) -> int {
+    for each i in 0..fp_rn.length() {
+        if fp_rn[i] == name { give back i }
+    }
+    give back 0 - 1
+}
+
+task fp_task_count() -> int { give back fp_tn.length() }
+task fp_task_name(i: int) -> word { give back fp_tn[i] }
+task fp_task_command(i: int) -> word { give back fp_tcmd[i] }
+task fp_task_cwd(i: int) -> word { give back fp_tcwd[i] }
+task fp_task_env(i: int) -> List<word> { give back fp_list(FP_TASK_ENV, i) }
+task fp_task_index(name: word) -> int {
+    for each i in 0..fp_tn.length() {
+        if fp_tn[i] == name { give back i }
+    }
+    give back 0 - 1
+}
+
+task fp_error_count() -> int { give back fp_err.length() }
+task fp_error(i: int) -> word { give back fp_err[i] }
+
+-- What Run > Edit Run Configurations writes into a new sortie.toml.
+task fp_template(entry: word) -> word {
+    pilot mut file = entry
+    if file == "" { file = "src/main.fk" }
+    pilot mut t = "# Sortie run configurations and tasks.\n"
+    t = t + "# F5 runs the configuration picked in Run > Select Run Configuration\n"
+    t = t + "# (\"default\" is plain freak run). Run > Run Task... runs a task in the\n"
+    t = t + "# output panel. Paths are relative to this file's folder.\n\n"
+    t = t + "[run.debug]\n"
+    t = t + "file = \"" + file + "\"\n"
+    t = t + "args = [\"--verbose\"]\n"
+    t = t + "env = \{ FREAK_LOG = \"debug\" }\n"
+    t = t + "cwd = \".\"\n"
+    t = t + "flags = [\"--O0\"]\n\n"
+    t = t + "[task.check]\n"
+    t = t + "command = \"freak check " + file + "\"\n\n"
+    t = t + "[task.outdated]\n"
+    t = t + "command = \"freak hangar outdated\"\n"
+    give back t
+}
+
+-- ── hangar.toml ─────────────────────────────────────────────────────────
+
+-- Reads the [project], [tests] and [dependencies] tables of hangar.toml.
+task fp_manifest(text: word) -> void {
+    fp_proj[0] = ""
+    fp_proj[1] = ""
+    fp_proj[2] = ""
+    fp_test_n.clear()
+    fp_test_p.clear()
+    fp_dep_n.clear()
+    fp_dep_s.clear()
+    pilot lines = text.replace("\r\n", "\n").split("\n")
+    pilot mut sec = ""
+    for each n in 0..lines.length() {
+        pilot line: word = lines[n]
+        pilot t = line.trim()
+        if t.starts_with("[") {
+            sec = fp_header(t)
+            continue
+        }
+        pilot kv = fp_pair(t)
+        if kv.length() == 0 { continue }
+        pilot ok_value = fp_value(kv[1])
+        pilot mut text_value = ""
+        if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
+        if sec == "project" {
+            if kv[0] == "name" { fp_proj[0] = text_value }
+            if kv[0] == "version" { fp_proj[1] = text_value }
+            if kv[0] == "entry" { fp_proj[2] = text_value }
+        } else if sec == "tests" and text_value != "" {
+            fp_test_n.push(kv[0])
+            fp_test_p.push(text_value)
+        } else if sec == "dependencies" {
+            fp_dep_n.push(kv[0])
+            pilot mut spec = kv[1].trim()
+            if ok_value and fv_kind[0] == 1 { spec = fv_items[0] }
+            else if ok_value and fv_kind[0] == 3 { spec = fv_items_now().join(", ") }
+            fp_dep_s.push(spec)
+        }
+    }
+}
+
+task fp_project_name() -> word { give back fp_proj[0] }
+task fp_project_version() -> word { give back fp_proj[1] }
+task fp_project_entry() -> word { give back fp_proj[2] }
+task fp_test_count() -> int { give back fp_test_n.length() }
+task fp_test_name(i: int) -> word { give back fp_test_n[i] }
+task fp_test_path(i: int) -> word { give back fp_test_p[i] }
+task fp_dep_count() -> int { give back fp_dep_n.length() }
+task fp_dep_name(i: int) -> word { give back fp_dep_n[i] }
+task fp_dep_spec(i: int) -> word { give back fp_dep_s[i] }
+task fp_test_of_path(rel: word) -> int {
+    pilot r = rel.replace("\\", "/")
+    for each i in 0..fp_test_p.length() {
+        if fp_test_p[i].replace("\\", "/") == r { give back i }
+    }
+    give back 0 - 1
+}
+
+-- ── freak test's result lines ───────────────────────────────────────────
+
+-- "TEST name [path]: outcome" as [name, path, outcome]; [] for any other
+-- line. Outcomes: passed, failed, build_failed, timed_out, ...
+task fp_test_result(line: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if not line.starts_with("TEST ") { give back out }
+    -- the name is a hangar.toml key (no " ["); the path may hold brackets
+    pilot open_at = fp_first(line, " [")
+    pilot close_at = fp_last(line, "]: ")
+    if open_at < 5 or close_at < open_at { give back out }
+    out.push(line.substring(5, open_at - 5))
+    out.push(line.substring(open_at + 2, close_at - open_at - 2))
+    out.push(line.substring(close_at + 3, line.length() - close_at - 3).trim())
+    give back out
+}
+
+-- The index of the first needle in s (-1 none).
+task fp_first(s: word, needle: word) -> int {
+    pilot n = needle.length()
+    pilot mut i = 0
+    repeat while i + n <= s.length() {
+        if s.substring(i, n) == needle { give back i }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+-- The index of the last needle in s (-1 none).
+task fp_last(s: word, needle: word) -> int {
+    pilot n = needle.length()
+    pilot mut i = s.length() - n
+    repeat while i >= 0 {
+        if s.substring(i, n) == needle { give back i }
+        i -= 1
+    }
+    give back 0 - 1
+}
