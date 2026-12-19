@@ -133,6 +133,9 @@ task t6() -> void {
     test_assert_word("only hashes", "", md_text(2))
     md_parse("first  \nsecond\nthird  \nfourth")
     test_assert_word("break after the spaced line", "first\nsecond third\nfourth", md_text(0))
+    md_inline("`a``b`")
+    test_assert_int("one code run", 1, md_runs())
+    test_assert_word("longer run inside", "a``b", md_run_text(0))
 }
 
 task main() {

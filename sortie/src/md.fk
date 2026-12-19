@@ -336,6 +336,21 @@ task md_find(s: word, needle: word, from: int) -> int {
     give back 0 - 1
 }
 
+-- The next run of exactly ticks backticks in s from `from` on (-1 none):
+-- part of a longer run doesn't count.
+task md_find_ticks(s: word, ticks: int, from: int) -> int {
+    pilot mut j = from
+    repeat while j < s.length() {
+        if s.byte_at(j) == 96 {
+            pilot mut r = 0
+            repeat while j + r < s.length() and s.byte_at(j + r) == 96 { r += 1 }
+            if r == ticks { give back j }
+            j += r
+        } else { j += 1 }
+    }
+    give back 0 - 1
+}
+
 -- Splits text into styled runs (md_runs and friends read them).
 task md_inline(text: word) -> void {
     mi_style.clear()
@@ -357,8 +372,7 @@ task md_inline(text: word) -> void {
         if b == 96 {
             pilot mut ticks = 1
             repeat while i + ticks < n and text.byte_at(i + ticks) == 96 { ticks += 1 }
-            pilot fence = text.substring(i, ticks)
-            pilot end = md_find(text, fence, i + ticks)
+            pilot end = md_find_ticks(text, ticks, i + ticks)
             if end > 0 {
                 md_push_run(style, cur, "")
                 cur = ""
