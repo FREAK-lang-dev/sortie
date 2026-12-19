@@ -16,6 +16,7 @@ use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_ro
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
+use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has, MD_HEADING, MD_PARA, MD_CODE, MD_BULLET, MD_NUMBER, MD_QUOTE, MD_RULE, MD_TABLE, MS_BOLD, MS_ITALIC, MS_CODE, MS_LINK, MS_STRIKE}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
@@ -109,8 +110,8 @@ task iro_color(kind: int) -> int {
 --  log is wanted for (0 nothing, 1 file history, 2 the log tab), 73 the
 --  terminal the panel shows (an hq slot, 2 to 5), 74 what the command
 --  bar's pick list is for (PICK_*), 75 the Testing or Hangar view's
---  scroll px]
-pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]
+--  scroll px, 76 Markdown preview beside the editor (1 on)]
+pilot mut ap: List<int> = [0, 0 - 1, 260, 0, 0, 0, 0, 0, 0 - 1, 0, 0 - 1, 0, 0, 0, 8, 0, 1, 1, 0, 0, 0, 0, 0 - 1, 0, 1280, 800, 0, 0, 0, 0, 0, 220, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 - 1, 0, 0, 0, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]
 -- [clipboard, status message, text waiting for the system clipboard,
 --  command bar text, last find text, the run's input line, the terminal's,
 --  the path the name or yes/no box is about, the yes/no question, the
@@ -182,6 +183,8 @@ task side_w() -> int {
 task ed_x() -> int { give back ACT_W + side_w() }
 task ed_y() -> int { give back MB_H + TAB_H }
 task ed_w() -> int { give back ap[24] - ed_x() }
+-- the text's own width: the editor area less a Markdown preview beside it
+task pane_w() -> int { give back ed_w() - preview_w() }
 task ed_h() -> int { give back ap[25] - MB_H - TAB_H - STATUS_H - panel_h() }
 task panel_h() -> int {
     if ap[30] == 1 { give back ap[31] }
@@ -206,7 +209,7 @@ task gutter_w() -> int {
     give back d * cell_w() + 36
 }
 task text_x() -> int { give back ed_x() + gutter_w() }
-task text_w() -> int { give back ed_w() - gutter_w() - 14 }
+task text_w() -> int { give back pane_w() - gutter_w() - 14 }
 task page_lines() -> int {
     pilot n = ed_h() / LH - 1
     if n < 1 { give back 1 }
@@ -1276,8 +1279,8 @@ task press(x: int, y: int) -> void {
         click_tabs(x)
         give back
     }
-    -- the diff view has no caret to place
-    if df[0] > 0 {
+    -- the diff view has no caret to place, nor has the Markdown preview
+    if df[0] > 0 or (preview_w() > 0 and x >= ed_x() + pane_w()) {
         ap[12] = 0
         give back
     }
@@ -1974,7 +1977,7 @@ task paint_peek() -> void {
     pilot mut n = shown
     if n > most { n = most }
     pilot x = ed_x() + gutter_w() - 8
-    pilot w = ed_w() - gutter_w() - 12
+    pilot w = pane_w() - gutter_w() - 12
     pilot mut last = b0 + blen - 1
     if blen == 0 { last = b0 - 1 }
     if last < 0 { last = 0 }
@@ -3483,20 +3486,325 @@ task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     }
 }
 
+-- ── Markdown preview beside the editor (Ctrl+K V, Ctrl+Shift+V) ──
+
+fixed pilot PV_PAD = 24
+fixed pilot C_PV_LINK = 0x7FB2FF
+fixed pilot C_PV_EM = 0xC9B8FF
+fixed pilot C_PV_CODE_BG = 0x20212E
+
+-- the laid-out page, in pixels from the pane's left and the page's top:
+-- text pieces (x, baseline, size, weight, colour, text) and boxes (x, y,
+-- w, h, corner, colour), with the page y where each block's source line
+-- starts so the page can follow the editor's scroll. pv_key = [tab id,
+-- edit count, fills, width, page height]: the page is laid out again
+-- when one of the first four changes.
+pilot mut pv_key: List<int> = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0]
+pilot mut pv_tx: List<int> = []
+pilot mut pv_ty: List<int> = []
+pilot mut pv_ts: List<int> = []
+pilot mut pv_tw: List<int> = []
+pilot mut pv_tc: List<int> = []
+pilot mut pv_tt: List<word> = []
+pilot mut pv_bx: List<int> = []
+pilot mut pv_by: List<int> = []
+pilot mut pv_bw: List<int> = []
+pilot mut pv_bh: List<int> = []
+pilot mut pv_br: List<int> = []
+pilot mut pv_bc: List<int> = []
+pilot mut pv_line: List<int> = []
+pilot mut pv_liney: List<int> = []
+
+task is_markdown(name: word) -> bool {
+    pilot n = name.to_lower()
+    give back n.ends_with(".md") or n.ends_with(".markdown") or n.ends_with(".mdown") or n.ends_with(".mkd")
+}
+
+task tab_is_markdown() -> bool {
+    if ap[1] < 0 { give back false }
+    give back is_markdown(tb_name[ap[1]])
+}
+
+-- The preview's width: half the editor area while it is on for a
+-- Markdown tab (and no diff hides the file), else 0.
+task preview_w() -> int {
+    if ap[76] != 1 or df[0] > 0 or not tab_is_markdown() { give back 0 }
+    give back (ap[24] - ed_x()) / 2
+}
+
+task toggle_preview() -> void {
+    if not tab_is_markdown() {
+        status("The preview is for Markdown files (.md).")
+        give back
+    }
+    if ap[76] == 1 { ap[76] = 0 } else { ap[76] = 1 }
+    sumi_redraw()
+}
+
+task pv_text(x: int, y: int, size: int, weight: int, color: int, text: word) -> void {
+    pv_tx.push(x)
+    pv_ty.push(y)
+    pv_ts.push(size)
+    pv_tw.push(weight)
+    pv_tc.push(color)
+    pv_tt.push(text)
+}
+
+task pv_box(x: int, y: int, w: int, h: int, corner: int, color: int) -> void {
+    pv_bx.push(x)
+    pv_by.push(y)
+    pv_bw.push(w)
+    pv_bh.push(h)
+    pv_br.push(corner)
+    pv_bc.push(color)
+}
+
+task pv_lh(size: int) -> int { give back size + size / 2 + 3 }
+
+task pv_trim_end(t: word) -> word {
+    pilot mut n = t.length()
+    repeat while n > 0 and t.byte_at(n - 1) == 32 { n -= 1 }
+    give back t.substring(0, n)
+}
+
+-- Puts down one finished piece of a line: its text plus the code box,
+-- link underline or strike line its style asks for.
+task pv_piece(x: int, top: int, lh: int, size: int, style: int, piece: word, color: int, weight: int, fsize: int) -> void {
+    if piece == "" { give back }
+    pilot w = sumi_text_width(piece, fsize, weight)
+    pilot base = top + (lh + size) / 2 - 1
+    if md_has(style, MS_CODE) { pv_box(x - 3, top + 2, w + 6, lh - 4, 3, C_PV_CODE_BG) }
+    pv_text(x, base, fsize, weight, color, piece)
+    if md_has(style, MS_LINK) { pv_box(x, base + 2, w, 1, 0, color) }
+    if md_has(style, MS_STRIKE) { pv_box(x, base - size / 3, w, 1, 0, color) }
+}
+
+-- Lays out one block's inline text from x0 to x1, wrapping at spaces,
+-- the first line's top at y. Gives back the y under the last line.
+task pv_flow(text: word, x0: int, x1: int, y: int, size: int, bold: bool, color: int) -> int {
+    md_inline(text)
+    pilot lh = pv_lh(size)
+    pilot mut top = y
+    pilot mut x = x0
+    for each r in 0..md_runs() {
+        pilot style = md_run_style(r)
+        pilot t = md_run_text(r)
+        pilot mut weight = 0
+        pilot mut fsize = size
+        pilot mut c = color
+        if bold or md_has(style, MS_BOLD) { weight = 1 }
+        if md_has(style, MS_ITALIC) {
+            c = C_PV_EM
+            if weight == 0 { weight = 2 }
+        }
+        if md_has(style, MS_CODE) {
+            weight = 3
+            fsize = 13
+            c = C_ACCENT
+        }
+        if md_has(style, MS_LINK) { c = C_PV_LINK }
+        -- one line's worth of this run, put down when the line breaks
+        pilot mut piece = ""
+        pilot mut px = x
+        pilot mut i = 0
+        repeat while i < t.length() {
+            if t.byte_at(i) == 10 {
+                pv_piece(px, top, lh, size, style, piece, c, weight, fsize)
+                piece = ""
+                top += lh
+                x = x0
+                px = x
+                i += 1
+                continue
+            }
+            pilot mut j = i
+            pilot space = t.byte_at(i) == 32
+            repeat while j < t.length() and t.byte_at(j) != 10 and (t.byte_at(j) == 32) == space { j += 1 }
+            pilot tok = t.substring(i, j - i)
+            i = j
+            if space {
+                -- no spaces at the start of a wrapped line
+                if x == x0 and piece == "" { continue }
+                piece = piece + tok
+                x += sumi_text_width(tok, fsize, weight)
+                continue
+            }
+            pilot tw = sumi_text_width(tok, fsize, weight)
+            if x + tw > x1 and x > x0 {
+                pv_piece(px, top, lh, size, style, pv_trim_end(piece), c, weight, fsize)
+                piece = ""
+                top += lh
+                x = x0
+                px = x
+            }
+            piece = piece + tok
+            x += tw
+        }
+        pv_piece(px, top, lh, size, style, piece, c, weight, fsize)
+    }
+    give back top + lh
+}
+
+task pv_heading_size(level: int) -> int {
+    if level == 1 { give back 24 }
+    if level == 2 { give back 20 }
+    if level == 3 { give back 16 }
+    give back 14
+}
+
+-- Lays the active tab's Markdown out for a pane `width` wide.
+task pv_build(width: int) -> void {
+    pv_tx.clear()
+    pv_ty.clear()
+    pv_ts.clear()
+    pv_tw.clear()
+    pv_tc.clear()
+    pv_tt.clear()
+    pv_bx.clear()
+    pv_by.clear()
+    pv_bw.clear()
+    pv_bh.clear()
+    pv_br.clear()
+    pv_bc.clear()
+    pv_line.clear()
+    pv_liney.clear()
+    md_parse(sh_text())
+    pilot left = PV_PAD
+    pilot mut right = width - PV_PAD
+    if right < left + 80 { right = left + 80 }
+    pilot mut y = 18
+    pilot n = md_count()
+    for each b in 0..n {
+        pilot kind = md_kind(b)
+        pilot level = md_level(b)
+        pilot text = md_text(b)
+        pilot mut next = 0
+        if b + 1 < n { next = md_kind(b + 1) }
+        pv_line.push(md_line(b))
+        pv_liney.push(y)
+        if kind == MD_HEADING {
+            if b > 0 { y += 8 }
+            y = pv_flow(text, left, right, y, pv_heading_size(level), true, C_TEXT)
+            if level <= 2 {
+                pv_box(left, y + 3, right - left, 1, 0, C_BORDER)
+                y += 8
+            }
+            y += 6
+        } else if kind == MD_PARA {
+            y = pv_flow(text, left, right, y, 14, false, C_TEXT) + 8
+        } else if kind == MD_CODE {
+            pilot first = level == 1 or level == 3
+            pilot last = level == 2 or level == 3
+            pilot mut pad_top = 0
+            if first { pad_top = 8 }
+            pilot mut pad_bottom = 0
+            if last { pad_bottom = 8 }
+            pv_box(left, y, right - left, pad_top + 18 + pad_bottom, 0, C_PV_CODE_BG)
+            pv_text(left + 12, y + pad_top + 13, 13, 3, C_TEXT, text.replace("\t", "    "))
+            y += pad_top + 18 + pad_bottom
+            if last { y += 12 }
+        } else if kind == MD_BULLET or kind == MD_NUMBER {
+            pilot indent = left + level * 20
+            pilot lh = pv_lh(14)
+            if kind == MD_BULLET {
+                pv_box(indent + 5, y + lh / 2 - 2, 5, 5, 2, C_DIM)
+            } else {
+                pilot label = md_num(b) + "."
+                pv_text(indent + 16 - sumi_text_width(label, 14, 0), y + (lh + 14) / 2 - 1, 14, 0, C_DIM, label)
+            }
+            y = pv_flow(text, indent + 22, right, y, 14, false, C_TEXT) + 2
+            if next != MD_BULLET and next != MD_NUMBER { y += 8 }
+        } else if kind == MD_QUOTE {
+            pilot start = y
+            y = pv_flow(text, left + 16, right, y, 14, false, C_DIM)
+            pv_box(left, start, 3, y - start, 0, C_ACCENT)
+            y += 10
+        } else if kind == MD_RULE {
+            y += 6
+            pv_box(left, y, right - left, 1, 0, C_BORDER)
+            y += 14
+        } else if kind == MD_TABLE {
+            pilot cells = text.split("\t")
+            pilot cols = cells.length()
+            pilot colw = (right - left) / cols
+            pilot header = level == 1
+            pilot mut bottom = y + pv_lh(13) + 8
+            pilot start_box = pv_bx.length()
+            for each k in 0..cols {
+                pilot cx = left + k * colw
+                pilot end = pv_flow(cells[k].trim(), cx + 8, cx + colw - 8, y + 4, 13, header, C_TEXT) + 4
+                if end > bottom { bottom = end }
+            }
+            if header { pv_box(left, y, right - left, bottom - y, 0, C_SIDE) }
+            pv_box(left, bottom - 1, right - left, 1, 0, C_BORDER)
+            y = bottom
+            if next != MD_TABLE { y += 12 }
+        }
+    }
+    pv_key[4] = y + 40
+}
+
+-- The page y that matches source line `line`, between the blocks around it.
+task pv_y_of(line: int) -> int {
+    pilot n = pv_line.length()
+    if n == 0 { give back 0 }
+    pilot mut k = 0
+    repeat while k + 1 < n and pv_line[k + 1] <= line { k += 1 }
+    if line <= pv_line[k] { give back pv_liney[k] }
+    if k + 1 >= n { give back pv_liney[k] }
+    pilot span = pv_line[k + 1] - pv_line[k]
+    give back pv_liney[k] + (pv_liney[k + 1] - pv_liney[k]) * (line - pv_line[k]) / span
+}
+
+task paint_preview(x0: int, y0: int, w: int, h: int) -> void {
+    pilot id = tb_id[ap[1]]
+    if pv_key[0] != id or pv_key[1] != sh_changes() or pv_key[2] != sh_fills() or pv_key[3] != w {
+        pv_build(w)
+        pv_key[0] = id
+        pv_key[1] = sh_changes()
+        pv_key[2] = sh_fills()
+        pv_key[3] = w
+    }
+    sumi_rect(x0, y0, w, h, 0, C_SIDE, 255)
+    sumi_rect(x0, y0, 1, h, 0, C_BORDER, 255)
+    -- the page follows the editor: its top shows the editor's top line
+    -- (the wheel over the preview scrolls the editor)
+    pilot top_line = fold_line_at(ap[4] / LH)
+    pilot mut sy = pv_y_of(top_line)
+    pilot most = pv_key[4] - h
+    if sy > most { sy = most }
+    if sy < 0 { sy = 0 }
+    sumi_clip(x0 + 1, y0, w - 1, h)
+    for each i in 0..pv_bx.length() {
+        pilot by = y0 + pv_by[i] - sy
+        if by + pv_bh[i] >= y0 and by < y0 + h { sumi_rect(x0 + pv_bx[i], by, pv_bw[i], pv_bh[i], pv_br[i], pv_bc[i], 255) }
+    }
+    for each i in 0..pv_tx.length() {
+        pilot ty = y0 + pv_ty[i] - sy
+        if ty + 12 >= y0 and ty - pv_ts[i] - 12 < y0 + h { sumi_text_snapped(x0 + pv_tx[i], ty, pv_tt[i], pv_ts[i], pv_tw[i], pv_tc[i], 255) }
+    }
+    if pv_tx.length() == 0 and pv_bx.length() == 0 {
+        sumi_text_snapped(x0 + PV_PAD, y0 + 32, "Nothing to preview yet.", 13, 0, C_DIM, 255)
+    }
+    sumi_unclip()
+}
+
 task paint_editor() -> void {
     pilot x0 = ed_x()
     pilot y0 = ed_y()
-    pilot w = ed_w()
+    pilot full = ed_w()
     pilot h = ed_h()
-    sumi_rect(x0, y0, w, h, 0, C_EDITOR, 255)
+    sumi_rect(x0, y0, full, h, 0, C_EDITOR, 255)
     if df[0] > 0 {
-        paint_diff(x0, y0, w, h)
+        paint_diff(x0, y0, full, h)
         give back
     }
     if ap[1] < 0 {
-        if folder_open() { paint_welcome(x0, y0, w, h) } else { paint_start(x0, y0, w, h) }
+        if folder_open() { paint_welcome(x0, y0, full, h) } else { paint_start(x0, y0, full, h) }
         give back
     }
+    pilot w = pane_w()
+    if preview_w() > 0 { paint_preview(x0 + w, y0, full - w, h) }
     sumi_scroll_layer(x0, y0, w, h, ap[4])
     sumi_clip(x0, y0, w, h)
     pilot cw = cell_w()
@@ -4679,6 +4987,10 @@ task key_global(key: int) -> bool {
     pilot s = shift()
     if c and s and key == 7 {
         open_scm()
+        give back true
+    }
+    if c and s and key == 22 and tab_is_markdown() and editor_has_focus() {
+        toggle_preview()
         give back true
     }
     if key == K_F5 and alt() and not c {
@@ -7849,7 +8161,7 @@ task paint_hover() -> void {
     if now() - ap[40] < HOVER_MS { give back }
     pilot mx = ap[20]
     pilot my = ap[21]
-    if mx < text_x() or my < ed_y() or my >= ed_y() + ed_h() or mx >= ed_x() + ed_w() - 14 { give back }
+    if mx < text_x() or my < ed_y() or my >= ed_y() + ed_h() or mx >= ed_x() + pane_w() - 14 { give back }
     pilot p = pos_at(mx, my)
     pilot line = sh_line(p[0])
     -- only when the mouse is over text, not past the line's end
@@ -7980,7 +8292,7 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "md_preview|Markdown Preview to the Side|Ctrl+K V", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
@@ -8017,6 +8329,7 @@ task menu_enabled(act: word) -> bool {
     if act == "git_log" { give back git_ready() }
     if act == "git_stage_file" or act == "git_unstage_file" or act == "git_diff" or act == "git_blame" or act == "git_history" { give back git_ready() and has_tab and git_rel(tb_canon[ap[1]]) != "" }
     if act == "scm" { give back folder_open() }
+    if act == "md_preview" { give back tab_is_markdown() }
     if act == "pick_run" or act == "edit_runs" or act == "run_task" or act == "testing" or act == "hangar" { give back folder_open() }
     if act == "test_file" { give back test_main_line() >= 0 }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
@@ -8338,7 +8651,7 @@ task right_press(x: int, y: int) -> void {
             ap[54] = 0 - 1
             ap[56] = CTX_ROOT
         }
-    } else if x >= ed_x() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 {
+    } else if x >= ed_x() and x < ed_x() + pane_w() and y >= ed_y() and y < ed_y() + ed_h() and ap[1] >= 0 and df[0] == 0 {
         -- (over the diff view there is no editor menu: the file is hidden)
         ap[56] = CTX_EDITOR
         ap[12] = 0
@@ -8965,6 +9278,7 @@ task do_action(act: word) -> void {
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
     else if act == "testing" { open_tests() }
+    else if act == "md_preview" { toggle_preview() }
     else if act == "hangar" { open_hangar() }
     else if act == "hg_add" { if hg_dir[0] != "" { name_box(NAME_HANGAR_ADD, hg_dir[0], "") } }
     else if act == "hg_search" { if hg_dir[0] != "" { name_box(NAME_HANGAR_SEARCH, hg_dir[0], "") } }
@@ -9388,6 +9702,7 @@ task file_key(key: int) -> bool {
             ap[13] = 0
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
+            else if key == 22 { do_action("md_preview") }
             else if key == 6 { do_action("close_folder") }
             else if (key == 12 or key == 27 or key == 10) and editor_has_focus() {
                 -- folding: Ctrl+K Ctrl+L at the caret, Ctrl+K Ctrl+0 all,
@@ -9403,7 +9718,7 @@ task file_key(key: int) -> bool {
                     if key == 3 { comment_lines(1) } else { comment_lines(2) }
                 }
             }
-            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K Ctrl+C, Ctrl+K Ctrl+U or Ctrl+K Ctrl+L).") }
+            else { status("That Ctrl+K chord isn't a shortcut (try Ctrl+K Ctrl+O, Ctrl+K S, Ctrl+K F, Ctrl+K V, Ctrl+K Ctrl+C, Ctrl+K Ctrl+U or Ctrl+K Ctrl+L).") }
             give back true
         }
     }
