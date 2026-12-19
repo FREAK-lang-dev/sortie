@@ -209,7 +209,10 @@ task sumi_over_picture(x: int, y: int, w: int, h: int, rgba: ByteBuffer, clip_x:
     sumi_plan(cs_state[4] == 1 or cs_state[5] == 1)
     -- sumi paints whole rows: the picture goes on again over any it touched
     if show and not fresh {
+        -- a move copies rows sumi_plan_y.. to +dy: both where they come
+        -- from and where they land can hold the picture
         if sumi_plan_move() and cs_rows_meet(y, y + h, sumi_plan_y(), sumi_plan_y() + sumi_plan_h()) { fresh = true }
+        if sumi_plan_move() and cs_rows_meet(y, y + h, sumi_plan_y() + sumi_plan_dy(), sumi_plan_y() + sumi_plan_dy() + sumi_plan_h()) { fresh = true }
         for each i in 0..sumi_plan_spans() {
             if cs_rows_meet(y, y + h, sumi_plan_start(i), sumi_plan_end(i)) { fresh = true }
         }
