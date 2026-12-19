@@ -3678,7 +3678,9 @@ task iv_make(z: int, pw: int, ph: int) -> void {
             pilot mut sx = (iv[1] + vx) * 100 / f
             if sx >= srcw { sx = srcw - 1 }
             if sx != last_sx {
-                if sx != last_sx + 1 { px.seek((sy * srcw + sx) * 4) }
+                -- each row starts with a seek: reading on from the last
+                -- row's end is only right when that row ended at srcw - 1
+                if vx == 0 or sx != last_sx + 1 { px.seek((sy * srcw + sx) * 4) }
                 r = px.read_byte()
                 g = px.read_byte()
                 b = px.read_byte()
