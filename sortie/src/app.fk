@@ -4521,6 +4521,18 @@ task start_job(kind: int) -> void {
     pilot started = hq_start(0, kind, args, cwd)
     -- a run may ask for input: typing goes to it until Esc or a click
     if started and kind == 3 { ap[12] = 3 }
+    if started and kind == 4 { tests_started(cwd) }
+}
+
+-- A `freak test` started in project proj (from any Run All entry: the
+-- Testing view, Run > Test, Ctrl+Shift+T): its rows show as running.
+task tests_started(proj: word) -> void {
+    tests_load(false)
+    tx_job[0] = proj
+    tx_job[1] = ""
+    tx_run[0] = 4
+    if not same_path(tx_dir[0], proj) { give back }
+    for each i in 0..tx_state.length() { tx_state[i] = TS_RUNNING }
 }
 
 -- ── run configurations and tasks (sortie.toml) ──────────────────────────
@@ -4768,6 +4780,9 @@ pilot mut tx_state: List<int> = []
 pilot mut tx_dir: List<word> = [""]
 -- the test job going: [kind (0 none, 4 all, 7 one), the one's index]
 pilot mut tx_run: List<int> = [0, 0]
+-- [the project folder the test job runs in, the one test's name]: results
+-- only mark rows while the list shows that project
+pilot mut tx_job: List<word> = ["", ""]
 -- the run arrow's place: [tab id, edit count, main() line (-1 none), test]
 pilot mut tg: List<int> = [0 - 1, 0 - 1, 0 - 1, 0]
 
@@ -4864,18 +4879,25 @@ task test_run_all() -> void {
         give back
     }
     start_job(4)
-    if hq_busy(0) and hq_kind_of(0) == 4 {
-        for each i in 0..tx_state.length() { tx_state[i] = TS_RUNNING }
-        tx_run[0] = 4
-    }
 }
 
 -- One test: `freak run <its file>` in the project folder.
-task test_run_one(i: int) -> void {
-    if i < 0 or i >= tx_name.length() or tx_dir[0] == "" { give back }
+task test_run_one(at: int) -> void {
+    if at < 0 or at >= tx_name.length() or tx_dir[0] == "" { give back }
+    -- saving can read hangar.toml again and move the rows: keep the test
+    -- by project, name and file
+    pilot proj = tx_dir[0]
+    pilot name = tx_name[at]
+    pilot file = tx_path[at]
     pilot unsaved = save_all(false)
     if unsaved != "" {
         status(unsaved + ", so nothing was started.")
+        give back
+    }
+    tests_load(false)
+    pilot i = test_index(name)
+    if not same_path(tx_dir[0], proj) or i < 0 or tx_path[i] != file {
+        status("Test " + name + " changed in hangar.toml, so nothing was started.")
         give back
     }
     tests_stop_marks()
@@ -4890,6 +4912,8 @@ task test_run_one(i: int) -> void {
         tx_state[i] = TS_RUNNING
         tx_run[0] = 7
         tx_run[1] = i
+        tx_job[0] = proj
+        tx_job[1] = name
     }
 }
 
@@ -4905,11 +4929,13 @@ task tests_stop_marks() -> void {
 -- Each frame: results the running `freak test` printed.
 task tests_take() -> void {
     pilot lines = hq_take_tests()
+    -- results of another project's run don't mark this list's rows
+    pilot mine = same_path(tx_job[0], tx_dir[0])
     for each i in 0..lines.length() {
         pilot r = fp_test_result(lines[i])
         if r.length() == 3 {
             pilot k = test_index(r[0])
-            if k >= 0 {
+            if k >= 0 and mine {
                 pilot o = r[2]
                 if o == "passed" { tx_state[k] = TS_PASSED }
                 else if o == "failed" { tx_state[k] = TS_FAILED }
@@ -4924,14 +4950,20 @@ task tests_take() -> void {
 }
 
 -- The test job ended: a single test passes on exit code 0.
+-- Called every frame: nothing while the job runs.
 task tests_job_ended() -> void {
-    if tx_run[0] == 7 and hq_kind_of(0) == 7 and tx_run[1] < tx_state.length() {
-        if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { tx_state[tx_run[1]] = TS_PASSED }
-        else if hq_status_of(0) == 7 { tx_state[tx_run[1]] = TS_NONE }
-        else { tx_state[tx_run[1]] = TS_FAILED }
-        tx_run[0] = 0
+    if hq_busy(0) { give back }
+    if tx_run[0] == 7 and hq_kind_of(0) == 7 {
+        -- the row of that test now (the list may have been read again)
+        pilot k = test_index(tx_job[1])
+        if k >= 0 and same_path(tx_job[0], tx_dir[0]) {
+            if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { tx_state[k] = TS_PASSED }
+            else if hq_status_of(0) == 7 { tx_state[k] = TS_NONE }
+            else { tx_state[k] = TS_FAILED }
+        }
+        tests_stop_marks()
     }
-    if tx_run[0] == 4 { tests_stop_marks() }
+    if tx_run[0] != 0 { tests_stop_marks() }
 }
 
 -- The line of main() in the open file when it is one of the tests (-1
@@ -10271,11 +10303,11 @@ task sortie_frame(p: Cockpit) -> bool {
     blame_tick()
     if deck_poll() { deck_done() }
     tests_take()
+    tests_job_ended()
     -- a build or run that just ended may have made or removed files
     if ap[37] == 1 and not hq_busy(0) {
         refresh_tree()
         refresh_files()
-        tests_job_ended()
         if hq_kind_of(0) == 8 {
             -- add/remove/update changed hangar.toml (and the lock)
             hangar_load(true)
