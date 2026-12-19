@@ -4570,7 +4570,10 @@ task tests_started(proj: word) -> void {
 fixed pilot PICK_RUN = 1
 fixed pilot PICK_TASK = 2
 
--- the pick list's rows: what a row stands for, its label, its note
+-- the pick list's rows: what a row stands for, its label, its note, and
+-- whether it is the "Edit sortie.toml" row (1) rather than a name (0):
+-- a user's [run."+edit"] stays a plain name
+pilot mut pk_edit: List<int> = []
 pilot mut pk_key: List<word> = []
 pilot mut pk_label: List<word> = []
 pilot mut pk_note: List<word> = []
@@ -4705,6 +4708,7 @@ task open_pick(what: int) -> void {
     pk_key.clear()
     pk_label.clear()
     pk_note.clear()
+    pk_edit.clear()
     if what == PICK_RUN {
         pk_key.push("")
         pk_label.push("default")
@@ -4719,7 +4723,7 @@ task open_pick(what: int) -> void {
             if fp_run_cwd(i) != "" { note = note + "   in " + fp_run_cwd(i) }
             pk_note.push(note)
         }
-        pk_key.push("+edit")
+        pk_key.push("")
         pk_label.push("Edit run configurations...")
         pk_note.push(tree_base(plan_path(dir)))
     } else {
@@ -4728,10 +4732,13 @@ task open_pick(what: int) -> void {
             pk_label.push(fp_task_name(i))
             pk_note.push(fp_task_command(i))
         }
-        pk_key.push("+edit")
+        pk_key.push("")
         pk_label.push("Edit tasks...")
         pk_note.push(tree_base(plan_path(dir)))
     }
+    -- every row but the last is a name
+    for each i in 0..pk_key.length() - 1 { pk_edit.push(0) }
+    pk_edit.push(1)
     ap[74] = what
     pl_open(PL_PICK)
 }
@@ -7071,8 +7078,9 @@ task pl_accept() -> void {
         if ap[36] < pl_items.length() {
             pilot key: word = pk_key[pl_items[ap[36]]]
             pilot label: word = pk_label[pl_items[ap[36]]]
+            pilot edit = pk_edit[pl_items[ap[36]]] == 1
             pl_close()
-            if key == "+edit" { edit_plan() }
+            if edit { edit_plan() }
             else if ap[74] == PICK_RUN {
                 ap_w[20] = key
                 ap_w[21] = plan_dir()
@@ -7347,7 +7355,7 @@ task paint_palette() -> void {
         } else if mode == PL_PICK {
             name = pk_label[pl_items[i]]
             where_at = pk_note[pl_items[i]]
-            if ap[74] == PICK_RUN and pk_key[pl_items[i]] == run_pick() { name = name + "  *" }
+            if ap[74] == PICK_RUN and pk_edit[pl_items[i]] == 0 and pk_key[pl_items[i]] == run_pick() { name = name + "  *" }
         } else if mode == PL_LOG {
             pilot t = git_log_row_text(pl_items[i])
             name = t
