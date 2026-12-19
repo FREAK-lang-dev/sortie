@@ -9386,7 +9386,10 @@ task save_to(path: word) -> bool {
     if written {
         status("Saved " + tb_name[a])
         pilot was_prefs = prefs_saved(path)
+        plan_saved(path)
     } else {
+        -- sortie.toml / hangar.toml readers first: the sync warning wins
+        plan_saved(path)
         pilot mut msg = "Saved " + tb_name[a] + ", but its folder couldn't be synced (" + why + "); it may not survive a crash yet."
         if prefs_saved(path) and prefs_error_count() > 0 { msg = msg + " settings.txt " + prefs_error(0) }
         status(msg)
