@@ -206,8 +206,10 @@ task t10b() -> void {
     test_assert("both live", hq_term_live(2) and hq_term_live(5))
     test_assert("send to the second", hq_send_to(5, "Y=five; echo in-$Y", "$ "))
     test_assert("second answers", wait_term_at(5, "in-five"))
-    test_assert("send to the first", hq_send_to(2, "echo in-$Y-two", "$ "))
-    test_assert("first has no Y", wait_term_at(2, "in--two"))
+    -- the runner's own environment may export a Y: clear it first, so
+    -- only a leak from slot 5 could show
+    test_assert("send to the first", hq_send_to(2, "unset Y; echo in-$\{Y-none\}-two", "$ "))
+    test_assert("first has no Y", wait_term_at(2, "in-none-two"))
     pilot mut crossed = false
     for each i in 0..hq_term_line_count(2) {
         if hq_term_line(2, i) == "in-five" { crossed = true }
