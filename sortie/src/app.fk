@@ -3642,21 +3642,25 @@ task iv_clamp_pan(sw: int, sh: int, vw: int, vh: int) -> void {
 -- Builds the picture: the visible part of the image at zoom z, blended
 -- over a checkerboard. Under 100% it samples a smoothly scaled copy,
 -- from 100% up the image itself (nearest pixel: you see the pixels).
-task iv_make(z: int, pw: int, ph: int) -> void {
+-- False when nothing could be built (the old picture is dropped then).
+task iv_make(z: int, pw: int, ph: int) -> bool {
     pilot full = iv_img[0]
-    pilot sw = width_of(full) * z / 100
-    pilot sh = height_of(full) * z / 100
+    pilot sw = iv_scaled(width_of(full), z)
+    pilot sh = iv_scaled(height_of(full), z)
     pilot mut fw = sw
     if fw > pw { fw = pw }
     pilot mut fh = sh
     if fh > ph { fh = ph }
-    if fw < 1 or fh < 1 { give back }
+    if fw < 1 or fh < 1 {
+        iv_drop(iv_pic)
+        give back false
+    }
     pilot mut f = z
     pilot mut src = full
     if z < 100 {
         if iv_small.length() == 0 or iv[5] != z {
             iv_drop(iv_small)
-            iv_small.push(resize(full, iv_max(sw, 1), iv_max(sh, 1)))
+            iv_small.push(resize(full, sw, sh))
             iv[5] = z
         }
         src = iv_small[0]
@@ -3706,6 +3710,13 @@ task iv_make(z: int, pw: int, ph: int) -> void {
     }
     iv_drop(iv_pic)
     iv_pic.push(from_rgba(fw, fh, out))
+    give back true
+}
+
+-- A side of the image at zoom z, never under one pixel (a 1 px wide image
+-- at 30% still shows as one column).
+task iv_scaled(side: int, z: int) -> int {
+    give back iv_max(side * z / 100, 1)
 }
 
 task iv_header(x0: int, y0: int, w: int) -> void {
@@ -3753,18 +3764,23 @@ task iv_make_ready(x0: int, y0: int, w: int, h: int) -> void {
     pilot vh = h - IV_HEAD_H - 2 * IV_PAD
     if vw < 8 or vh < 8 { give back }
     pilot z = iv_zoom(vw, vh)
-    pilot sw = width_of(iv_img[0]) * z / 100
-    pilot sh = height_of(iv_img[0]) * z / 100
+    pilot sw = iv_scaled(width_of(iv_img[0]), z)
+    pilot sh = iv_scaled(height_of(iv_img[0]), z)
     iv_clamp_pan(sw, sh, vw, vh)
     if iv_made[0] != iv_decodes[0] or iv_made[1] != z or iv_made[2] != iv[1] or iv_made[3] != iv[2] or iv_made[4] != vw or iv_made[5] != vh {
-        iv_make(z, vw, vh)
+        iv[3] = iv[3] + 1
+        -- the key only says "built" when a picture was: a failed build
+        -- is tried again next frame
+        if not iv_make(z, vw, vh) {
+            iv_made[0] = 0 - 1
+            give back
+        }
         iv_made[0] = iv_decodes[0]
         iv_made[1] = z
         iv_made[2] = iv[1]
         iv_made[3] = iv[2]
         iv_made[4] = vw
         iv_made[5] = vh
-        iv[3] = iv[3] + 1
     }
     if iv_pic.length() == 0 { give back }
     pilot pw = width_of(iv_pic[0])
