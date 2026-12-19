@@ -9702,6 +9702,9 @@ task file_key(key: int) -> bool {
         ap[55] = 0
         if fresh {
             ap[13] = 0
+            -- a second key pressed without Ctrl (Ctrl+K S, Ctrl+K V) would
+            -- type its letter too
+            if not ctrl() or alt() { key_eat[0] = 1 }
             if key == 15 { do_action("open_folder") }
             else if key == 19 { do_action("save_all") }
             else if key == 22 { do_action("md_preview") }
