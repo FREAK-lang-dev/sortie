@@ -455,10 +455,17 @@ task md_inline(text: word) -> void {
             }
         }
         if b == 42 or b == 95 {
-            -- for _, a neighbouring _ counts as part of the word too
-            -- (snake__case's second _ doesn't open italics)
-            pilot prev_word = i > 0 and (md_word_byte(text.byte_at(i - 1)) or (b == 95 and text.byte_at(i - 1) == 95))
-            pilot next_word = i + 1 < n and (md_word_byte(text.byte_at(i + 1)) or (b == 95 and text.byte_at(i + 1) == 95))
+            -- for _, the bytes around its whole run of _ count (so
+            -- snake__case's second _ doesn't open italics, while the
+            -- third _ of ___both___ still does)
+            pilot mut rs = i
+            pilot mut re = i + 1
+            if b == 95 {
+                repeat while rs > 0 and text.byte_at(rs - 1) == 95 { rs -= 1 }
+                repeat while re < n and text.byte_at(re) == 95 { re += 1 }
+            }
+            pilot prev_word = rs > 0 and md_word_byte(text.byte_at(rs - 1))
+            pilot next_word = re < n and md_word_byte(text.byte_at(re))
             -- snake_case stays as it is; a lone * between spaces too
             pilot opens = not md_has(style, MS_ITALIC) and i + 1 < n and text.byte_at(i + 1) != 32 and (b == 42 or not prev_word)
             pilot closes = md_has(style, MS_ITALIC) and i > 0 and text.byte_at(i - 1) != 32 and (b == 42 or not next_word)

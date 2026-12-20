@@ -150,6 +150,10 @@ task t6() -> void {
     test_assert_int("bold", 1, md_run_style(0))
     test_assert_word("tail plain", " tail and snake__case__x", md_run_text(1))
     test_assert_int("tail style", 0, md_run_style(1))
+    md_inline("___both___ x")
+    test_assert_word("triple underscores", "both", md_run_text(0))
+    test_assert_int("bold and italic", 3, md_run_style(0))
+    test_assert_word("then plain", " x", md_run_text(1))
 }
 
 task main() {
