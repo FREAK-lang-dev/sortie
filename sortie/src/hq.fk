@@ -492,7 +492,8 @@ fixed pilot HQ_CMD_DYNAMIC = "CD DATE TIME RANDOM ERRORLEVEL CMDEXTVERSION CMDCM
 -- the two Sortie always adds, Sortie's own, or one of cmd's dynamic
 -- variables (names ignore ASCII case, as on Windows).
 task hq_env_set(name: word, env: List<word>) -> bool {
-    if name.contains(" ") or name.contains("=") { give back false }
+    -- Windows allows spaces in names ("MY DIR"), never =
+    if name.contains("=") { give back false }
     if hq_same_name(name, "NO_COLOR") or hq_same_name(name, "FREAK_PLAIN") { give back true }
     pilot dynamic = HQ_CMD_DYNAMIC.split(" ")
     for each k in 0..dynamic.length() {
