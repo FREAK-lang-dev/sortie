@@ -352,6 +352,41 @@ task md_find_ticks(s: word, ticks: int, from: int) -> int {
     give back 0 - 1
 }
 
+-- The backtick runs of the text md_inline is reading, left to right: where
+-- each starts, its length, and the index of the next run of the same
+-- length (-1 none), so finding a code span's closing run is one lookup.
+pilot mut mt_at: List<int> = []
+pilot mut mt_len: List<int> = []
+pilot mut mt_next: List<int> = []
+
+task md_index_ticks(s: word) -> void {
+    mt_at.clear()
+    mt_len.clear()
+    mt_next.clear()
+    pilot mut longest = 0
+    pilot mut j = 0
+    repeat while j < s.length() {
+        if s.byte_at(j) == 96 {
+            pilot mut r = 0
+            repeat while j + r < s.length() and s.byte_at(j + r) == 96 { r += 1 }
+            mt_at.push(j)
+            mt_len.push(r)
+            mt_next.push(0 - 1)
+            if r > longest { longest = r }
+            j += r
+        } else { j += 1 }
+    }
+    -- walking back, the last run seen of each length is the next one
+    pilot mut seen: List<int> = []
+    repeat longest + 1 times { seen.push(0 - 1) }
+    pilot mut k = mt_at.length() - 1
+    repeat while k >= 0 {
+        mt_next[k] = seen[mt_len[k]]
+        seen[mt_len[k]] = k
+        k -= 1
+    }
+}
+
 -- Splits text into styled runs (md_runs and friends read them).
 task md_inline(text: word) -> void {
     mi_style.clear()
@@ -368,6 +403,9 @@ task md_inline(text: word) -> void {
     pilot mut no_label_end = false
     pilot mut no_url_end = false
     pilot mut no_angle_end = false
+    -- backtick runs, indexed when the first one comes up; rk follows i
+    pilot mut indexed = false
+    pilot mut rk = 0
     repeat while i < n {
         pilot b = text.byte_at(i)
         -- \x: x as it is
@@ -381,7 +419,19 @@ task md_inline(text: word) -> void {
             pilot mut ticks = 1
             repeat while i + ticks < n and text.byte_at(i + ticks) == 96 { ticks += 1 }
             pilot mut end = 0 - 1
-            if not dead_ticks.contains(ticks) { end = md_find_ticks(text, ticks, i + ticks) }
+            if not dead_ticks.contains(ticks) {
+                if not indexed {
+                    md_index_ticks(text)
+                    indexed = true
+                }
+                repeat while rk < mt_at.length() and mt_at[rk] + mt_len[rk] <= i { rk += 1 }
+                if rk < mt_at.length() and mt_at[rk] == i {
+                    if mt_next[rk] >= 0 { end = mt_at[mt_next[rk]] }
+                } else {
+                    -- i is inside a run (an escaped ` came first): search
+                    end = md_find_ticks(text, ticks, i + ticks)
+                }
+            }
             if end > 0 {
                 md_push_run(style, cur, "")
                 cur = ""

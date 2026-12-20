@@ -154,6 +154,21 @@ task t6() -> void {
     test_assert_word("triple underscores", "both", md_run_text(0))
     test_assert_int("bold and italic", 3, md_run_style(0))
     test_assert_word("then plain", " x", md_run_text(1))
+    -- many unclosed backtick lengths, then a span whose closer is far right
+    pilot mut ladder = "`a` "
+    pilot mut run = ""
+    repeat 300 times {
+        run = run + "`"
+        if run.length() > 1 { ladder = ladder + run + " " }
+    }
+    md_inline(ladder + "`b`")
+    test_assert_word("first span", "a", md_run_text(0))
+    test_assert_word("last span", "b", md_run_text(md_runs() - 1))
+    test_assert_int("last is code", 4, md_run_style(md_runs() - 1))
+    -- an escaped ` leaves the rest of its run as a shorter run
+    md_inline("\\``a` b")
+    test_assert_word("escaped tick", "`", md_run_text(0))
+    test_assert_word("span after escape", "a", md_run_text(1))
 }
 
 task main() {
