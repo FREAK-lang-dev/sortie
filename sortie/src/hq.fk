@@ -484,12 +484,20 @@ task hq_script_text(command: word, env: List<word>) -> word {
     give back "@echo off\r\nchcp 65001 >nul\r\n" + out + "\r\n"
 }
 
+-- cmd.exe's dynamic variables: it expands them though no environment
+-- block holds them (command extensions are on by default)
+fixed pilot HQ_CMD_DYNAMIC = "CD DATE TIME RANDOM ERRORLEVEL CMDEXTVERSION CMDCMDLINE HIGHESTNUMANODENUMBER __CD__ __APPDIR__"
+
 -- Whether the environment a task runs in sets name: one of its env pairs,
--- the two Sortie always adds, or Sortie's own (names ignore ASCII case, as
--- on Windows).
+-- the two Sortie always adds, Sortie's own, or one of cmd's dynamic
+-- variables (names ignore ASCII case, as on Windows).
 task hq_env_set(name: word, env: List<word>) -> bool {
     if name.contains(" ") or name.contains("=") { give back false }
     if hq_same_name(name, "NO_COLOR") or hq_same_name(name, "FREAK_PLAIN") { give back true }
+    pilot dynamic = HQ_CMD_DYNAMIC.split(" ")
+    for each k in 0..dynamic.length() {
+        if hq_same_name(name, dynamic[k]) { give back true }
+    }
     for each k in 0..env.length() {
         pilot pair: word = env[k]
         pilot eq = hq_find(pair, "=")
