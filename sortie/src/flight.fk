@@ -600,8 +600,9 @@ task fp_manifest(text: word) -> void {
                 ml = delim
                 continue
             }
-            -- all on one line: its text (escapes left as written)
+            -- all on one line: its text (basic strings decode escapes)
             text_value = rest.substring(0, end_at)
+            if delim == "\"\"\"" { text_value = fp_unescape(text_value) }
         } else {
             ok_value = fp_value(kv[1])
             if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
@@ -683,6 +684,29 @@ task fp_triple_end(s: word, q: int) -> int {
         i += 1
     }
     give back 0 - 1
+}
+
+-- Decodes the escapes of a TOML basic string's text (\" \\ \n \t \r; any
+-- other escaped byte stands for itself, as fp_string reads them).
+task fp_unescape(s: word) -> word {
+    pilot mut out = ""
+    pilot mut start = 0
+    pilot mut i = 0
+    repeat while i < s.length() {
+        if s.byte_at(i) == 92 and i + 1 < s.length() {
+            out = out + s.substring(start, i - start)
+            pilot e = s.byte_at(i + 1)
+            if e == 110 { out = out + "\n" }
+            else if e == 116 { out = out + "\t" }
+            else if e == 114 { out = out + "\r" }
+            else { out = out + s.substring(i + 1, 1) }
+            i += 2
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    give back out + s.substring(start, s.length() - start)
 }
 
 -- The index of the first needle in s (-1 none).

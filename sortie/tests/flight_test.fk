@@ -196,6 +196,10 @@ task t7() -> void {
     -- a multi-line string ends at the first three-quote run, not inside an escape
     fp_manifest("[project]\nname = \"\"\"\na \\\"\"\" b\n\"\"\"\nversion = \"2\"\n")
     test_assert_word("escaped quotes don't end it", "2", fp_project_version())
+    -- one-line basic triple strings decode escapes; literal ones keep backslashes
+    fp_manifest("[project]\nentry = \"\"\"src/my\\\"tool\\\\x.fk\"\"\"\nversion = '''a\\b'''\n")
+    test_assert_word("basic escapes decoded", "src/my\"tool\\x.fk", fp_project_entry())
+    test_assert_word("literal backslash kept", "a\\b", fp_project_version())
 }
 
 -- text after a header's ] makes it no header (its keys count nowhere)
