@@ -452,27 +452,44 @@ task hq_task_script(command: word, env: List<word>) -> word {
 -- %NAME% (also %NAME:~1,2% and %NAME:a=b%) expands only when NAME is set
 -- and every other % is plain text, while a batch file empties unset names,
 -- reads %1 and %* as its own arguments and drops a lone %. So %NAME% stays
--- when NAME is set (by the task's env or Sortie's own) and every other %
--- becomes %%, which also turns a prompt-style FOR variable (%i) into the
--- batch spelling (%%i).
+-- when NAME is set (by the task's env, Sortie's own, or a set command on
+-- an earlier line of the task) and every other % becomes %%, which also
+-- turns a prompt-style FOR variable (%i) into the batch spelling (%%i).
 task hq_script_text(command: word, env: List<word>) -> word {
+    pilot mut known: List<word> = []
+    for each k in 0..env.length() { known.push(env[k]) }
+    pilot lines = command.replace("\r\n", "\n").split("\n")
+    pilot mut out = "@echo off\r\nchcp 65001 >nul\r\n"
+    for each n in 0..lines.length() {
+        pilot line: word = lines[n]
+        out = out + hq_script_line(line, known) + "\r\n"
+        -- a line's own %NAME% was read before it ran, so its set only
+        -- counts from the next line on (as at a prompt and in batch files)
+        pilot assigned = hq_set_name(line)
+        if assigned != "" { known.push(assigned + "=") }
+    }
+    give back out
+}
+
+-- One line of the batch file: line's % signs rewritten (hq_script_text).
+task hq_script_line(line: word, env: List<word>) -> word {
     pilot mut out = ""
     pilot mut start = 0
     pilot mut i = 0
-    repeat while i < command.length() {
-        if command.byte_at(i) != 37 {
+    repeat while i < line.length() {
+        if line.byte_at(i) != 37 {
             i += 1
             continue
         }
-        out = out + command.substring(start, i - start)
+        out = out + line.substring(start, i - start)
         pilot mut j = i + 1
-        repeat while j < command.length() and command.byte_at(j) != 37 { j += 1 }
+        repeat while j < line.length() and line.byte_at(j) != 37 { j += 1 }
         pilot mut name = ""
-        if j < command.length() { name = command.substring(i + 1, j - i - 1) }
+        if j < line.length() { name = line.substring(i + 1, j - i - 1) }
         pilot colon = hq_find(name, ":")
         if colon > 0 { name = name.substring(0, colon) }
         if name != "" and hq_env_set(name, env) {
-            out = out + command.substring(i, j + 1 - i)
+            out = out + line.substring(i, j + 1 - i)
             i = j + 1
         } else {
             out = out + "%%"
@@ -480,8 +497,27 @@ task hq_script_text(command: word, env: List<word>) -> word {
         }
         start = i
     }
-    out = out + command.substring(start, command.length() - start)
-    give back "@echo off\r\nchcp 65001 >nul\r\n" + out + "\r\n"
+    give back out + line.substring(start, line.length() - start)
+}
+
+-- The variable a line's set command assigns ("" if it is no set):
+-- set NAME=..., set "NAME=...", set /a NAME+=..., set /p NAME=..., with
+-- an optional @ in front.
+task hq_set_name(line: word) -> word {
+    pilot mut t = line.trim()
+    if t.starts_with("@") { t = t.substring(1, t.length() - 1).trim() }
+    if t.length() < 5 or not hq_same_name(t.substring(0, 4), "set ") { give back "" }
+    t = t.substring(4, t.length() - 4).trim()
+    if t.length() > 3 and t.byte_at(0) == 47 and t.byte_at(2) == 32 {
+        t = t.substring(3, t.length() - 3).trim()
+    }
+    if t.starts_with("\"") { t = t.substring(1, t.length() - 1) }
+    pilot eq = hq_find(t, "=")
+    if eq <= 0 { give back "" }
+    pilot mut e = eq
+    -- set /a's compound operators (+= -= *= /= %= &= |= ^= <<= >>=)
+    repeat while e > 0 and "+-*/%&|^<>".contains(t.substring(e - 1, 1)) { e -= 1 }
+    give back t.substring(0, e).trim()
 }
 
 -- cmd.exe's dynamic variables: it expands them though no environment

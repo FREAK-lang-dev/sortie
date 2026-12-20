@@ -396,6 +396,7 @@ task t17() -> void {
     test_assert_word("set names expand", "@echo off\r\nchcp 65001 >nul\r\ntype \"%PATH:~0,3%\\%my_dir%\" %no_color%\r\n", hq_script_text("type \"%PATH:~0,3%\\%my_dir%\" %no_color%", task_env))
     test_assert_word("dynamic variables expand", "@echo off\r\nchcp 65001 >nul\r\necho \"%CD%\" %errorlevel% %RANDOM:~0,1%\r\n", hq_script_text("echo \"%CD%\" %errorlevel% %RANDOM:~0,1%", no_env))
     test_assert_word("names with spaces", "@echo off\r\nchcp 65001 >nul\r\necho \"%my dir%\"\r\n", hq_script_text("echo \"%my dir%\"", task_env))
+    test_assert_word("set on an earlier line", "@echo off\r\nchcp 65001 >nul\r\nset SORTIE_LOCAL=ready & echo %%SORTIE_LOCAL%%\r\n@set /a \"SORTIE_N+=2\"\r\necho \"%SORTIE_LOCAL%\" %SORTIE_N% %%SORTIE_NOT_SET%%\r\n", hq_script_text("set SORTIE_LOCAL=ready & echo %SORTIE_LOCAL%\n@set /a \"SORTIE_N+=2\"\r\necho \"%SORTIE_LOCAL%\" %SORTIE_N% %SORTIE_NOT_SET%", no_env))
     test_assert_word("for variable", "@echo off\r\nchcp 65001 >nul\r\nfor %%i in (\"a b\") do echo %%i\r\n", hq_script_text("for %i in (\"a b\") do echo %i", no_env))
     test_assert("drive folder with spaces", hq_script_dir_ok("C:\\Users\\Ana Maria\\AppData\\Local\\Temp"))
     test_assert("network folder", hq_script_dir_ok("\\\\host\\share\\tmp"))
