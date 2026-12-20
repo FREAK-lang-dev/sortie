@@ -194,7 +194,8 @@ task t7() -> void {
     test_assert_word("content quote kept", "Say \"hi\"", fp_project_name())
     test_assert_word("literal content quote kept", "it'", fp_project_version())
     -- a multi-line string ends at the first three-quote run, not inside an escape
-    fp_manifest("[project]\nname = \"\"\"\na \\\"\"\" b\n\"\"\"\nversion = \"2\"\n")
+    fp_manifest("[project]\nname = \"\"\"\na \\\"\"\" b\n[tests]\nfake = \"x.fk\"\n\"\"\"\nversion = \"2\"\n")
+    test_assert_int("no fake test from inside the string", 0, fp_test_count())
     test_assert_word("escaped quotes don't end it", "2", fp_project_version())
     -- one-line basic triple strings decode escapes; literal ones keep backslashes
     fp_manifest("[project]\nentry = \"\"\"src/my\\\"tool\\\\x.fk\"\"\"\nversion = '''a\\b'''\n")
