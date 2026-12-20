@@ -579,7 +579,7 @@ task fp_manifest(text: word) -> void {
         pilot line: word = lines[n]
         if ml != "" {
             -- its lines are text, never headers or keys
-            if line.contains(ml) { ml = "" }
+            if fp_triple_end(line, ml.byte_at(0)) >= 0 { ml = "" }
             continue
         }
         pilot t = line.trim()
@@ -595,7 +595,7 @@ task fp_manifest(text: word) -> void {
         if v.starts_with("\"\"\"") or v.starts_with("'''") {
             pilot delim = v.substring(0, 3)
             pilot rest = v.substring(3, v.length() - 3)
-            pilot end_at = fp_first(rest, delim)
+            pilot end_at = fp_triple_end(rest, delim.byte_at(0))
             if end_at < 0 {
                 ml = delim
                 continue
@@ -658,6 +658,31 @@ task fp_test_result(line: word) -> List<word> {
     out.push(line.substring(open_at + 2, close_at - open_at - 2))
     out.push(outcome)
     give back out
+}
+
+-- Where the text of a triple-quoted string ends in s (the part after its
+-- opening quotes): the start of the last three quotes of the first run of
+-- three or more q bytes, so up to two quotes just before the delimiter stay
+-- text ("""Say "hi"""" is Say "hi"). In basic strings (q is ") a
+-- backslash escapes the next byte. -1 when the string doesn't end in s.
+task fp_triple_end(s: word, q: int) -> int {
+    pilot mut i = 0
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if q == 34 and b == 92 {
+            i += 2
+            continue
+        }
+        if b == q {
+            pilot mut j = i
+            repeat while j < s.length() and s.byte_at(j) == q { j += 1 }
+            if j - i >= 3 { give back j - 3 }
+            i = j
+            continue
+        }
+        i += 1
+    }
+    give back 0 - 1
 }
 
 -- The index of the first needle in s (-1 none).
