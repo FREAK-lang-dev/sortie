@@ -4577,6 +4577,9 @@ pilot mut pk_edit: List<int> = []
 pilot mut pk_key: List<word> = []
 pilot mut pk_label: List<word> = []
 pilot mut pk_note: List<word> = []
+-- the project folder the rows came from (a pick made after Ctrl+Tab to
+-- another project would otherwise apply them there)
+pilot mut pk_dir: List<word> = [""]
 
 -- The folder sortie.toml belongs in: the project's (hangar.toml) folder
 -- around the active file or the explorer's folder, else the explorer's.
@@ -4705,6 +4708,7 @@ task open_pick(what: int) -> void {
         give back
     }
     pilot found = load_plan(dir)
+    pk_dir[0] = dir
     pk_key.clear()
     pk_label.clear()
     pk_note.clear()
@@ -7080,10 +7084,11 @@ task pl_accept() -> void {
             pilot label: word = pk_label[pl_items[ap[36]]]
             pilot edit = pk_edit[pl_items[ap[36]]] == 1
             pl_close()
-            if edit { edit_plan() }
+            if not same_path(pk_dir[0], plan_dir()) { status("The project changed since this list opened, so nothing was picked. Open it again.") }
+            else if edit { edit_plan() }
             else if ap[74] == PICK_RUN {
                 ap_w[20] = key
-                ap_w[21] = plan_dir()
+                ap_w[21] = pk_dir[0]
                 status("F5 runs " + label + " in " + tree_base(ap_w[21]))
             } else if ap[74] == PICK_TASK { run_task(key) }
         } else { pl_close() }
