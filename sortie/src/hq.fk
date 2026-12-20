@@ -391,7 +391,9 @@ task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> boo
         exe = hq_runnable(process::env("COMSPEC"))
         if exe == "" { exe = hq_runnable("C:\\Windows\\System32\\cmd.exe") }
         args.push("/D")
-        pilot script = hq_task_script(command, env)
+        -- no shell: no batch file either (nothing would delete it)
+        pilot mut script = ""
+        if exe != "" { script = hq_task_script(command, env) }
         if script != "" {
             -- no /S: cmd keeps the two quotes the runtime puts around a
             -- path with spaces when they hold just a program's name
