@@ -143,11 +143,21 @@ task t5() -> void {
 
 -- the template parses clean
 task t6() -> void {
-    test_assert_int("template is clean", 0, fp_load(fp_template("src/game.fk")))
+    test_assert_int("template is clean", 0, fp_load(fp_template("src/game.fk", false)))
     test_assert_word("template run file", "src/game.fk", fp_run_file(0))
     test_assert_int("template tasks", 2, fp_task_count())
-    test_assert_int("template without an entry", 0, fp_load(fp_template("")))
+    test_assert_int("template without an entry", 0, fp_load(fp_template("", false)))
     test_assert_word("default file", "src/main.fk", fp_run_file(0))
+    -- an entry with spaces, quotes and backslashes round-trips, and the
+    -- check command keeps it one shell argument
+    test_assert_int("odd entry is clean", 0, fp_load(fp_template("src/it's my \"tool\".fk", false)))
+    test_assert_word("odd entry file", "src/it's my \"tool\".fk", fp_run_file(0))
+    test_assert_word("sh quoting", "freak check 'src/it'\\''s my \"tool\".fk'", fp_task_command(0))
+    test_assert_int("windows entry is clean", 0, fp_load(fp_template("src\\my tool.fk", true)))
+    test_assert_word("windows file", "src\\my tool.fk", fp_run_file(0))
+    test_assert_word("cmd quoting", "freak check \"src\\my tool.fk\"", fp_task_command(0))
+    fp_load(fp_template("src\\plain.fk", true))
+    test_assert_word("plain stays bare", "freak check src\\plain.fk", fp_task_command(0))
 }
 
 -- hangar.toml's project, tests and dependencies
@@ -171,6 +181,43 @@ task t7() -> void {
     test_assert_word("odd spec as written", "3 x", fp_dep_spec(2))
     fp_manifest("")
     test_assert_int("empty manifest", 0, fp_test_count() + fp_dep_count())
+    -- a multi-line string's lines are text, not tables or keys
+    pilot mut m = "[project]\nname = \"x\"\ndescription = \"\"\"\nUsage:\n[tests]\nexample = \"tests/example.fk\"\n\"\"\"\nversion = '''1.2.3'''\n"
+    m = m + "notes = '''\n[dependencies]\nfake = \"1\"\n'''\n[tests]\nreal = \"tests/real_test.fk\"\n"
+    fp_manifest(m)
+    test_assert_int("only the real test", 1, fp_test_count())
+    test_assert_word("real test", "real", fp_test_name(0))
+    test_assert_int("no fake dependency", 0, fp_dep_count())
+    test_assert_word("one-line literal string", "1.2.3", fp_project_version())
+    -- quotes just before the closing delimiter are text
+    fp_manifest("[project]\nname = \"\"\"Say \"hi\"\"\"\"\nversion = '''it''''\n")
+    test_assert_word("content quote kept", "Say \"hi\"", fp_project_name())
+    test_assert_word("literal content quote kept", "it'", fp_project_version())
+    -- a multi-line string ends at the first three-quote run, not inside an escape
+    fp_manifest("[project]\nname = \"\"\"\na \\\"\"\" b\n[tests]\nfake = \"x.fk\"\n\"\"\"\nversion = \"2\"\n")
+    test_assert_int("no fake test from inside the string", 0, fp_test_count())
+    test_assert_word("escaped quotes don't end it", "2", fp_project_version())
+    -- one-line basic triple strings decode escapes; literal ones keep backslashes
+    fp_manifest("[project]\nentry = \"\"\"src/my\\\"tool\\\\x.fk\"\"\"\nversion = '''a\\b'''\n")
+    test_assert_word("basic escapes decoded", "src/my\"tool\\x.fk", fp_project_entry())
+    test_assert_word("literal backslash kept", "a\\b", fp_project_version())
+}
+
+-- text after a header's ] makes it no header (its keys count nowhere)
+task t9() -> void {
+    pilot mut t = "[run.demo] typo\n"
+    t = t + "file = \"a.fk\"\n"
+    t = t + "[run.ok]   # fine\n"
+    test_assert_int("errors", 1, fp_load(t))
+    test_assert_word("which line", "line 1: a table header isn't closed, or has more than a # comment after its ]", fp_error(0))
+    test_assert_int("only the good one", 1, fp_run_count())
+    test_assert_word("good one", "ok", fp_run_name(0))
+    -- an env name with = would set another variable; values may hold =
+    pilot mut e = "[run.a]\nenv = \{ \"A=B\" = \"x\" }\n[task.b]\ncommand = \"go\"\nenv = \{ C = \"x=y\" }\n"
+    test_assert_int("env name errors", 1, fp_load(e))
+    test_assert_word("env name", "line 2: env: a name can't contain = (\"A=B\")", fp_error(0))
+    test_assert_int("bad env dropped", 0, fp_run_env(0).length())
+    test_assert_word("value with =", "C=x=y", fp_task_env(0)[0])
 }
 
 -- freak test's result lines
@@ -186,6 +233,7 @@ task t8() -> void {
     test_assert_word("build failed", "build_failed", b[2])
     test_assert_int("other line", 0, fp_test_result("  build: passed (3413 ms), exit 0").length())
     test_assert_int("no outcome", 0, fp_test_result("TEST x").length())
+    test_assert_int("empty outcome", 0, fp_test_result("TEST x [tests/x_test.fk]:   ").length())
 }
 
 task main() {
@@ -197,4 +245,5 @@ task main() {
     t6()
     t7()
     t8()
+    t9()
 }

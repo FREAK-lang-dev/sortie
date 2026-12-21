@@ -190,6 +190,11 @@ task fp_value_at(s: word, from: int) -> int {
                 fv_why[0] = "inline table entries look like NAME = \"value\""
                 give back 0 - 1
             }
+            -- entries become NAME=value: a quoted "A=B" would set A
+            if key.contains("=") {
+                fv_why[0] = "a name can't contain = (\"" + key + "\")"
+                give back 0 - 1
+            }
             i = fp_skip(s, i + 1)
             pilot mut val = ""
             if i < s.length() and (s.byte_at(i) == 34 or s.byte_at(i) == 39) {
@@ -302,7 +307,8 @@ task fp_split_args(s: word) -> List<word> {
 -- ── lines and headers ───────────────────────────────────────────────────
 
 -- A header line's name: "[run.game]" gives "run.game", "[task.\"a b\"]"
--- gives "task.a b"; "" when line isn't a header.
+-- gives "task.a b"; "" when line isn't a header. After the ] only spaces
+-- and a # comment may follow ("[run.a] typo" isn't a header).
 task fp_header(line: word) -> word {
     pilot t = line.trim()
     if not t.starts_with("[") { give back "" }
@@ -310,7 +316,11 @@ task fp_header(line: word) -> word {
     pilot mut i = 1
     repeat while i < t.length() {
         pilot b = t.byte_at(i)
-        if b == 93 { give back out }
+        if b == 93 {
+            pilot rest = t.substring(i + 1, t.length() - i - 1).trim()
+            if rest == "" or rest.starts_with("#") { give back out }
+            give back ""
+        }
         if b == 34 or b == 39 {
             fv_items.clear()
             pilot e = fp_string(t, i)
@@ -389,7 +399,7 @@ task fp_load(text: word) -> int {
             pilot h = fp_header(t)
             sec = 3
             if h == "" {
-                fp_note(n + 1, "a table header isn't closed")
+                fp_note(n + 1, "a table header isn't closed, or has more than a # comment after its ]")
             } else if h.starts_with("run.") and h.length() > 4 {
                 pilot name = h.substring(4, h.length() - 4)
                 if fp_run_index(name) >= 0 { fp_note(n + 1, "there is already a run configuration called " + name) }
@@ -506,8 +516,10 @@ task fp_task_index(name: word) -> int {
 task fp_error_count() -> int { give back fp_err.length() }
 task fp_error(i: int) -> word { give back fp_err[i] }
 
--- What Run > Edit Run Configurations writes into a new sortie.toml.
-task fp_template(entry: word) -> word {
+-- What Run > Edit Run Configurations writes into a new sortie.toml. The
+-- entry goes in as a TOML string, and in the check task's command also
+-- quoted for the shell (cmd.exe when windows) so spaces stay one argument.
+task fp_template(entry: word, windows: bool) -> word {
     pilot mut file = entry
     if file == "" { file = "src/main.fk" }
     pilot mut t = "# Sortie run configurations and tasks.\n"
@@ -515,16 +527,37 @@ task fp_template(entry: word) -> word {
     t = t + "# (\"default\" is plain freak run). Run > Run Task... runs a task in the\n"
     t = t + "# output panel. Paths are relative to this file's folder.\n\n"
     t = t + "[run.debug]\n"
-    t = t + "file = \"" + file + "\"\n"
+    t = t + "file = " + fp_toml_string(file) + "\n"
     t = t + "args = [\"--verbose\"]\n"
     t = t + "env = \{ FREAK_LOG = \"debug\" }\n"
     t = t + "cwd = \".\"\n"
     t = t + "flags = [\"--O0\"]\n\n"
     t = t + "[task.check]\n"
-    t = t + "command = \"freak check " + file + "\"\n\n"
+    t = t + "command = " + fp_toml_string("freak check " + fp_shell_quote(file, windows)) + "\n\n"
     t = t + "[task.outdated]\n"
     t = t + "command = \"freak hangar outdated\"\n"
     give back t
+}
+
+-- text as a TOML basic string: "..." with \ and " escaped (control
+-- characters as \uXXXX would be overkill for paths and commands)
+task fp_toml_string(text: word) -> word {
+    give back "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+-- One shell argument: as is when it has only plain characters, else
+-- single-quoted for sh ('\'' for a quote inside) or double-quoted for
+-- cmd.exe (Windows paths can't hold a ").
+task fp_shell_quote(arg: word, windows: bool) -> word {
+    pilot mut plain = arg != ""
+    for each i in 0..arg.length() {
+        pilot b = arg.byte_at(i)
+        pilot ok_byte = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 46 or b == 47 or b == 95 or b == 45 or b == 43 or b == 58 or b == 44 or (windows and b == 92) or b >= 128
+        if not ok_byte { plain = false }
+    }
+    if plain { give back arg }
+    if windows { give back "\"" + arg + "\"" }
+    give back "'" + arg.replace("'", "'\\''") + "'"
 }
 
 -- ── hangar.toml ─────────────────────────────────────────────────────────
@@ -540,8 +573,15 @@ task fp_manifest(text: word) -> void {
     fp_dep_s.clear()
     pilot lines = text.replace("\r\n", "\n").split("\n")
     pilot mut sec = ""
+    -- inside a multi-line string: the delimiter that ends it (\"\"\" or ''')
+    pilot mut ml = ""
     for each n in 0..lines.length() {
         pilot line: word = lines[n]
+        if ml != "" {
+            -- its lines are text, never headers or keys
+            if fp_triple_end(line, ml.byte_at(0)) >= 0 { ml = "" }
+            continue
+        }
         pilot t = line.trim()
         if t.starts_with("[") {
             sec = fp_header(t)
@@ -549,9 +589,24 @@ task fp_manifest(text: word) -> void {
         }
         pilot kv = fp_pair(t)
         if kv.length() == 0 { continue }
-        pilot ok_value = fp_value(kv[1])
+        pilot v = kv[1].trim()
+        pilot mut ok_value = false
         pilot mut text_value = ""
-        if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
+        if v.starts_with("\"\"\"") or v.starts_with("'''") {
+            pilot delim = v.substring(0, 3)
+            pilot rest = v.substring(3, v.length() - 3)
+            pilot end_at = fp_triple_end(rest, delim.byte_at(0))
+            if end_at < 0 {
+                ml = delim
+                continue
+            }
+            -- all on one line: its text (basic strings decode escapes)
+            text_value = rest.substring(0, end_at)
+            if delim == "\"\"\"" { text_value = fp_unescape(text_value) }
+        } else {
+            ok_value = fp_value(kv[1])
+            if ok_value and (fv_kind[0] == 1 or fv_kind[0] == 4) { text_value = fv_items[0] }
+        }
         if sec == "project" {
             if kv[0] == "name" { fp_proj[0] = text_value }
             if kv[0] == "version" { fp_proj[1] = text_value }
@@ -597,10 +652,61 @@ task fp_test_result(line: word) -> List<word> {
     pilot open_at = fp_first(line, " [")
     pilot close_at = fp_last(line, "]: ")
     if open_at < 5 or close_at < open_at { give back out }
+    pilot outcome = line.substring(close_at + 3, line.length() - close_at - 3).trim()
+    -- "TEST x [p]: " with nothing after isn't a result
+    if outcome == "" { give back out }
     out.push(line.substring(5, open_at - 5))
     out.push(line.substring(open_at + 2, close_at - open_at - 2))
-    out.push(line.substring(close_at + 3, line.length() - close_at - 3).trim())
+    out.push(outcome)
     give back out
+}
+
+-- Where the text of a triple-quoted string ends in s (the part after its
+-- opening quotes): the start of the last three quotes of the first run of
+-- three or more q bytes, so up to two quotes just before the delimiter stay
+-- text ("""Say "hi"""" is Say "hi"). In basic strings (q is ") a
+-- backslash escapes the next byte. -1 when the string doesn't end in s.
+task fp_triple_end(s: word, q: int) -> int {
+    pilot mut i = 0
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if q == 34 and b == 92 {
+            i += 2
+            continue
+        }
+        if b == q {
+            pilot mut j = i
+            repeat while j < s.length() and s.byte_at(j) == q { j += 1 }
+            if j - i >= 3 { give back j - 3 }
+            i = j
+            continue
+        }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+-- Decodes the escapes of a TOML basic string's text (\" \\ \n \t \r; any
+-- other escaped byte stands for itself, as fp_string reads them).
+task fp_unescape(s: word) -> word {
+    pilot mut out = ""
+    pilot mut start = 0
+    pilot mut i = 0
+    repeat while i < s.length() {
+        if s.byte_at(i) == 92 and i + 1 < s.length() {
+            out = out + s.substring(start, i - start)
+            pilot e = s.byte_at(i + 1)
+            if e == 110 { out = out + "\n" }
+            else if e == 116 { out = out + "\t" }
+            else if e == 114 { out = out + "\r" }
+            else { out = out + s.substring(i + 1, 1) }
+            i += 2
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    give back out + s.substring(start, s.length() - start)
 }
 
 -- The index of the first needle in s (-1 none).

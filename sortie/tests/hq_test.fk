@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -206,8 +206,10 @@ task t10b() -> void {
     test_assert("both live", hq_term_live(2) and hq_term_live(5))
     test_assert("send to the second", hq_send_to(5, "Y=five; echo in-$Y", "$ "))
     test_assert("second answers", wait_term_at(5, "in-five"))
-    test_assert("send to the first", hq_send_to(2, "echo in-$Y-two", "$ "))
-    test_assert("first has no Y", wait_term_at(2, "in--two"))
+    -- the runner's own environment may export a Y: clear it first, so
+    -- only a leak from slot 5 could show
+    test_assert("send to the first", hq_send_to(2, "unset Y; echo in-$\{Y-none\}-two", "$ "))
+    test_assert("first has no Y", wait_term_at(2, "in-none-two"))
     pilot mut crossed = false
     for each i in 0..hq_term_line_count(2) {
         if hq_term_line(2, i) == "in-five" { crossed = true }
@@ -360,7 +362,11 @@ task t15() -> void {
 task t16() -> void {
     if hq_windows() { give back }
     pilot script = "/tmp/sortie-hq-test-" + int_to_word(process::pid()) + ".sh"
-    fs::write(script, "#!/bin/sh\necho 'TEST one [tests/one_test.fk]: passed'\necho '  build: passed'\nsleep 0.3\necho 'TEST two [tests/two_test.fk]: failed'\necho '1 passed, 1 failed (2 tests)'\n")
+    -- the second result waits for the go file the test writes once it
+    -- has taken the first (at most ~10 s, so a broken test can't hang)
+    pilot go = script + ".go"
+    pilot gone = fs::delete(go)
+    fs::write(script, "#!/bin/sh\necho 'TEST one [tests/one_test.fk]: passed'\necho '  build: passed'\nn=0\nwhile [ ! -f " + go + " ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\necho 'TEST two [tests/two_test.fk]: failed'\necho '1 passed, 1 failed (2 tests)'\n")
     pilot made = process::exec("chmod 700 " + script)
     hq_use_freak(script)
     pilot mut args: List<word> = ["test"]
@@ -369,12 +375,37 @@ task t16() -> void {
     pilot first = hq_take_tests()
     test_assert_int("one result so far", 1, first.length())
     test_assert_word("result line", "TEST one [tests/one_test.fk]: passed", first[0])
+    fs::write(go, "go\n")
     test_assert("summary", wait_line("1 passed, 1 failed (2 tests)"))
     pilot second = hq_take_tests()
     test_assert_int("then the other", 1, second.length())
     test_assert_word("second line", "TEST two [tests/two_test.fk]: failed", second[0])
     test_assert_int("nothing twice", 0, hq_take_tests().length())
     fs::delete(script)
+    fs::delete(go)
+}
+
+-- Windows tasks with quotes go through a batch file; which temp folders
+-- cmd /C "<folder>\x.cmd" can run from
+task t17() -> void {
+    pilot no_env: List<word> = []
+    test_assert_word("batch text", "@echo off\r\nchcp 65001 >nul\r\ntype \"C:\\My Project\\in.txt\"\r\n", hq_script_text("type \"C:\\My Project\\in.txt\"", no_env))
+    -- % signs mean in the batch file what they meant typed
+    pilot task_env: List<word> = ["My_Dir=x", "MY DIR=y"]
+    test_assert_word("percent kept as text", "@echo off\r\nchcp 65001 >nul\r\nfreak check \"src/%%1.fk\" 50%% %%SORTIE_SURELY_UNSET%%\r\n", hq_script_text("freak check \"src/%1.fk\" 50% %SORTIE_SURELY_UNSET%", no_env))
+    test_assert_word("set names expand", "@echo off\r\nchcp 65001 >nul\r\ntype \"%PATH:~0,3%\\%my_dir%\" %no_color%\r\n", hq_script_text("type \"%PATH:~0,3%\\%my_dir%\" %no_color%", task_env))
+    test_assert_word("dynamic variables expand", "@echo off\r\nchcp 65001 >nul\r\necho \"%CD%\" %errorlevel% %RANDOM:~0,1%\r\n", hq_script_text("echo \"%CD%\" %errorlevel% %RANDOM:~0,1%", no_env))
+    test_assert_word("names with spaces", "@echo off\r\nchcp 65001 >nul\r\necho \"%my dir%\"\r\n", hq_script_text("echo \"%my dir%\"", task_env))
+    test_assert_word("set on an earlier line", "@echo off\r\nchcp 65001 >nul\r\nset SORTIE_LOCAL=ready & echo %%SORTIE_LOCAL%%\r\n@set /a \"SORTIE_N+=2\"\r\necho \"%SORTIE_LOCAL%\" %SORTIE_N% %%SORTIE_NOT_SET%%\r\n", hq_script_text("set SORTIE_LOCAL=ready & echo %SORTIE_LOCAL%\n@set /a \"SORTIE_N+=2\"\r\necho \"%SORTIE_LOCAL%\" %SORTIE_N% %SORTIE_NOT_SET%", no_env))
+    test_assert_word("for variable", "@echo off\r\nchcp 65001 >nul\r\nfor %%i in (\"a b\") do echo %%i\r\n", hq_script_text("for %i in (\"a b\") do echo %i", no_env))
+    test_assert("drive folder with spaces", hq_script_dir_ok("C:\\Users\\Ana Maria\\AppData\\Local\\Temp"))
+    test_assert("network folder", hq_script_dir_ok("\\\\host\\share\\tmp"))
+    test_assert("not relative", not hq_script_dir_ok("tmp\\x"))
+    test_assert("not empty", not hq_script_dir_ok(""))
+    test_assert("no ampersand", not hq_script_dir_ok("C:\\Users\\A&B\\Temp"))
+    test_assert("no brackets", not hq_script_dir_ok("C:\\Temp (x86)"))
+    test_assert("no percent", not hq_script_dir_ok("C:\\100%\\Temp"))
+    test_assert("no trailing backslash", not hq_script_dir_ok("C:\\Temp\\"))
 }
 
 task main() {
@@ -395,4 +426,5 @@ task main() {
     t12()
     t15()
     t16()
+    t17()
 }

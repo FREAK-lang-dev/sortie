@@ -97,7 +97,7 @@ writes an example):
 [run.demo]
 args = ["--level", "3"]          # the program's arguments
 env = { LOG = "debug" }          # extra environment variables
-cwd = "data"                     # working folder, relative to this file
+cwd = "."                        # working folder, relative to this file
 flags = ["--c"]                  # extra `freak run` flags
 # file = "src/tool.fk"           # another entry file
 

@@ -69,6 +69,26 @@ task md_indent(line: word) -> int {
     give back n
 }
 
+-- line without its first cols columns of indentation (a tab reaches the
+-- next multiple of four; the columns of a tab past cols stay as spaces).
+task md_drop_columns(line: word, cols: int) -> word {
+    pilot mut col = 0
+    pilot mut i = 0
+    repeat while i < line.length() and col < cols {
+        pilot b = line.byte_at(i)
+        if b == 32 { col += 1 }
+        else if b == 9 { col = (col / 4 + 1) * 4 }
+        else { give back line.substring(i, line.length() - i) }
+        i += 1
+    }
+    pilot mut pad = ""
+    repeat while col > cols {
+        pad = pad + " "
+        col -= 1
+    }
+    give back pad + line.substring(i, line.length() - i)
+}
+
 -- "#", "##", ... followed by a space: the level (0 when not a heading).
 task md_heading_level(t: word) -> int {
     pilot mut n = 0
@@ -144,6 +164,16 @@ task md_table_rule(cells: word) -> bool {
     give back true
 }
 
+-- The run of ` or ~ that t starts with (0 for any other start).
+task md_fence_run(t: word) -> int {
+    if t == "" { give back 0 }
+    pilot c = t.byte_at(0)
+    if c != 96 and c != 126 { give back 0 }
+    pilot mut n = 0
+    repeat while n < t.length() and t.byte_at(n) == c { n += 1 }
+    give back n
+}
+
 -- Splits a document into blocks (md_count and friends read them).
 task md_parse(text: word) -> void {
     mb_kind.clear()
@@ -154,6 +184,8 @@ task md_parse(text: word) -> void {
     pilot lines = text.replace("\r\n", "\n").split("\n")
     pilot mut para = ""
     pilot mut para_line = 0
+    -- the paragraph's last line ended in two spaces: a hard break follows
+    pilot mut para_break = false
     pilot mut fence = ""
     pilot mut fence_at = 0 - 1
     pilot mut table = false
@@ -162,7 +194,9 @@ task md_parse(text: word) -> void {
         pilot t = raw.trim()
         -- inside a fence: lines as they are, until the closing fence
         if fence != "" {
-            if t.starts_with(fence) {
+            -- closed by a run of the same character at least as long,
+            -- alone on its line (```` holds a ``` line)
+            if md_fence_run(t) >= fence.length() and t.byte_at(0) == fence.byte_at(0) and md_fence_run(t) == t.length() {
                 if fence_at >= 0 and fence_at < mb_kind.length() {
                     -- mark the fence's first and last lines (one line: both)
                     pilot last = mb_kind.length() - 1
@@ -178,12 +212,12 @@ task md_parse(text: word) -> void {
             }
             continue
         }
-        if t.starts_with("```") or t.starts_with("~~~") {
+        if md_fence_run(t) >= 3 {
             if para != "" {
                 md_add(MD_PARA, 0, para, para_line, "")
                 para = ""
             }
-            fence = t.substring(0, 3)
+            fence = t.substring(0, md_fence_run(t))
             fence_at = mb_kind.length()
             table = false
             continue
@@ -200,7 +234,7 @@ task md_parse(text: word) -> void {
         -- four spaces in, after a blank line: an indented code line
         pilot ind = md_indent(raw)
         if ind >= 4 and para == "" and (mb_kind.length() == 0 or mb_kind[mb_kind.length() - 1] == MD_BLANK or mb_kind[mb_kind.length() - 1] == MD_CODE) and md_bullet_text(t) == "" and md_number_len(t) == 0 {
-            md_add(MD_CODE, 3, raw.substring(4, raw.length() - 4).replace("\t", "    "), n, "")
+            md_add(MD_CODE, 3, md_drop_columns(raw, 4).replace("\t", "    "), n, "")
             continue
         }
         pilot hl = md_heading_level(t)
@@ -220,8 +254,10 @@ task md_parse(text: word) -> void {
         }
         if hl > 0 {
             pilot mut h = t.substring(hl, t.length() - hl).trim()
-            -- closing #s are decoration
-            repeat while h.ends_with("#") { h = h.substring(0, h.length() - 1) }
+            -- closing #s after a space are decoration; "# C#" keeps its #
+            pilot mut k = 0
+            repeat while k < h.length() and h.byte_at(h.length() - 1 - k) == 35 { k += 1 }
+            if k > 0 and (k == h.length() or h.byte_at(h.length() - 1 - k) == 32 or h.byte_at(h.length() - 1 - k) == 9) { h = h.substring(0, h.length() - k) }
             md_add(MD_HEADING, hl, h.trim(), n, "")
         } else if md_is_rule(t) {
             md_add(MD_RULE, 0, "", n, "")
@@ -242,12 +278,13 @@ task md_parse(text: word) -> void {
         } else if para == "" {
             para = t
             para_line = n
-        } else if raw.ends_with("  ") {
-            -- two trailing spaces: a line break, kept as a newline
-            para = para + "\n" + t
+            para_break = raw.ends_with("  ")
         } else {
-            -- a lazy line under a list item continues the item
-            para = para + " " + t
+            -- two trailing spaces end a line with a break (kept as a
+            -- newline); else the lines join (a lazy line under a list
+            -- item continues the item)
+            if para_break { para = para + "\n" + t } else { para = para + " " + t }
+            para_break = raw.ends_with("  ")
         }
     }
     if para != "" { md_add(MD_PARA, 0, para, para_line, "") }
@@ -291,12 +328,63 @@ task md_word_byte(b: int) -> bool {
 -- The index of needle in s from `from` on (-1 none).
 task md_find(s: word, needle: word, from: int) -> int {
     pilot n = needle.length()
+    pilot first = needle.byte_at(0)
     pilot mut i = from
     repeat while i + n <= s.length() {
-        if s.substring(i, n) == needle { give back i }
+        if s.byte_at(i) == first and s.substring(i, n) == needle { give back i }
         i += 1
     }
     give back 0 - 1
+}
+
+-- The next run of exactly ticks backticks in s from `from` on (-1 none):
+-- part of a longer run doesn't count.
+task md_find_ticks(s: word, ticks: int, from: int) -> int {
+    pilot mut j = from
+    repeat while j < s.length() {
+        if s.byte_at(j) == 96 {
+            pilot mut r = 0
+            repeat while j + r < s.length() and s.byte_at(j + r) == 96 { r += 1 }
+            if r == ticks { give back j }
+            j += r
+        } else { j += 1 }
+    }
+    give back 0 - 1
+}
+
+-- The backtick runs of the text md_inline is reading, left to right: where
+-- each starts, its length, and the index of the next run of the same
+-- length (-1 none), so finding a code span's closing run is one lookup.
+pilot mut mt_at: List<int> = []
+pilot mut mt_len: List<int> = []
+pilot mut mt_next: List<int> = []
+
+task md_index_ticks(s: word) -> void {
+    mt_at.clear()
+    mt_len.clear()
+    mt_next.clear()
+    pilot mut longest = 0
+    pilot mut j = 0
+    repeat while j < s.length() {
+        if s.byte_at(j) == 96 {
+            pilot mut r = 0
+            repeat while j + r < s.length() and s.byte_at(j + r) == 96 { r += 1 }
+            mt_at.push(j)
+            mt_len.push(r)
+            mt_next.push(0 - 1)
+            if r > longest { longest = r }
+            j += r
+        } else { j += 1 }
+    }
+    -- walking back, the last run seen of each length is the next one
+    pilot mut seen: List<int> = []
+    repeat longest + 1 times { seen.push(0 - 1) }
+    pilot mut k = mt_at.length() - 1
+    repeat while k >= 0 {
+        mt_next[k] = seen[mt_len[k]]
+        seen[mt_len[k]] = k
+        k -= 1
+    }
 }
 
 -- Splits text into styled runs (md_runs and friends read them).
@@ -308,6 +396,16 @@ task md_inline(text: word) -> void {
     pilot mut cur = ""
     pilot mut i = 0
     pilot n = text.length()
+    -- searches that found nothing find nothing later on either (each
+    -- starts further right), so they aren't repeated: a paragraph of
+    -- 8,000 [ or ` stays linear. Backtick run lengths with no closing run:
+    pilot mut dead_ticks: List<int> = []
+    pilot mut no_label_end = false
+    pilot mut no_url_end = false
+    pilot mut no_angle_end = false
+    -- backtick runs, indexed when the first one comes up; rk follows i
+    pilot mut indexed = false
+    pilot mut rk = 0
     repeat while i < n {
         pilot b = text.byte_at(i)
         -- \x: x as it is
@@ -320,8 +418,20 @@ task md_inline(text: word) -> void {
         if b == 96 {
             pilot mut ticks = 1
             repeat while i + ticks < n and text.byte_at(i + ticks) == 96 { ticks += 1 }
-            pilot fence = text.substring(i, ticks)
-            pilot end = md_find(text, fence, i + ticks)
+            pilot mut end = 0 - 1
+            if not dead_ticks.contains(ticks) {
+                if not indexed {
+                    md_index_ticks(text)
+                    indexed = true
+                }
+                repeat while rk < mt_at.length() and mt_at[rk] + mt_len[rk] <= i { rk += 1 }
+                if rk < mt_at.length() and mt_at[rk] == i {
+                    if mt_next[rk] >= 0 { end = mt_at[mt_next[rk]] }
+                } else {
+                    -- i is inside a run (an escaped ` came first): search
+                    end = md_find_ticks(text, ticks, i + ticks)
+                }
+            }
             if end > 0 {
                 md_push_run(style, cur, "")
                 cur = ""
@@ -329,15 +439,24 @@ task md_inline(text: word) -> void {
                 i = end + ticks
                 continue
             }
+            -- an unclosed run is text, whole (its tail isn't a shorter run)
+            if not dead_ticks.contains(ticks) { dead_ticks.push(ticks) }
+            cur = cur + text.substring(i, ticks)
+            i += ticks
+            continue
         }
         -- [text](url) and ![alt](url)
         if b == 91 or (b == 33 and i + 1 < n and text.byte_at(i + 1) == 91) {
             pilot image = b == 33
             pilot mut open = i
             if image { open = i + 1 }
-            pilot close = md_find(text, "](", open)
+            pilot mut close = 0 - 1
+            if not no_label_end { close = md_find(text, "](", open) }
+            if close < 0 { no_label_end = true }
             if close > open {
-                pilot end = md_find(text, ")", close + 2)
+                pilot mut end = 0 - 1
+                if not no_url_end { end = md_find(text, ")", close + 2) }
+                if end < 0 { no_url_end = true }
                 if end > close {
                     md_push_run(style, cur, "")
                     cur = ""
@@ -356,8 +475,9 @@ task md_inline(text: word) -> void {
             }
         }
         -- <https://...>
-        if b == 60 {
+        if b == 60 and not no_angle_end {
             pilot end = md_find(text, ">", i + 1)
+            if end < 0 { no_angle_end = true }
             if end > i {
                 pilot inner = text.substring(i + 1, end - i - 1)
                 if inner.starts_with("http://") or inner.starts_with("https://") or inner.starts_with("mailto:") {
@@ -371,8 +491,12 @@ task md_inline(text: word) -> void {
         }
         -- ** or __: bold; * or _: italic; ~~: strike
         if (b == 42 or b == 95) and i + 1 < n and text.byte_at(i + 1) == b {
-            pilot before_ok = b == 42 or i == 0 or not md_word_byte(text.byte_at(i - 1))
-            if before_ok {
+            -- __ inside a word stays text: an opening one needs no word
+            -- before it, a closing one no word after it
+            pilot mut edge_ok = b == 42
+            if not edge_ok and md_has(style, MS_BOLD) { edge_ok = i + 2 >= n or not md_word_byte(text.byte_at(i + 2)) }
+            else if not edge_ok { edge_ok = i == 0 or not md_word_byte(text.byte_at(i - 1)) }
+            if edge_ok {
                 md_push_run(style, cur, "")
                 cur = ""
                 style = md_flip(style, MS_BOLD)
@@ -381,8 +505,17 @@ task md_inline(text: word) -> void {
             }
         }
         if b == 42 or b == 95 {
-            pilot prev_word = i > 0 and md_word_byte(text.byte_at(i - 1))
-            pilot next_word = i + 1 < n and md_word_byte(text.byte_at(i + 1))
+            -- for _, the bytes around its whole run of _ count (so
+            -- snake__case's second _ doesn't open italics, while the
+            -- third _ of ___both___ still does)
+            pilot mut rs = i
+            pilot mut re = i + 1
+            if b == 95 {
+                repeat while rs > 0 and text.byte_at(rs - 1) == 95 { rs -= 1 }
+                repeat while re < n and text.byte_at(re) == 95 { re += 1 }
+            }
+            pilot prev_word = rs > 0 and md_word_byte(text.byte_at(rs - 1))
+            pilot next_word = re < n and md_word_byte(text.byte_at(re))
             -- snake_case stays as it is; a lone * between spaces too
             pilot opens = not md_has(style, MS_ITALIC) and i + 1 < n and text.byte_at(i + 1) != 32 and (b == 42 or not prev_word)
             pilot closes = md_has(style, MS_ITALIC) and i > 0 and text.byte_at(i - 1) != 32 and (b == 42 or not next_word)

@@ -34,6 +34,11 @@ pilot mut hq_status: List<int> = [0, 0, 0, 0, 0, 0]
 -- per slot: what ran ("freak run"), the folder it ran in
 pilot mut hq_label: List<word> = ["", "", "", "", "", ""]
 pilot mut hq_cwd: List<word> = ["", "", "", "", "", ""]
+-- the program each slot's job started (freak, the shell of a task, ...)
+pilot mut hq_launched: List<word> = ["", "", "", "", "", ""]
+-- Windows: the batch file the running task is in ("" none), files made
+pilot mut hq_script: List<word> = [""]
+pilot mut hq_script_n: List<int> = [0]
 -- the file slot 1 checks, and the files whose checks newer ones cut
 -- short (each once, oldest first)
 pilot mut hq_check_file: List<word> = [""]
@@ -386,11 +391,22 @@ task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> boo
         exe = hq_runnable(process::env("COMSPEC"))
         if exe == "" { exe = hq_runnable("C:\\Windows\\System32\\cmd.exe") }
         args.push("/D")
-        args.push("/S")
-        args.push("/C")
-        -- the runtime quotes each argument; /S strips those outer quotes
-        -- and runs the rest as typed (a " inside reaches cmd as \")
-        args.push(command)
+        -- no shell: no batch file either (nothing would delete it)
+        pilot mut script = ""
+        if exe != "" { script = hq_task_script(command, env) }
+        if script != "" {
+            -- no /S: cmd keeps the two quotes the runtime puts around a
+            -- path with spaces when they hold just a program's name
+            args.push("/C")
+            args.push(script)
+        } else {
+            args.push("/S")
+            args.push("/C")
+            -- the runtime quotes each argument; /S strips those outer
+            -- quotes and runs the rest as typed (no " inside, see
+            -- hq_task_script)
+            args.push(command)
+        }
     } else {
         exe = hq_runnable("/bin/sh")
         args.push("-c")
@@ -405,6 +421,160 @@ task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> boo
     }
     hq_launch(0, exe, args, env, true)
     give back true
+}
+
+-- The runtime passes each argument CRT-quoted, so a " inside a command
+-- reaches cmd.exe as \", which cmd doesn't read as an escape: quoted paths
+-- with spaces break. Such a command goes into a batch file in %TEMP%
+-- instead (UTF-8 after chcp 65001, so non-ASCII text survives), and cmd
+-- runs that. Gives back its path, or "" to pass the command itself (no
+-- quote in it, or no usable temp folder). hq_script_text keeps its %
+-- signs meaning what they mean typed (env: the task's NAME=value pairs).
+-- Untested on real Windows so far.
+task hq_task_script(command: word, env: List<word>) -> word {
+    if not command.contains("\"") { give back "" }
+    pilot mut dir = process::env("TEMP")
+    if dir == "" { dir = process::env("TMP") }
+    if not hq_script_dir_ok(dir) { give back "" }
+    hq_drop_script()
+    hq_script_n[0] = hq_script_n[0] + 1
+    pilot path = dir + "\\sortie-task-" + word_from_int(process::pid()) + "-" + word_from_int(hq_script_n[0]) + ".cmd"
+    pilot t = fs::write_checked(path, hq_script_text(command, env))
+    pilot written = fs::result_ok(t)
+    fs::result_release(t)
+    if not written { give back "" }
+    hq_script[0] = path
+    give back path
+}
+
+-- The batch file's text for command (CRLF line ends), with its % signs
+-- rewritten so the file runs what typing command at a prompt would: there
+-- %NAME% (also %NAME:~1,2% and %NAME:a=b%) expands only when NAME is set
+-- and every other % is plain text, while a batch file empties unset names,
+-- reads %1 and %* as its own arguments and drops a lone %. So %NAME% stays
+-- when NAME is set (by the task's env, Sortie's own, or a set command on
+-- an earlier line of the task) and every other % becomes %%, which also
+-- turns a prompt-style FOR variable (%i) into the batch spelling (%%i).
+task hq_script_text(command: word, env: List<word>) -> word {
+    pilot mut known: List<word> = []
+    for each k in 0..env.length() { known.push(env[k]) }
+    pilot lines = command.replace("\r\n", "\n").split("\n")
+    pilot mut out = "@echo off\r\nchcp 65001 >nul\r\n"
+    for each n in 0..lines.length() {
+        pilot line: word = lines[n]
+        out = out + hq_script_line(line, known) + "\r\n"
+        -- a line's own %NAME% was read before it ran, so its set only
+        -- counts from the next line on (as at a prompt and in batch files)
+        pilot assigned = hq_set_name(line)
+        if assigned != "" { known.push(assigned + "=") }
+    }
+    give back out
+}
+
+-- One line of the batch file: line's % signs rewritten (hq_script_text).
+task hq_script_line(line: word, env: List<word>) -> word {
+    pilot mut out = ""
+    pilot mut start = 0
+    pilot mut i = 0
+    repeat while i < line.length() {
+        if line.byte_at(i) != 37 {
+            i += 1
+            continue
+        }
+        out = out + line.substring(start, i - start)
+        pilot mut j = i + 1
+        repeat while j < line.length() and line.byte_at(j) != 37 { j += 1 }
+        pilot mut name = ""
+        if j < line.length() { name = line.substring(i + 1, j - i - 1) }
+        pilot colon = hq_find(name, ":")
+        if colon > 0 { name = name.substring(0, colon) }
+        if name != "" and hq_env_set(name, env) {
+            out = out + line.substring(i, j + 1 - i)
+            i = j + 1
+        } else {
+            out = out + "%%"
+            i += 1
+        }
+        start = i
+    }
+    give back out + line.substring(start, line.length() - start)
+}
+
+-- The variable a line's set command assigns ("" if it is no set):
+-- set NAME=..., set "NAME=...", set /a NAME+=..., set /p NAME=..., with
+-- an optional @ in front.
+task hq_set_name(line: word) -> word {
+    pilot mut t = line.trim()
+    if t.starts_with("@") { t = t.substring(1, t.length() - 1).trim() }
+    if t.length() < 5 or not hq_same_name(t.substring(0, 4), "set ") { give back "" }
+    t = t.substring(4, t.length() - 4).trim()
+    if t.length() > 3 and t.byte_at(0) == 47 and t.byte_at(2) == 32 {
+        t = t.substring(3, t.length() - 3).trim()
+    }
+    if t.starts_with("\"") { t = t.substring(1, t.length() - 1) }
+    pilot eq = hq_find(t, "=")
+    if eq <= 0 { give back "" }
+    pilot mut e = eq
+    -- set /a's compound operators (+= -= *= /= %= &= |= ^= <<= >>=)
+    repeat while e > 0 and "+-*/%&|^<>".contains(t.substring(e - 1, 1)) { e -= 1 }
+    give back t.substring(0, e).trim()
+}
+
+-- cmd.exe's dynamic variables: it expands them though no environment
+-- block holds them (command extensions are on by default)
+fixed pilot HQ_CMD_DYNAMIC = "CD DATE TIME RANDOM ERRORLEVEL CMDEXTVERSION CMDCMDLINE HIGHESTNUMANODENUMBER __CD__ __APPDIR__"
+
+-- Whether the environment a task runs in sets name: one of its env pairs,
+-- the two Sortie always adds, Sortie's own, or one of cmd's dynamic
+-- variables (names ignore ASCII case, as on Windows).
+task hq_env_set(name: word, env: List<word>) -> bool {
+    -- Windows allows spaces in names ("MY DIR"), never =
+    if name.contains("=") { give back false }
+    if hq_same_name(name, "NO_COLOR") or hq_same_name(name, "FREAK_PLAIN") { give back true }
+    pilot dynamic = HQ_CMD_DYNAMIC.split(" ")
+    for each k in 0..dynamic.length() {
+        if hq_same_name(name, dynamic[k]) { give back true }
+    }
+    for each k in 0..env.length() {
+        pilot pair: word = env[k]
+        pilot eq = hq_find(pair, "=")
+        if eq > 0 and hq_same_name(pair.substring(0, eq), name) { give back true }
+    }
+    give back process::env(name) != ""
+}
+
+-- a == b ignoring ASCII case
+task hq_same_name(a: word, b: word) -> bool {
+    if a.length() != b.length() { give back false }
+    for each k in 0..a.length() {
+        pilot mut x = a.byte_at(k)
+        pilot mut y = b.byte_at(k)
+        if x >= 97 and x <= 122 { x -= 32 }
+        if y >= 97 and y <= 122 { y -= 32 }
+        if x != y { give back false }
+    }
+    give back true
+}
+
+-- A temp folder cmd /C "<it>\x.cmd" can run from: absolute (X:\ or \\),
+-- and nothing cmd treats as special between the quotes (& < > ( ) @ ^ |
+-- % ! "), which would make cmd drop the quotes around a path with spaces.
+task hq_script_dir_ok(dir: word) -> bool {
+    if dir.length() < 3 or dir.ends_with("\\") { give back false }
+    pilot drive = dir.byte_at(1) == 58 and dir.byte_at(2) == 92
+    if not drive and not dir.starts_with("\\\\") { give back false }
+    for each i in 0..dir.length() {
+        pilot b = dir.byte_at(i)
+        if b == 38 or b == 60 or b == 62 or b == 40 or b == 41 or b == 64 or b == 94 or b == 124 or b == 37 or b == 33 or b == 34 { give back false }
+    }
+    give back true
+}
+
+-- Deletes the last task's batch file (if any).
+task hq_drop_script() -> void {
+    if hq_script[0] == "" { give back }
+    pilot gone = fs::delete(hq_script[0])
+    hq_script[0] = ""
 }
 
 -- Clears a slot for a new job: a running one is stopped (a check it cuts
@@ -428,6 +598,7 @@ task hq_reset(slot: int, kind: int, label: word, cwd: word) -> void {
     if slot == 0 {
         hq_lines.clear()
         hq_tests.clear()
+        hq_drop_script()
     } else { hq_check_lines.clear() }
     hq_tail_out[slot] = ""
     hq_tail_err[slot] = ""
@@ -457,6 +628,7 @@ task hq_next_check_file(label: word) -> word {
 -- Spawns exe with args in the slot hq_reset prepared. keep_input leaves
 -- stdin open for the panel's input line (runs and tasks).
 task hq_launch(slot: int, exe: word, args: List<word>, env: List<word>, keep_input: bool) -> void {
+    hq_launched[slot] = exe
     pilot t = process::command_new(exe)
     for each i in 0..args.length() { process::command_arg(t, args[i]) }
     if hq_cwd[slot] != "" { process::command_cwd(t, hq_cwd[slot]) }
@@ -536,7 +708,7 @@ task hq_finish(slot: int) -> void {
     hq_status[slot] = process::command_status(t)
     hq_exit[slot] = process::command_exit_code(t)
     pilot failed = hq_status[slot] == 3 or hq_status[slot] == 8
-    pilot why = "Couldn't start " + hq_exe[0] + ": " + process::command_error(t)
+    pilot why = "Couldn't start " + hq_launched[slot] + ": " + process::command_error(t)
     if hq_is_term(slot) {
         if failed { hq_push_line(slot, "Couldn't start " + hq_label[slot] + ": " + process::command_error(t)) }
         else if hq_status[slot] == 7 { hq_push_line(slot, "(the shell was stopped; Enter starts a new one)") }
@@ -550,6 +722,7 @@ task hq_finish(slot: int) -> void {
     hq_live[slot] = 0
     hq_in_open[slot] = 0
     hq_t1[slot] = hq_now()
+    if slot == 0 { hq_drop_script() }
     if slot == 1 {
         if failed { hq_check_failed(why) }
         else { hq_merge_problems_as(hq_check_file[0], hq_check_lines, hq_cwd[1], hq_mirror[0], hq_mirror[1], hq_check_opts[1] == 1) }

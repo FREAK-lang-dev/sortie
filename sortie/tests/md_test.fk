@@ -116,10 +116,66 @@ task t5() -> void {
     test_assert_word("unclosed tick stays", " unclosed `tick", md_run_text(1))
 }
 
+-- review fixes: fences, indents, headings, breaks, inline edges
+task t6() -> void {
+    md_parse("````\n```\ninner\n```\n````\nafter")
+    test_assert_int("long fence holds a short one", 4, md_count())
+    test_assert_word("inner fence is code", "```", md_text(0))
+    test_assert_int("still code", CODE, md_kind(2))
+    test_assert_int("text after", PARA, md_kind(3))
+    md_parse("\tcode\n  \tmore\n     five")
+    test_assert_word("a tab is four columns", "code", md_text(0))
+    test_assert_word("spaces then a tab", "more", md_text(1))
+    test_assert_word("past four stays", " five", md_text(2))
+    md_parse("# C#\n## Sortie ##\n### ###")
+    test_assert_word("hash in the text stays", "C#", md_text(0))
+    test_assert_word("closing hashes go", "Sortie", md_text(1))
+    test_assert_word("only hashes", "", md_text(2))
+    md_parse("first  \nsecond\nthird  \nfourth")
+    test_assert_word("break after the spaced line", "first\nsecond third\nfourth", md_text(0))
+    md_inline("`a``b`")
+    test_assert_int("one code run", 1, md_runs())
+    test_assert_word("longer run inside", "a``b", md_run_text(0))
+    md_inline("``x` y")
+    test_assert_int("unclosed runs are text", 1, md_runs())
+    test_assert_word("kept whole", "``x` y", md_run_text(0))
+    -- unmatched openers don't rescan the rest each time
+    pilot mut many = ""
+    repeat 20000 times { many = many + "[<" }
+    many = many + " x`"
+    md_inline(many)
+    test_assert_word("all text", many, md_run_text(0))
+    md_inline("__bold__ tail and snake__case__x")
+    test_assert_word("bold word", "bold", md_run_text(0))
+    test_assert_int("bold", 1, md_run_style(0))
+    test_assert_word("tail plain", " tail and snake__case__x", md_run_text(1))
+    test_assert_int("tail style", 0, md_run_style(1))
+    md_inline("___both___ x")
+    test_assert_word("triple underscores", "both", md_run_text(0))
+    test_assert_int("bold and italic", 3, md_run_style(0))
+    test_assert_word("then plain", " x", md_run_text(1))
+    -- many unclosed backtick lengths, then a span whose closer is far right
+    pilot mut ladder = "`a` "
+    pilot mut run = ""
+    repeat 300 times {
+        run = run + "`"
+        if run.length() > 1 { ladder = ladder + run + " " }
+    }
+    md_inline(ladder + "`b`")
+    test_assert_word("first span", "a", md_run_text(0))
+    test_assert_word("last span", "b", md_run_text(md_runs() - 1))
+    test_assert_int("last is code", 4, md_run_style(md_runs() - 1))
+    -- an escaped ` leaves the rest of its run as a shorter run
+    md_inline("\\``a` b")
+    test_assert_word("escaped tick", "`", md_run_text(0))
+    test_assert_word("span after escape", "a", md_run_text(1))
+}
+
 task main() {
     t1()
     t2()
     t3()
     t4()
     t5()
+    t6()
 }
