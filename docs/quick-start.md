@@ -11,8 +11,9 @@ first (https://freaklang.dev, or the installers in the Freak-lang repo).
 - Windows: `irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.ps1 | iex`
 - Linux: `curl -fsSL https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.sh | bash`
 
-Check with `freak --version`. If Sortie still can't find it, set
-`SORTIE_FREAK` to the full path of `freak` / `freak.exe`.
+Check with `freak --version` and `hangar --version`: the installer puts both
+in the same folder, and the steps below need both on `PATH`.
+If Sortie still can't find `freak`, set `SORTIE_FREAK` to the full path of `freak` / `freak.exe`.
 
 ## 2. Make a project
 
