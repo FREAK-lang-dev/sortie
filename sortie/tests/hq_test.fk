@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_find_hangar, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -411,11 +411,22 @@ task t17() -> void {
 -- package commands run the hangar beside freak, without the "hangar" word
 task t18() -> void {
     if hq_windows() { give back }
-    pilot dir = "/tmp/sortie-hq-hangar-" + int_to_word(process::pid())
-    pilot made = process::exec("mkdir -p " + dir)
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-hq-hangar-")
+    if not fs::result_ok(made) {
+        test_assert_word("make the test folder", "", fs::result_error(made))
+        fs::result_release(made)
+        give back
+    }
+    pilot dir = fs::result_word(made)
+    fs::result_release(made)
     fs::write(dir + "/freak", "#!/bin/sh\necho \"freak:$*\"\n")
     fs::write(dir + "/hangar", "#!/bin/sh\necho \"hangar:$*\"\n")
     pilot ready = process::exec("chmod 700 " + dir + "/freak " + dir + "/hangar")
+    -- outside Windows a backslash is part of the file name, not a separator
+    hq_use_freak(dir + "/freak\\dev")
+    test_assert_word("hangar beside freak\\dev", hq_runnable(dir + "/hangar"), hq_find_hangar())
     hq_use_freak(dir + "/freak")
     pilot mut args: List<word> = ["hangar", "add", "kagami"]
     test_assert("hangar starts", hq_start(0, 8, args, "/tmp"))
