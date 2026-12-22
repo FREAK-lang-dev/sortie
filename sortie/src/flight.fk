@@ -535,7 +535,7 @@ task fp_template(entry: word, windows: bool) -> word {
     t = t + "[task.check]\n"
     t = t + "command = " + fp_toml_string("freak check " + fp_shell_quote(file, windows)) + "\n\n"
     t = t + "[task.outdated]\n"
-    t = t + "command = \"freak hangar outdated\"\n"
+    t = t + "command = \"hangar outdated\"\n"
     give back t
 }
 

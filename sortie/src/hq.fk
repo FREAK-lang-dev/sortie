@@ -172,6 +172,33 @@ task hq_find_freak() -> word {
     give back found
 }
 
+-- hangar ships next to freak and is its own command: the one beside the freak
+-- in use, else the one on PATH. "" when neither is there.
+task hq_find_hangar() -> word {
+    pilot freak = hq_find_freak()
+    pilot mut name = "hangar"
+    pilot mut sep = ":"
+    if hq_windows() {
+        name = "hangar.exe"
+        sep = ";"
+    }
+    -- hq_slashes keeps the length, so cut also fits freak itself
+    pilot slashed = hq_slashes(freak)
+    pilot mut cut = slashed.length()
+    repeat while cut > 0 and slashed.char_at(cut - 1) != "/" { cut -= 1 }
+    if cut > 0 {
+        pilot beside = hq_runnable(freak.substring(0, cut) + name)
+        if beside != "" { give back beside }
+    }
+    pilot dirs = process::env("PATH").split(sep)
+    for each i in 0..dirs.length() {
+        pilot d: word = dirs[i]
+        pilot found = hq_in_dir(d.trim().replace("\"", ""), name)
+        if found != "" { give back found }
+    }
+    give back ""
+}
+
 -- Forget the cached executable (after the user installs freak, say).
 task hq_forget_freak() -> void { hq_exe[0] = "" }
 
@@ -356,7 +383,11 @@ task hq_start(slot: int, kind: int, args: List<word>, cwd: word) -> bool {
 -- hq_start with environment variables for the child: "NAME=value" each
 -- (a run configuration's env; the program freak runs inherits them).
 task hq_start_env(slot: int, kind: int, args: List<word>, cwd: word, env: List<word>) -> bool {
-    hq_reset(slot, kind, "freak " + args.join(" "), cwd)
+    -- args that start with "hangar" run hangar itself with the rest
+    pilot packages = args.length() > 0 and args[0] == "hangar"
+    pilot mut label = "freak " + args.join(" ")
+    if packages { label = args.join(" ") }
+    hq_reset(slot, kind, label, cwd)
     if slot == 1 and args.length() > 1 {
         hq_check_file[0] = args[1]
         if hq_next_owner[0] != "" { hq_check_file[0] = hq_next_owner[0] }
@@ -375,7 +406,22 @@ task hq_start_env(slot: int, kind: int, args: List<word>, cwd: word, env: List<w
         }
         give back false
     }
-    hq_launch(slot, exe, args, env, kind == 3)
+    if not packages {
+        hq_launch(slot, exe, args, env, kind == 3)
+        give back true
+    }
+    pilot hangar = hq_find_hangar()
+    if hangar == "" {
+        hq_t1[slot] = hq_now()
+        hq_exit[slot] = 0 - 1
+        hq_status[slot] = 3
+        hq_push_line(slot, "Sortie found freak but not hangar, which FREAK installs next to it.")
+        hq_push_line(slot, "Reinstall FREAK (https://freaklang.dev), then try again.")
+        give back false
+    }
+    pilot mut rest: List<word> = []
+    for each i in 1..args.length() { rest.push(args[i]) }
+    hq_launch(slot, hangar, rest, env, kind == 3)
     give back true
 }
 
