@@ -23,7 +23,8 @@ Testing
 Hangar
 - Hangar view (the crate icon): the project's dependencies with their
   versions; Add Package, Search, Install, Update (all or one), Outdated,
-  Tree and Remove (asks first). The list follows hangar.toml.
+  Tree and Remove (asks first). The list follows hangar.toml. They run
+  the `hangar` installed next to freak.
 
 Terminals
 - Up to four terminals, each in its own tab with its own shell: + opens

@@ -408,6 +408,28 @@ task t17() -> void {
     test_assert("no trailing backslash", not hq_script_dir_ok("C:\\Temp\\"))
 }
 
+-- package commands run the hangar beside freak, without the "hangar" word
+task t18() -> void {
+    if hq_windows() { give back }
+    pilot dir = "/tmp/sortie-hq-hangar-" + int_to_word(process::pid())
+    pilot made = process::exec("mkdir -p " + dir)
+    fs::write(dir + "/freak", "#!/bin/sh\necho \"freak:$*\"\n")
+    fs::write(dir + "/hangar", "#!/bin/sh\necho \"hangar:$*\"\n")
+    pilot ready = process::exec("chmod 700 " + dir + "/freak " + dir + "/hangar")
+    hq_use_freak(dir + "/freak")
+    pilot mut args: List<word> = ["hangar", "add", "kagami"]
+    test_assert("hangar starts", hq_start(0, 8, args, "/tmp"))
+    test_assert_word("shown as typed", "hangar add kagami", hq_label_of(0))
+    test_assert("hangar ran", wait_line("hangar:add kagami"))
+    repeat 500 times {
+        if hq_busy(0) {
+            pilot changed = hq_poll()
+            time::sleep(10)
+        }
+    }
+    pilot gone = process::exec("rm -r " + dir)
+}
+
 task main() {
     t14()
     t13()
@@ -427,4 +449,5 @@ task main() {
     t15()
     t16()
     t17()
+    t18()
 }

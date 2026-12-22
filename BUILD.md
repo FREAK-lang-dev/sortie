@@ -41,7 +41,7 @@ freak build src/main.fk --c --link=freakui_x11 --link=X11 --lib-dir=<dir>
 
 ```
 cd sortie/examples/window
-freak hangar update
+hangar update
 freak build src/main.fk --c --link=freakui_headless --lib-dir=<dir with libfreakui_headless.so>
 FREAK_HEADLESS_SCRIPT=big.txt FREAK_HEADLESS_FRAMES=12 FREAK_HEADLESS_SHOT=shots/b_%d.ppm \
 SORTIE_TIMINGS=1 ./src/main some/file.fk

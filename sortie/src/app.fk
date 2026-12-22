@@ -5132,7 +5132,7 @@ task press_tests(x: int, y: int) -> void {
 
 -- ── the Hangar view: the project's packages ─────────────────────────────
 -- Lists hangar.toml's [dependencies]. Add, remove, update, install,
--- outdated and search run `freak hangar ...` in the output panel (slot 0,
+-- outdated and search run `hangar ...` in the output panel (slot 0,
 -- kind 8); the list reloads when the job ends. Nothing here publishes.
 
 pilot mut hg_name: List<word> = []
@@ -5166,7 +5166,7 @@ task open_hangar() -> void {
     sumi_redraw()
 }
 
--- Runs `freak <args>` (args start with "hangar") in the project folder.
+-- Runs `hangar ...` (args start with "hangar") in the project folder.
 task hangar_job(args: List<word>) -> void {
     hangar_load(false)
     hangar_job_in(hg_dir[0], args)
@@ -10055,8 +10055,8 @@ task name_hint() -> word {
     pilot k = ap[59]
     pilot mut where_at = rel_path(ap_w[7])
     if same_path(ap_w[7], tree_root()) { where_at = tree_root_name() }
-    if k == NAME_HANGAR_ADD { give back "Enter runs freak hangar add in " + tree_base(hg_dir[0]) + "; a path or git URL works too (name --path dir)." }
-    if k == NAME_HANGAR_SEARCH { give back "Enter runs freak hangar search; results show in the output panel." }
+    if k == NAME_HANGAR_ADD { give back "Enter runs hangar add in " + tree_base(hg_dir[0]) + "; a path or git URL works too (name --path dir)." }
+    if k == NAME_HANGAR_SEARCH { give back "Enter runs hangar search; results show in the output panel." }
     if k == NAME_SAVE_AS { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_OPEN_FILE { give back "No file dialog here: type a full path, then Enter." }
     if k == NAME_SYMBOL {

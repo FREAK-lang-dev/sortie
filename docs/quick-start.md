@@ -18,7 +18,7 @@ Check with `freak --version`. If Sortie still can't find it, set
 
 ```
 mkdir hello && cd hello
-freak hangar init
+hangar init
 ```
 
 That writes `hangar.toml` (the project file, like a `.csproj`) and
@@ -102,7 +102,7 @@ flags = ["--c"]                  # extra `freak run` flags
 # file = "src/tool.fk"           # another entry file
 
 [task.outdated]
-command = "freak hangar outdated"  # any shell command
+command = "hangar outdated"  # any shell command
 cwd = "."
 ```
 
@@ -167,7 +167,7 @@ task main() {
 | `&&`, `\|\|`, `!` | `and`, `or`, `not` |
 | `// comment` | `-- comment` |
 | `using System.IO;` | `use std::...`; file calls are `fs::...` |
-| NuGet / `.csproj` | Hangar / `hangar.toml` (`freak hangar add <pkg>`) |
+| NuGet / `.csproj` | Hangar / `hangar.toml` (`hangar add <pkg>`) |
 
 Statements end at the line end, no semicolons. `{name}` inside a string is
 interpolation.
