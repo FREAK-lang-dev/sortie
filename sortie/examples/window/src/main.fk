@@ -10,7 +10,7 @@
 -- load= resolves each call on first use, so a platform never touches the
 -- other's libraries. The headless test build keeps Sortie's own clipboard.
 use std::ffi
-use sortie::{sortie_begin, sortie_step, sortie_end, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
+use sortie::{sortie_is_worker, sortie_worker, sortie_use_worker, sortie_begin, sortie_step, sortie_end, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
 
 extern [C, load="user32"] {
     task OpenClipboard(owner: *mut c_void) -> c_int
@@ -144,6 +144,13 @@ task clipboard_read() -> word {
 }
 
 task main() {
+    -- Sortie starts itself a second time for slow file work; that copy has
+    -- no window
+    if sortie_is_worker() {
+        sortie_worker()
+        give back
+    }
+    sortie_use_worker(process::executable_path())
     -- no argument: the start page (Open Folder, recent folders), like VS Code
     pilot mut target = ""
     if process::args_count() > 1 { target = process::arg(1) }

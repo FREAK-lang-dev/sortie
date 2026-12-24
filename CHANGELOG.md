@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Speed
+- Typing no longer waits on the disk. The explorer asked the disk for the
+  real path of every visible file on every frame, which took seconds per
+  key on a network folder; now it compares names. Watching open files for
+  outside changes and copying a project for live checks moved to a helper
+  process (Sortie starts itself a second time, without a window).
+- A folder that takes over a quarter of a second to list isn't listed
+  again each time the window gets focus; View > Refresh still does it.
+
 Run and tasks
 - Run configurations in a `sortie.toml` next to `hangar.toml`: each
   `[run.NAME]` table sets the file to run, program `args`, `env`, the

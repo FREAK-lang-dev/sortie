@@ -243,6 +243,54 @@ task lv_sync(proj: word) -> word {
     give back root
 }
 
+-- Another process made this project's mirror (disk.fk's worker syncs it
+-- for the window). unsaved: files in it that hold unsaved text, so the
+-- next sync copies the disk's version again.
+task lv_adopt(proj: word, root: word, unsaved: List<word>) -> void {
+    pilot mut m = lv_index(proj)
+    if m < 0 {
+        lv_proj.push(proj)
+        lv_root.push(root)
+        m = lv_index(proj)
+    }
+    for each i in 0..unsaved.length() {
+        pilot e = lv_entry(m, unsaved[i])
+        if e >= 0 { lv_stamp[e] = "" }
+        else {
+            lv_of.push(m)
+            lv_rel.push(unsaved[i])
+            lv_stamp.push("")
+        }
+    }
+}
+
+-- The files lv_put filled in proj's mirror since the last call, handed
+-- over to whoever syncs it.
+task lv_take_unsaved(proj: word) -> List<word> {
+    pilot m = lv_index(proj)
+    pilot mut out: List<word> = []
+    pilot mut ko: List<int> = []
+    pilot mut kr: List<word> = []
+    pilot mut ks: List<word> = []
+    for each i in 0..lv_rel.length() {
+        if lv_of[i] == m and lv_stamp[i] == "" { out.push(lv_rel[i]) }
+        else {
+            ko.push(lv_of[i])
+            kr.push(lv_rel[i])
+            ks.push(lv_stamp[i])
+        }
+    }
+    lv_of.clear()
+    lv_rel.clear()
+    lv_stamp.clear()
+    for each k in 0..ko.length() {
+        lv_of.push(ko[k])
+        lv_rel.push(kr[k])
+        lv_stamp.push(ks[k])
+    }
+    give back out
+}
+
 -- Puts unsaved text in the mirror at rel; the next sync copies the disk
 -- file back (so a closed, unsaved tab stops counting).
 task lv_put(proj: word, rel: word, text: word) -> bool {

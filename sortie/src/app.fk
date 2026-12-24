@@ -13,6 +13,7 @@ use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_bl
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
+use self::disk::{disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
@@ -368,6 +369,7 @@ task save_active() -> void {
     if tb_crlf[a] == 1 { text = text.replace("\n", "\r\n") }
     pilot path: word = tb_path[a]
     pilot t = fs::write_checked(path, text)
+    forget_projects()
     if fs::result_ok(t) {
         sh_mark_saved()
         tb_dirty[a] = 0
@@ -394,22 +396,40 @@ task save_active() -> void {
 
 fixed pilot DISK_CHECK_MS = 1000
 
--- "size:modified ms" of a file, "gone" when it doesn't exist, "?" when it
--- can't be read (no news, so nothing is reloaded).
-task disk_stamp(path: word) -> word {
-    if path == "" { give back "" }
-    pilot t = fs::stat_checked(path)
-    pilot mut out = "?"
-    if fs::result_ok(t) {
-        if fs::result_kind(t) == 1 { out = word_from_int(fs::result_size(t)) + ":" + word_from_int(fs::result_modified_ms(t)) }
-    } else if fs::result_missing(t) { out = "gone" }
-    fs::result_release(t)
-    give back out
-}
+-- what the last look asked about: a file saved or reloaded since then has
+-- another stamp now, and its old answer doesn't count
+pilot mut wd_path: List<word> = []
+pilot mut wd_stamp: List<word> = []
 
 task watch_disk() -> void {
+    if disk_poll() {
+        for each k in 0..disk_found_count() {
+            pilot mut asked = ""
+            for each q in 0..wd_path.length() { if wd_path[q] == disk_found_path(k) { asked = wd_stamp[q] } }
+            for each i in 0..tb_path.length() {
+                if asked != "" and tb_canon[i] == disk_found_path(k) and tb_stamp[i] == asked { disk_changed(i, disk_found_stamp(k)) }
+            }
+        }
+    }
     if now() - ap[67] < DISK_CHECK_MS { give back }
     ap[67] = now()
+    if disk_has_worker() {
+        pilot mut paths: List<word> = []
+        pilot mut stamps: List<word> = []
+        for each i in 0..tb_path.length() {
+            paths.push(tb_canon[i])
+            stamps.push(tb_stamp[i])
+        }
+        if disk_look(paths, stamps) {
+            wd_path.clear()
+            wd_stamp.clear()
+            for each i in 0..paths.length() {
+                wd_path.push(paths[i])
+                wd_stamp.push(stamps[i])
+            }
+        }
+        give back
+    }
     for each i in 0..tb_path.length() {
         pilot was: word = tb_stamp[i]
         if was != "" {
@@ -490,6 +510,27 @@ task disk_changed(i: int, st: word) -> void {
     status("Reloaded " + tb_name[i] + " (changed outside Sortie)")
     check_file(tb_path[i])
     if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], text) }
+}
+
+-- The explorer folder's real path, asked from the disk once per folder.
+pilot mut rp: List<word> = ["", ""]
+task root_canon() -> word {
+    if rp[0] != tree_root() {
+        rp[0] = tree_root()
+        rp[1] = canon(tree_root())
+    }
+    give back rp[1]
+}
+
+-- Whether the explorer's file at path is tab i's, by name alone: this runs
+-- for every row of every frame, so it never asks the disk (a network
+-- folder answers in tenths of a second).
+task tree_path_is_tab(path: word, i: int) -> bool {
+    if i < 0 or tb_path[i] == "" { give back false }
+    if tb_path[i] == path { give back true }
+    pilot root = tree_root()
+    if not path.starts_with(root) { give back false }
+    give back same_path(tb_canon[i], root_canon() + path.substring(root.length(), path.length() - root.length()))
 }
 
 -- Closes a tab; a tab with unsaved changes needs a second click (or Ctrl+W).
@@ -1223,11 +1264,21 @@ task click_editor(x: int, y: int) -> void {
 
 -- Re-reads the tree; the picked row follows its file, wherever the new
 -- listing puts it (none if it's gone).
+-- Shows a folder in the explorer, noting how long listing it takes.
+task open_tree(root: word) -> void {
+    pilot started = now()
+    tree_set_root(root)
+    tree_cost[0] = now() - started
+}
+
 task refresh_tree() -> void {
+    forget_projects()
+    pilot started = now()
     git_refresh()
     pilot mut picked = ""
     if ap[10] >= 0 and ap[10] < tree_count() { picked = tree_path(ap[10]) }
     tree_refresh()
+    tree_cost[0] = now() - started
     ap[10] = 0 - 1
     if picked == "" { give back }
     for each row in 0..tree_count() {
@@ -1369,6 +1420,10 @@ task wheel(dy: int) -> void {
 -- [1 while the next typed character belongs to a key a binding took]
 pilot mut key_eat: List<int> = [0]
 
+-- [how long listing the explorer last took, in ms]
+pilot mut tree_cost: List<int> = [0]
+fixed pilot TREE_SLOW_MS = 250
+
 task handle_events() -> void {
     for each i in 0..sumi_event_count() {
         pilot kind = sumi_event_field(i, 0)
@@ -1455,7 +1510,8 @@ task handle_events() -> void {
             wheel(sumi_event_field(i, 7))
         } else if kind == 7 and pressed != 0 {
             -- back from another app: files may have changed
-            refresh_tree()
+            -- (on a folder slow to list, only View > Refresh lists it)
+            if tree_cost[0] < TREE_SLOW_MS { refresh_tree() } else { git_refresh() }
         } else if kind == 7 and pressed == 0 {
             ap[18] = 0
             ap[19] = 0
@@ -3260,7 +3316,7 @@ task paint_sidebar() -> void {
     repeat while row < tree_count() {
         pilot y = TREE_Y + row * ROW_H - ap[3]
         if y > h { break }
-        pilot active = not tree_is_dir(row) and ap[1] >= 0 and tab_of(tree_path(row)) == ap[1]
+        pilot active = not tree_is_dir(row) and ap[1] >= 0 and tree_path_is_tab(tree_path(row), ap[1])
         if row == ap[10] {
             pilot mut pick = C_PICK
             if ap[12] != 1 { pick = C_HOVER }
@@ -4458,7 +4514,48 @@ task dir_of(p: word) -> word {
 }
 
 -- The closest folder at or above path that has a hangar.toml ("" if none).
+-- Answers are kept: this is asked on every edit and by open menus, and
+-- each answer looks at several files. A quick answer is asked again after
+-- PROJECT_KEEP_MS; a slow one (a network folder) only after something that
+-- can change it, like a save or a refresh (forget_projects).
+fixed pilot PROJECT_KEEP_MS = 2000
+fixed pilot PROJECT_SLOW_MS = 20
+pilot mut pj_path: List<word> = []
+pilot mut pj_dir: List<word> = []
+pilot mut pj_until: List<int> = []
+
+task forget_projects() -> void {
+    pj_path.clear()
+    pj_dir.clear()
+    pj_until.clear()
+}
+
 task project_of(path: word) -> word {
+    pilot at = now()
+    for each i in 0..pj_path.length() {
+        if pj_path[i] == path {
+            if pj_until[i] == 0 or at < pj_until[i] { give back pj_dir[i] }
+        }
+    }
+    pilot dir = project_look(path)
+    pilot done_at = now()
+    pilot mut good_to = 0
+    if done_at - at < PROJECT_SLOW_MS { good_to = done_at + PROJECT_KEEP_MS }
+    for each i in 0..pj_path.length() {
+        if pj_path[i] == path {
+            pj_dir[i] = dir
+            pj_until[i] = good_to
+            give back dir
+        }
+    }
+    if pj_path.length() >= 64 { forget_projects() }
+    pj_path.push(path)
+    pj_dir.push(dir)
+    pj_until.push(good_to)
+    give back dir
+}
+
+task project_look(path: word) -> word {
     pilot mut dir = canon(path)
     if tree_kind_of(dir) == 1 { dir = dir_of(dir) }
     repeat 40 times {
@@ -5313,9 +5410,13 @@ task rel_in(file: word, proj: word) -> word {
 
 -- Whether file is one of the modules its project's hangar.toml declares.
 task is_module(file: word, proj: word) -> bool {
-    pilot rel = rel_in(file, proj)
+    give back is_module_in(proj, rel_in(file, proj))
+}
+
+-- The same, asking the hangar.toml in dir (a project folder or its mirror).
+task is_module_in(dir: word, rel: word) -> bool {
     if rel == "" { give back false }
-    pilot t = fs::read_ticket(tree_join(proj, "hangar.toml"))
+    pilot t = fs::read_ticket(tree_join(dir, "hangar.toml"))
     pilot mut toml = ""
     if fs::result_ok(t) { toml = fs::result_word(t) }
     fs::result_release(t)
@@ -5389,6 +5490,24 @@ task live_tick() -> void {
         check_file(tb_path[a])
         give back
     }
+    -- with a helper process the project's mirror is brought up to date
+    -- there; the check starts when it says so, with the text of then
+    pilot proj = project_of(tb_canon[a])
+    if disk_has_worker() and tb_canon[a] != "" and proj != "" {
+        if disk_syncing() == "" {
+            if not disk_sync_start(proj) { lc[2] = now() }
+            give back
+        }
+        pilot ours = same_path(disk_syncing(), proj)
+        pilot answer = disk_sync_take()
+        if answer == "" { give back }
+        if not ours { give back }
+        if answer != "ok" {
+            status("Live check skipped: " + answer)
+            lc[2] = now()
+            give back
+        }
+    }
     if live_check(a) {
         lc[3] = lc[1]
         lc_note(tb_id[a], lc[1])
@@ -5418,7 +5537,8 @@ task live_check(a: int) -> bool {
     }
     pilot rel = rel_in(file, proj)
     if rel == "" { give back false }
-    pilot root = lv_sync(proj)
+    pilot mut root = ""
+    if disk_has_worker() { root = lv_mirror(proj) } else { root = lv_sync(proj) }
     if root == "" {
         status("Live check skipped: " + lv_error())
         give back false
@@ -5438,7 +5558,7 @@ task live_check(a: int) -> bool {
         status("Live check skipped: " + lv_error())
         give back false
     }
-    give back hq_check_mirrored(file, tree_join(root, rel), root, proj, is_module(file, proj))
+    give back hq_check_mirrored(file, tree_join(root, rel), root, proj, is_module_in(root, rel))
 }
 
 -- F5 run, Shift+F5 stop, F7 or Ctrl+Shift+B build, Ctrl+Shift+T test,
@@ -7033,7 +7153,7 @@ task open_target(target: word) -> bool {
     if kind == 1 { root = dir_of(root) }
     -- the folder being left keeps its session
     save_session()
-    tree_set_root(root)
+    open_tree(root)
     forget_search()
     scout_index(root)
     index_symbols()
@@ -8905,7 +9025,7 @@ task menu_enabled(act: word) -> bool {
     if act == "test_file" { give back test_main_line() >= 0 }
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
-    if act == "fpaste" { give back folder_open() and ap_w[9] != "" and tree_kind_of(ap_w[9]) != 0 }
+    if act == "fpaste" { give back folder_open() and ap_w[9] != "" }
     if act == "stop" { give back hq_busy(0) }
     if act == "stop_terminal" { give back hq_term_live(ap[73]) and tm_has(ap[73]) }
     if act == "kill_terminal" { give back tm_open.length() > 0 }
@@ -10364,7 +10484,7 @@ task file_key(key: int) -> bool {
 }
 
 task sortie_open_root(root: word) -> void {
-    tree_set_root(root)
+    open_tree(root)
 }
 
 task sortie_frame(p: Cockpit) -> bool {
@@ -10468,6 +10588,7 @@ task sortie_end() -> void {
     for each s in 2..6 { hq_term_stop(s) }
     -- drops queued git jobs and stops the running one
     git_open("", "")
+    disk_end()
     lv_cleanup()
     sumi_land(ap_cockpit[0])
 }
@@ -10488,7 +10609,7 @@ task sortie_begin(target: word) -> void {
     if ap[14] < 1 { ap[14] = 8 }
     -- no folder (Sortie started on its own): the start page
     if root != "" {
-        tree_set_root(root)
+        open_tree(root)
         remember_folder(canon(root))
         scout_index(root)
     }
