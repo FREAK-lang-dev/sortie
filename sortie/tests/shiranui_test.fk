@@ -252,6 +252,9 @@ task pairs() -> void {
     pair_case("list", "", 0, "a = [", "a = [|]")
     sh_newline()
     test_assert_word("lists open too", "a = [\n    |\n]", shown())
+    pair_case("a tab indent", "\t", 1, "(", "\t(|)")
+    sh_newline()
+    test_assert_word("the closer keeps the tab", "\t(\n\t    |\n\t)", shown())
     -- a selection gets wrapped and stays selected
     sh_load("abc", 52)
     sh_set_cursor(0, 1, false)

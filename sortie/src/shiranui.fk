@@ -619,7 +619,7 @@ task sh_newline_one() -> void {
     if split {
         pilot at = sh_cur[1]
         if rest > c { sh_raw_delete(l, at, l, at + rest - c) }
-        sh_raw_insert(l, at, "\n" + indent + "\n" + indent.substring(4, indent.length() - 4))
+        sh_raw_insert(l, at, "\n" + indent + "\n" + indent.substring(0, indent.length() - 4))
         sh_set_cursor(l + 1, indent.length(), false)
     } else { sh_raw_insert(sh_cur[0], sh_cur[1], "\n" + indent) }
     sh_break_group()
