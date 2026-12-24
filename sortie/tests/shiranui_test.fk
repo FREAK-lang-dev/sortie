@@ -223,6 +223,8 @@ task pairs() -> void {
     pair_case("nor one right there", "f)", 1, "(", "f(|)")
     pair_case("a missing closer still types", "f(g(1)", 5, ")", "f(g(1)|)")
     pair_case("a quote after a name is alone", "ab", 2, "\"", "ab\"|")
+    pair_case("no pairs in a character", "", 0, "c = '('", "c = '('|")
+    pair_case("nor a brace there", "", 0, "c = '\{'", "c = '\{'|")
     -- Backspace in an empty pair takes both, else one
     pair_case("open", "", 0, "f(", "f(|)")
     sh_backspace(false)

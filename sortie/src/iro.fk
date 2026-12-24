@@ -191,7 +191,8 @@ task iro_tokens(line: word) -> List<int> {
 }
 
 -- What typing at byte col of a line would be in: 0 code (also inside a
--- string's {interpolation}), 1 a string's text, 2 a comment.
+-- string's {interpolation}), 1 a string's text, 2 a comment, 3 a character
+-- literal, also one still waiting for its closing quote.
 task iro_place(line: word, col: int) -> int {
     pilot mut n = col
     if n > line.length() { n = line.length() }
@@ -220,8 +221,11 @@ task iro_place(line: word, col: int) -> int {
                 j += 1
             }
             if j < line.length() and line.byte_at(j) == 39 {
-                if j >= n { give back 1 }
+                if j >= n { give back 3 }
                 i = j
+            } else if n == i + 1 or line.byte_at(i + 1) == 92 {
+                -- the quote was just typed, or an escape follows it
+                if n <= i + 8 { give back 3 }
             }
         }
         i += 1

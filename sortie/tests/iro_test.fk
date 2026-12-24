@@ -63,6 +63,10 @@ task places() -> void {
     test_assert_int("after it", 0, iro_place(l, 19))
     test_assert_int("comment", 2, iro_place(l, l.length()))
     test_assert_int("an escaped quote stays inside", 1, iro_place("\"a\\\"b", 5))
+    test_assert_int("a character just opened", 3, iro_place("x = '", 5))
+    test_assert_int("its escape", 3, iro_place("x = '\\", 6))
+    test_assert_int("inside a whole one", 3, iro_place("x = '('", 5))
+    test_assert_int("an apostrophe in prose", 0, iro_place("don't x", 7))
     test_assert_int("a quote character opens nothing", 0, iro_place("x = '\"' + ta", 12))
 }
 
