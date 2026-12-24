@@ -528,9 +528,15 @@ task root_canon() -> word {
 task tree_path_is_tab(path: word, i: int) -> bool {
     if i < 0 or tb_path[i] == "" { give back false }
     if tb_path[i] == path { give back true }
+    -- the row's path inside the folder (tree_join leaves out a "." root)
     pilot root = tree_root()
-    if not path.starts_with(root) { give back false }
-    give back same_path(tb_canon[i], root_canon() + path.substring(root.length(), path.length() - root.length()))
+    pilot mut rel = path
+    if root != "." {
+        if not path.starts_with(root) { give back false }
+        rel = path.substring(root.length(), path.length() - root.length())
+        repeat while rel.starts_with("/") or rel.starts_with("\\") { rel = rel.substring(1, rel.length() - 1) }
+    }
+    give back same_path(tb_canon[i], tree_join(root_canon(), rel))
 }
 
 -- Closes a tab; a tab with unsaved changes needs a second click (or Ctrl+W).
