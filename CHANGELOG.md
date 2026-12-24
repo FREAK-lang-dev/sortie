@@ -11,6 +11,14 @@ Speed
 - A folder that takes over a quarter of a second to list isn't listed
   again each time the window gets focus; View > Refresh still does it.
 
+Autocomplete
+- A finished word stays as typed: Enter after `task` no longer turns it into
+  `tls_handshake`. Names that only contain the typed letters somewhere show
+  up only when no name starts with them, and need an arrow key before Enter
+  or Tab takes them.
+- No suggestions in string text or comments; `{interpolation}` still gets
+  them.
+
 Run and tasks
 - Run configurations in a `sortie.toml` next to `hangar.toml`: each
   `[run.NAME]` table sets the file to run, program `args`, `env`, the

@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::radar::{radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of}
+use self::radar::{radar_known, radar_starts, radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of}
 
 task sample() -> word {
     pilot lb = char_to_word(123)
@@ -35,6 +35,15 @@ task t2() -> void {
     test_assert_word("fs read ticket", "fs::read_ticket", radar_name(f[0]))
     pilot k = radar_complete("pil", 8)
     test_assert("keywords complete", k.length() > 0)
+    -- scattered letters never stand beside or replace a word that fits
+    radar_scan("/p/b.fk", "task tls_handshake() -> void \{ }\ntask zz_quick_brown() -> void \{ }\n")
+    pilot t = radar_complete("task", 8)
+    for each i in 0..t.length() { test_assert("only names starting with task", radar_starts("task", radar_name(t[i]))) }
+    test_assert("task is whole", radar_known("task"))
+    test_assert("tas isn't", not radar_known("tas"))
+    pilot z = radar_complete("zqb", 8)
+    test_assert("an abbreviation still finds its name", z.length() > 0)
+    test_assert_word("that name", "zz_quick_brown", radar_name(z[0]))
 }
 
 -- rescanning replaces a file's entries

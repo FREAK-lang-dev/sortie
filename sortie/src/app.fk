@@ -6,10 +6,10 @@ use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_over_picture, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
-use self::iro::{iro_tokens, iro_brackets}
+use self::iro::{iro_tokens, iro_brackets, iro_place}
 use self::hq::{hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
-use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_known, radar_starts, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
@@ -8491,6 +8491,28 @@ task nearby_words(prefix: word, limit: int) -> List<word> {
     give back out
 }
 
+-- Whether the name just typed stands somewhere else near the cursor too: a
+-- local or parameter, so a whole word already.
+task word_nearby(name: word) -> bool {
+    pilot cl = sh_cursor_line()
+    pilot mut first = cl - 300
+    if first < 0 { first = 0 }
+    pilot mut last = cl + 300
+    if last > sh_line_count() { last = sh_line_count() }
+    for each li in first..last {
+        pilot line = sh_line(li)
+        if line.contains(name) {
+            pilot mut i = 0
+            repeat while i + name.length() <= line.length() {
+                pilot stop = i + name.length()
+                if line.substring(i, name.length()) == name and (i == 0 or not ident_byte(line.byte_at(i - 1))) and (stop == line.length() or not ident_byte(line.byte_at(stop))) and not (li == cl and stop == sh_cursor_col()) { give back true }
+                i += 1
+            }
+        }
+    }
+    give back false
+}
+
 task kind_word(kind: int) -> word {
     if kind == 7 { give back "keyword" }
     if kind == 2 { give back "shape" }
@@ -8510,6 +8532,8 @@ task update_completion() -> void {
     if not tab_is_freak() { give back }
     pilot p = typed_prefix()
     if p.length() < 2 and not p.contains("::") { give back }
+    -- nor in a string's text or a comment ({interpolation} is code)
+    if iro_place(sh_line(sh_cursor_line()), sh_cursor_col()) != 0 { give back }
     pilot hits = radar_complete(p, CP_ROWS)
     for each i in 0..hits.length() {
         cp_name.push(radar_name(hits[i]))
@@ -8535,7 +8559,12 @@ task update_completion() -> void {
     }
     if cp_name.length() > 0 {
         ap[38] = 1
+        -- Enter and Tab take the first row only when it finishes the word
+        -- being typed. A word that is whole already, or a guess from
+        -- scattered letters, needs the arrow keys first.
         ap[39] = 0
+        pilot top: word = cp_name[0]
+        if not radar_starts(p, top) or radar_known(p) or word_nearby(p) { ap[39] = 0 - 1 }
         cp_at[0] = tb_id[ap[1]]
         cp_at[1] = sh_cursor_line()
         cp_at[2] = sh_cursor_col()
@@ -8548,7 +8577,7 @@ task close_completion() -> void {
 }
 
 task accept_completion() -> void {
-    if ap[38] != 1 or ap[39] >= cp_name.length() { give back }
+    if ap[38] != 1 or ap[39] < 0 or ap[39] >= cp_name.length() { give back }
     pilot p = typed_prefix()
     pilot l = sh_cursor_line()
     pilot c = sh_cursor_col()
@@ -8574,10 +8603,14 @@ task completion_key(key: int) -> bool {
         give back true
     }
     if key == K_UP {
-        ap[39] = (ap[39] + n - 1) % n
+        if ap[39] < 0 { ap[39] = n - 1 } else { ap[39] = (ap[39] + n - 1) % n }
         give back true
     }
     -- Ctrl+Tab still switches tabs
+    if (key == K_ENTER or (key == K_TAB and not ctrl())) and ap[39] < 0 {
+        close_completion()
+        give back false
+    }
     if key == K_ENTER or (key == K_TAB and not ctrl()) {
         accept_completion()
         give back true
