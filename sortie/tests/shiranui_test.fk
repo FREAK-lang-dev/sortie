@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::shiranui::{sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_add_caret, sh_caret_count, sh_all_selected_text}
+use self::shiranui::{sh_type, sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_add_caret, sh_caret_count, sh_all_selected_text}
 
 -- typing joins one undo step
 task t1() -> void {
@@ -188,7 +188,89 @@ task t12() -> void {
     test_assert_int("cursor moves with the text", 1, sh_cursor_col())
 }
 
+task typed(text: word) -> void { for each i in 0..text.length() { sh_type(text.substring(i, 1)) } }
+
+-- the buffer with | at the caret
+task shown() -> word {
+    pilot l = sh_cursor_line()
+    pilot c = sh_cursor_col()
+    pilot mut out: List<word> = []
+    for each i in 0..sh_line_count() {
+        pilot line = sh_line(i)
+        if i == l { out.push(line.substring(0, c) + "|" + line.substring(c, line.length() - c)) } else { out.push(line) }
+    }
+    give back out.join("\n")
+}
+
+task pair_case(name: word, start: word, col: int, keys: word, want: word) -> void {
+    sh_load(start, 50)
+    sh_set_cursor(0, col, false)
+    typed(keys)
+    test_assert_word(name, want, shown())
+}
+
+-- auto-closed brackets and quotes
+task pairs() -> void {
+    pair_case("a bracket closes", "", 0, "f(", "f(|)")
+    pair_case("typing the closer steps over", "", 0, "f(1)", "f(1)|")
+    pair_case("nested", "", 0, "f([1])", "f([1])|")
+    pair_case("a quote closes", "", 0, "say \"hi\"", "say \"hi\"|")
+    pair_case("an interpolation in a string", "", 0, "\"a \{b} c\"", "\"a \{b} c\"|")
+    pair_case("no pairs in string text", "", 0, "\"it (is", "\"it (is|\"")
+    pair_case("no pairs in a comment", "", 0, "-- (a", "-- (a|")
+    pair_case("not in front of a name", "abc", 0, "(", "(|abc")
+    pair_case("a waiting closer isn't doubled", "f1)", 1, "(", "f(|1)")
+    pair_case("nor one right there", "f)", 1, "(", "f(|)")
+    pair_case("a missing closer still types", "f(g(1)", 5, ")", "f(g(1)|)")
+    pair_case("a quote after a name is alone", "ab", 2, "\"", "ab\"|")
+    -- Backspace in an empty pair takes both, else one
+    pair_case("open", "", 0, "f(", "f(|)")
+    sh_backspace(false)
+    test_assert_word("both gone", "f|", shown())
+    pair_case("quote", "", 0, "\"", "\"|\"")
+    sh_backspace(false)
+    test_assert_word("both quotes gone", "|", shown())
+    sh_load("(a)", 51)
+    sh_set_cursor(0, 1, false)
+    sh_backspace(false)
+    test_assert_word("a filled pair keeps its closer", "|a)", shown())
+    -- Enter between a pair
+    pair_case("block", "    task t() ", 13, "\{", "    task t() \{|}")
+    sh_newline()
+    test_assert_word("an indented line opens", "    task t() \{\n        |\n    }", shown())
+    typed("x")
+    pilot one = sh_undo()
+    pilot two = sh_undo()
+    test_assert_word("Enter is one undo step", "    task t() \{|}", shown())
+    pair_case("list", "", 0, "a = [", "a = [|]")
+    sh_newline()
+    test_assert_word("lists open too", "a = [\n    |\n]", shown())
+    -- a selection gets wrapped and stays selected
+    sh_load("abc", 52)
+    sh_set_cursor(0, 1, false)
+    sh_set_cursor(0, 2, true)
+    sh_type("(")
+    test_assert_word("wrapped", "a(b)c", sh_text())
+    test_assert_word("still selected", "b", sh_selected_text())
+    pilot back = sh_undo()
+    test_assert_word("one step back", "abc", sh_text())
+    -- every caret gets its pair, steps over it, and loses it
+    sh_load("a\nb", 53)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(1, 1, 1, 1)
+    sh_type("(")
+    test_assert_word("both closed", "a()\nb()", sh_text())
+    sh_backspace(false)
+    test_assert_word("both pairs gone", "a\nb", sh_text())
+    sh_type("(")
+    sh_type("1")
+    sh_type(")")
+    sh_type(";")
+    test_assert_word("both stepped over", "a(1);\nb(1);", sh_text())
+}
+
 task main() {
+    pairs()
     t1()
     t2()
     t3()

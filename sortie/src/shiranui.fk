@@ -6,6 +6,8 @@
 -- sh_raw_delete, which record undo steps tagged with the buffer's tab id, so
 -- one undo stack serves every open file.
 
+use self::iro::{iro_place, iro_brackets}
+
 -- The text of the active buffer.
 pilot mut sh_lines: List<word> = [""]
 -- [cursor line, cursor col, anchor line, anchor col, wanted cell column for
@@ -478,7 +480,109 @@ task sh_insert_one(text: word) -> void {
     if typing { sh_meta[3] = 1 } else { sh_break_group() }
 }
 
--- Enter: keeps the line's indent, one more after an opening brace.
+-- The closer an opening bracket or quote byte gets (0 = none).
+task sh_closer(b: int) -> int {
+    if b == 40 { give back 41 }
+    if b == 91 { give back 93 }
+    if b == 123 { give back 125 }
+    if b == 34 { give back 34 }
+    give back 0
+}
+
+-- Closing minus opening brackets of one kind in a line's code.
+task sh_surplus(line: word, open: int, close: int) -> int {
+    pilot at = iro_brackets(line)
+    pilot mut n = 0
+    pilot mut k = 1
+    repeat while k < at.length() {
+        if at[k] == open { n -= 1 }
+        if at[k] == close { n += 1 }
+        k += 2
+    }
+    give back n
+}
+
+-- One typed character, with pairs: ( [ { and " bring their closer along,
+-- typing a closer that is already there steps over it, and a selection
+-- gets wrapped. Not in string text or comments, except { in a string,
+-- which starts an interpolation.
+task sh_type_one(text: word) -> void {
+    if text.length() != 1 {
+        sh_insert_one(text)
+        give back
+    }
+    pilot b = text.byte_at(0)
+    pilot close = sh_closer(b)
+    if sh_has_selection() {
+        if close == 0 {
+            sh_insert_one(text)
+            give back
+        }
+        pilot s = sh_selection()
+        pilot ahead = sh_cur[0] == s[2] and sh_cur[1] == s[3]
+        sh_break_group()
+        sh_raw_insert(s[2], s[3], char_to_word(close))
+        sh_raw_insert(s[0], s[1], text)
+        pilot mut end_col = s[3]
+        if s[2] == s[0] { end_col += 1 }
+        -- the same text stays selected, inside the pair
+        if ahead {
+            sh_set_cursor(s[0], s[1] + 1, false)
+            sh_set_cursor(s[2], end_col, true)
+        } else {
+            sh_set_cursor(s[2], end_col, false)
+            sh_set_cursor(s[0], s[1] + 1, true)
+        }
+        sh_break_group()
+        give back
+    }
+    pilot l = sh_cur[0]
+    pilot c = sh_cur[1]
+    pilot line: word = sh_lines[l]
+    pilot mut next = 0
+    if c < line.length() { next = line.byte_at(c) }
+    pilot place = iro_place(line, c)
+    -- step over a closer, unless the line still lacks one
+    pilot mut over = b == 34 and next == 34 and place == 1
+    if next == b and place == 0 {
+        if b == 41 { over = sh_surplus(line, 40, 41) >= 0 }
+        if b == 93 { over = sh_surplus(line, 91, 93) >= 0 }
+        if b == 125 { over = sh_surplus(line, 123, 125) >= 0 }
+    }
+    if over {
+        sh_set_cursor(l, c + 1, false)
+        give back
+    }
+    pilot mut pair = close != 0 and (place == 0 or (place == 1 and b == 123))
+    -- only where nothing follows that the closer would cut off
+    if pair and not (next == 0 or next == 32 or next == 9 or next == 41 or next == 93 or next == 125 or next == 44 or next == 59 or (next == 34 and place == 1)) { pair = false }
+    if pair and b == 34 and c > 0 {
+        -- a quote right after a name or another quote ends something
+        pilot before = line.byte_at(c - 1)
+        if sh_is_word_byte(before) or before == 34 or before == 39 { pair = false }
+    }
+    -- a closer further on is still waiting for this one
+    if pair and b != 34 and sh_surplus(line, b, close) > 0 { pair = false }
+    if not pair {
+        sh_insert_one(text)
+        give back
+    }
+    sh_insert_one(text + char_to_word(close))
+    sh_set_cursor(l, c + 1, false)
+}
+
+-- Whether the caret at byte c sits between a pair with nothing in it.
+task sh_in_empty_pair(line: word, c: int) -> bool {
+    if c < 1 or c >= line.length() { give back false }
+    pilot b = line.byte_at(c - 1)
+    if sh_closer(b) == 0 or line.byte_at(c) != sh_closer(b) { give back false }
+    if b == 34 { give back iro_place(line, c) == 1 }
+    pilot place = iro_place(line, c - 1)
+    give back place == 0 or (place == 1 and b == 123)
+}
+
+-- Enter: keeps the line's indent, one more after an opening brace. Between
+-- a bracket and its closer it opens an indented line, the closer below.
 task sh_newline_one() -> void {
     sh_break_group()
     pilot removed = sh_delete_selection()
@@ -494,7 +598,20 @@ task sh_newline_one() -> void {
     pilot mut cut = c
     repeat while cut > 0 and line.byte_at(cut - 1) == 32 { cut -= 1 }
     if cut < c and before.trim() != "" { sh_raw_delete(l, cut, l, c) }
-    sh_raw_insert(sh_cur[0], sh_cur[1], "\n" + indent)
+    pilot mut rest = c
+    repeat while rest < line.length() and line.byte_at(rest) == 32 { rest += 1 }
+    pilot mut split = false
+    if trimmed.length() > 0 and rest < line.length() {
+        pilot open = trimmed.byte_at(trimmed.length() - 1)
+        split = open != 34 and sh_closer(open) == line.byte_at(rest) and iro_place(line, c) == 0
+        if split and open != 123 { indent = indent + "    " }
+    }
+    if split {
+        pilot at = sh_cur[1]
+        if rest > c { sh_raw_delete(l, at, l, at + rest - c) }
+        sh_raw_insert(l, at, "\n" + indent + "\n" + indent.substring(4, indent.length() - 4))
+        sh_set_cursor(l + 1, indent.length(), false)
+    } else { sh_raw_insert(sh_cur[0], sh_cur[1], "\n" + indent) }
     sh_break_group()
 }
 
@@ -526,8 +643,10 @@ task sh_backspace_one(whole_word: bool) -> void {
     } else if before.trim() == "" and c >= SH_TAB and c % SH_TAB == 0 {
         from = c - SH_TAB
     }
+    pilot mut upto = c
+    if not whole_word and sh_in_empty_pair(line, c) { upto = c + 1 }
     if sh_meta[3] == 0 { sh_break_group() }
-    sh_raw_delete(l, from, l, c)
+    sh_raw_delete(l, from, l, upto)
     sh_meta[3] = 1
 }
 
@@ -806,12 +925,14 @@ task sh_touched(l: int, c: int, bytes: int) -> void {
 }
 
 -- One edit at one caret: 1 type text, 2 Enter, 3 Backspace, 4 Delete
--- (flag: a whole word for 3 and 4), 5 delete the selection if any.
+-- (flag: a whole word for 3 and 4), 5 delete the selection if any,
+-- 6 type one character with its pair.
 task sh_edit_one(op: int, text: word, flag: bool) -> void {
     if op == 1 { sh_insert_one(text) }
     else if op == 2 { sh_newline_one() }
     else if op == 3 { sh_backspace_one(flag) }
     else if op == 4 { sh_delete_forward_one(flag) }
+    else if op == 6 { sh_type_one(text) }
     else { pilot removed = sh_delete_selection() }
 }
 
@@ -889,7 +1010,7 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
     -- step of their own
     pilot mut any_sel = false
     for each i in 0..n { if cur[i] != anc[i] { any_sel = true } }
-    pilot typing = op == 1 and pieces.length() == 0 and text.length() <= 4 and text != " " and not text.contains("\n")
+    pilot typing = (op == 1 or op == 6) and pieces.length() == 0 and text.length() <= 4 and text != " " and not text.contains("\n")
     if not typing or sh_meta[3] == 0 or any_sel { sh_break_group() }
     sh_multi[0] = 1
     -- text below this offset hasn't changed yet
@@ -899,7 +1020,7 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
         pilot i = order[r]
         -- a caret that a later edit reached into stops where that edit began
         pilot mut eop = op
-        if op >= 3 and (cur[i] > low or anc[i] > low) {
+        if op >= 3 and op <= 5 and (cur[i] > low or anc[i] > low) {
             -- a delete there only removes what the later edit left of its
             -- own range: [its start, low), or nothing
             pilot mut from = cur[i]
@@ -945,6 +1066,10 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
             cur[i] = sh_off_from(starts, b2, sh_cur[0], sh_cur[1])
             anc[i] = sh_off_from(starts, b2, sh_cur[2], sh_cur[3])
             if edit_at < low { low = edit_at }
+        } else if op == 6 {
+            -- stepped over a closer: only the caret moved
+            cur[i] = starts[sh_cur[0]] + sh_cur[1]
+            anc[i] = cur[i]
         }
         want[i] = sh_cur[4]
         finished.push(i)
@@ -1014,6 +1139,10 @@ task sh_move_all(how: int, lines: int, extend: bool) -> void {
 -- The public edits: one caret, or every caret when there are more.
 task sh_insert_text(text: word) -> void {
     if sh_caret_count() > 1 { sh_edit_all(1, text, false) } else { sh_insert_one(text) }
+}
+-- A character typed on the keyboard, with auto-closed pairs.
+task sh_type(text: word) -> void {
+    if sh_caret_count() > 1 { sh_edit_all(6, text, false) } else { sh_type_one(text) }
 }
 task sh_newline() -> void {
     if sh_caret_count() > 1 { sh_edit_all(2, "", false) } else { sh_newline_one() }

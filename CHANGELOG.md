@@ -19,6 +19,12 @@ Autocomplete
 - No suggestions in string text or comments; `{interpolation}` still gets
   them.
 
+Typing
+- `(`, `[`, `{` and `"` bring their closer along. Typing the closer steps
+  over it, Backspace in an empty pair removes both, Enter between a pair
+  opens an indented line, and typing one with text selected wraps it.
+  `auto_close = off` in settings.txt turns it off.
+
 Run and tasks
 - Run configurations in a `sortie.toml` next to `hangar.toml`: each
   `[run.NAME]` table sets the file to run, program `args`, `env`, the
