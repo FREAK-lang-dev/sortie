@@ -19,6 +19,8 @@ pilot mut sh_more: List<int> = []
 --  carets, undo breaks wait), byte count change of the edit, first line
 --  and column it touched]
 pilot mut sh_multi: List<int> = [0, 0, 0, 0]
+-- [1 = the caret being edited may delete a pair with Backspace]
+pilot mut sh_pair: List<int> = [1]
 -- [dirty, undo group, tab id, last edit was typing (1), change count,
 --  how many times the buffer was refilled (load, tab switch)]
 pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0, 0]
@@ -652,7 +654,7 @@ task sh_backspace_one(whole_word: bool) -> void {
         from = c - SH_TAB
     }
     pilot mut upto = c
-    if not whole_word and sh_in_empty_pair(line, c) { upto = c + 1 }
+    if not whole_word and sh_pair[0] == 1 and sh_in_empty_pair(line, c) { upto = c + 1 }
     if sh_meta[3] == 0 { sh_break_group() }
     sh_raw_delete(l, from, l, upto)
     sh_meta[3] = 1
@@ -982,8 +984,12 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
     }
     -- where a backspace at each caret would start, in the text as it is now
     pilot mut back: List<int> = []
+    -- and whether it stands in an empty pair already (an edit at a later
+    -- caret can empty one around an earlier caret)
+    pilot mut in_pair: List<int> = []
     for each i in 0..n {
         pilot c = sh_caret(i)
+        if op == 3 and sh_in_empty_pair(sh_line(c[0]), c[1]) { in_pair.push(1) } else { in_pair.push(0) }
         if op == 3 {
             pilot b = sh_back_from(c[0], c[1], flag)
             back.push(starts[b[0]] + b[1])
@@ -1055,7 +1061,9 @@ task sh_edit_all(op: int, text: word, flag: bool) -> void {
         pilot mut piece = text
         if pieces.length() > 0 { piece = pieces[n - 1 - r] }
         sh_meta[3] = 1
+        sh_pair[0] = in_pair[i]
         sh_edit_one(eop, piece, flag)
+        sh_pair[0] = 1
         if sh_multi[2] != SH_UNTOUCHED {
             -- the edit changed text from (sh_multi[2], sh_multi[3]) on
             pilot base = sh_multi[2]

@@ -274,6 +274,11 @@ task pairs() -> void {
     sh_type(")")
     sh_type(";")
     test_assert_word("both stepped over", "a(1);\nb(1);", sh_text())
+    sh_load("(())", 54)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(0, 2, 0, 2)
+    sh_backspace(false)
+    test_assert_word("the outer closer stays", ")", sh_text())
 }
 
 task main() {
