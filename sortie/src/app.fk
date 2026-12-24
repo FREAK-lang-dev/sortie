@@ -5445,6 +5445,11 @@ pilot mut lc: List<int> = [0 - 1, 0 - 1, 0, 0 - 1]
 -- tab left before its check ran is checked when it comes back
 pilot mut lc_tab: List<int> = []
 pilot mut lc_rev: List<int> = []
+-- the last finished mirror sync: [project, answer], and when it came. A
+-- check may still use it for LC_SYNC_KEEP_MS (typing went on meanwhile).
+fixed pilot LC_SYNC_KEEP_MS = 5000
+pilot mut lc_sync: List<word> = ["", ""]
+pilot mut lc_sync_at: List<int> = [0]
 
 task lc_checked_of(id: int) -> int {
     for each i in 0..lc_tab.length() { if lc_tab[i] == id { give back lc_rev[i] } }
@@ -5475,6 +5480,17 @@ task live_tick() -> void {
             }
         }
         cut = hq_take_cut_live()
+    }
+    -- taken whether or not a check still wants it: no file is looked at
+    -- while a sync waits to be taken
+    pilot synced = disk_syncing()
+    if synced != "" {
+        pilot answer = disk_sync_take()
+        if answer != "" {
+            lc_sync[0] = synced
+            lc_sync[1] = answer
+            lc_sync_at[0] = now()
+        }
     }
     if ap[1] < 0 or not tab_is_freak() or prefs_get("live_checks") == "off" { give back }
     pilot a = ap[1]
@@ -5508,14 +5524,13 @@ task live_tick() -> void {
     -- there; the check starts when it says so, with the text of then
     pilot proj = project_of(tb_canon[a])
     if disk_has_worker() and tb_canon[a] != "" and proj != "" {
-        if disk_syncing() == "" {
+        if disk_syncing() != "" { give back }
+        if not same_path(lc_sync[0], proj) or now() - lc_sync_at[0] > LC_SYNC_KEEP_MS {
             if not disk_sync_start(proj) { lc[2] = now() }
             give back
         }
-        pilot ours = same_path(disk_syncing(), proj)
-        pilot answer = disk_sync_take()
-        if answer == "" { give back }
-        if not ours { give back }
+        pilot answer: word = lc_sync[1]
+        lc_sync[0] = ""
         if answer != "ok" {
             status("Live check skipped: " + answer)
             lc[2] = now()
