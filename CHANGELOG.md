@@ -12,6 +12,10 @@ Speed
   again each time the window gets focus; Refresh Explorer (right-click the
   explorer's background) still does it.
 
+Look
+- Sortie has a logo, made by Akumarin: the icon of the Windows exe, its
+  window and its taskbar button.
+
 Autocomplete
 - A finished word stays as typed: Enter after `task` no longer turns it into
   `tls_handshake`. Names that only contain the typed letters somewhere show
