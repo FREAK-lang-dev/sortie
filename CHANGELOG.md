@@ -9,7 +9,8 @@ Speed
   outside changes and copying a project for live checks moved to a helper
   process (Sortie starts itself a second time, without a window).
 - A folder that takes over a quarter of a second to list isn't listed
-  again each time the window gets focus; View > Refresh still does it.
+  again each time the window gets focus; Refresh Explorer (right-click the
+  explorer's background) still does it.
 
 Autocomplete
 - A finished word stays as typed: Enter after `task` no longer turns it into

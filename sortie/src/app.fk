@@ -1510,7 +1510,7 @@ task handle_events() -> void {
             wheel(sumi_event_field(i, 7))
         } else if kind == 7 and pressed != 0 {
             -- back from another app: files may have changed
-            -- (on a folder slow to list, only View > Refresh lists it)
+            -- (on a folder slow to list, only Refresh Explorer lists it)
             if tree_cost[0] < TREE_SLOW_MS { refresh_tree() } else { git_refresh() }
         } else if kind == 7 and pressed == 0 {
             ap[18] = 0
