@@ -19,8 +19,9 @@ pilot mut sh_more: List<int> = []
 --  carets, undo breaks wait), byte count change of the edit, first line
 --  and column it touched]
 pilot mut sh_multi: List<int> = [0, 0, 0, 0]
--- [1 = the caret being edited may delete a pair with Backspace]
-pilot mut sh_pair: List<int> = [1]
+-- [1 = the caret being edited may delete a pair with Backspace,
+--  1 = pairs are on (sh_pairs)]
+pilot mut sh_pair: List<int> = [1, 1]
 -- [dirty, undo group, tab id, last edit was typing (1), change count,
 --  how many times the buffer was refilled (load, tab switch)]
 pilot mut sh_meta: List<int> = [0, 1, 0, 0, 0, 0]
@@ -611,7 +612,7 @@ task sh_newline_one() -> void {
     pilot mut rest = c
     repeat while rest < line.length() and line.byte_at(rest) == 32 { rest += 1 }
     pilot mut split = false
-    if trimmed.length() > 0 and rest < line.length() {
+    if sh_pair[1] == 1 and trimmed.length() > 0 and rest < line.length() {
         pilot open = trimmed.byte_at(trimmed.length() - 1)
         split = open != 34 and sh_closer(open) == line.byte_at(rest) and iro_place(line, c) == 0
         if split and open != 123 { indent = indent + "    " }
@@ -654,7 +655,7 @@ task sh_backspace_one(whole_word: bool) -> void {
         from = c - SH_TAB
     }
     pilot mut upto = c
-    if not whole_word and sh_pair[0] == 1 and sh_in_empty_pair(line, c) { upto = c + 1 }
+    if not whole_word and sh_pair[0] == 1 and sh_pair[1] == 1 and sh_in_empty_pair(line, c) { upto = c + 1 }
     if sh_meta[3] == 0 { sh_break_group() }
     sh_raw_delete(l, from, l, upto)
     sh_meta[3] = 1
@@ -1156,8 +1157,15 @@ task sh_move_all(how: int, lines: int, extend: bool) -> void {
 task sh_insert_text(text: word) -> void {
     if sh_caret_count() > 1 { sh_edit_all(1, text, false) } else { sh_insert_one(text) }
 }
+-- Turns pairs on or off: the closer typed along, the step over it, and
+-- what Enter and Backspace do between a pair.
+task sh_pairs(on_now: bool) -> void { if on_now { sh_pair[1] = 1 } else { sh_pair[1] = 0 } }
 -- A character typed on the keyboard, with auto-closed pairs.
 task sh_type(text: word) -> void {
+    if sh_pair[1] == 0 {
+        sh_insert_text(text)
+        give back
+    }
     if sh_caret_count() > 1 { sh_edit_all(6, text, false) } else { sh_type_one(text) }
 }
 task sh_newline() -> void {

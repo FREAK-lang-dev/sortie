@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::shiranui::{sh_type, sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_add_caret, sh_caret_count, sh_all_selected_text}
+use self::shiranui::{sh_type, sh_pairs, sh_load, sh_text, sh_line, sh_line_count, sh_insert_text, sh_backspace, sh_delete_forward, sh_newline, sh_move, sh_set_cursor, sh_cursor_line, sh_cursor_col, sh_select_all, sh_selected_text, sh_undo, sh_redo, sh_indent, sh_break_group, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_add_caret, sh_caret_count, sh_all_selected_text}
 
 -- typing joins one undo step
 task t1() -> void {
@@ -282,6 +282,20 @@ task pairs() -> void {
     sh_add_caret(0, 2, 0, 2)
     sh_backspace(false)
     test_assert_word("the outer closer stays", ")", sh_text())
+    -- all of it can be off, at every caret
+    sh_pairs(false)
+    pair_case("no closer when off", "", 0, "(", "(|")
+    pair_case("no step over when off", "()", 1, ")", "()|)")
+    sh_load("()\n()", 55)
+    sh_set_cursor(0, 1, false)
+    sh_add_caret(1, 1, 1, 1)
+    sh_backspace(false)
+    test_assert_word("Backspace takes one when off", ")\n)", sh_text())
+    sh_load("()", 56)
+    sh_set_cursor(0, 1, false)
+    sh_newline()
+    test_assert_word("Enter is one line when off", "(\n|)", shown())
+    sh_pairs(true)
 }
 
 task main() {
