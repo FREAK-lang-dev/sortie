@@ -430,6 +430,13 @@ task watch_disk() -> void {
         }
         give back
     }
+    look_at_disk()
+}
+
+-- Looks at every open file right now and reloads what changed. Waits for
+-- the disk, so only for a command that is about to edit those files.
+task look_at_disk() -> void {
+    ap[67] = now()
     for each i in 0..tb_path.length() {
         pilot was: word = tb_stamp[i]
         if was != "" {
@@ -7953,8 +7960,7 @@ task replace_in_files() -> void {
     pilot fold = search_fold(q)
     -- open files that changed on disk and have no unsaved edits reload
     -- first, so no edit lands on an old copy
-    ap[67] = 0
-    watch_disk()
+    look_at_disk()
     pilot mut paths: List<word> = []
     pilot mut firsts: List<int> = []
     for each i in 0..sr_hit_count() {
@@ -8307,8 +8313,7 @@ task rename_symbol_apply(to: word) -> void {
     }
     pl_close()
     -- reload clean open files that changed on disk first
-    ap[67] = 0
-    watch_disk()
+    look_at_disk()
     pilot files = rename_files()
     pilot back = ap[1]
     pilot mut total = 0
