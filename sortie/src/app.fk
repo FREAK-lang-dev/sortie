@@ -1266,6 +1266,7 @@ task click_editor(x: int, y: int) -> void {
 -- listing puts it (none if it's gone).
 -- Shows a folder in the explorer, noting how long listing it takes.
 task open_tree(root: word) -> void {
+    forget_projects()
     pilot started = now()
     tree_set_root(root)
     tree_cost[0] = now() - started
