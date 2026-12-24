@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+Speed
+- Typing no longer waits on the disk. The explorer asked the disk for the
+  real path of every visible file on every frame, which took seconds per
+  key on a network folder; now it compares names. Watching open files for
+  outside changes and copying a project for live checks moved to a helper
+  process (Sortie starts itself a second time, without a window).
+- A folder that takes over a quarter of a second to list isn't listed
+  again each time the window gets focus; Refresh Explorer (right-click the
+  explorer's background) still does it.
+
+Look
+- Sortie has a logo, made by Akumarin: the icon of the Windows exe, its
+  window and its taskbar button.
+
+Autocomplete
+- A finished word stays as typed: Enter after `task` no longer turns it into
+  `tls_handshake`. Names that only contain the typed letters somewhere show
+  up only when no name starts with them, and need an arrow key before Enter
+  or Tab takes them.
+- No suggestions in string text or comments; `{interpolation}` still gets
+  them.
+
+Typing
+- `(`, `[`, `{` and `"` bring their closer along. Typing the closer steps
+  over it, Backspace in an empty pair removes both, Enter between a pair
+  opens an indented line, and typing one with text selected wraps it.
+  `auto_close = off` in settings.txt turns it off.
+
 Run and tasks
 - Run configurations in a `sortie.toml` next to `hangar.toml`: each
   `[run.NAME]` table sets the file to run, program `args`, `env`, the

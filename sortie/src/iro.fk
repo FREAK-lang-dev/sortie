@@ -190,6 +190,50 @@ task iro_tokens(line: word) -> List<int> {
     give back out
 }
 
+-- What typing at byte col of a line would be in: 0 code (also inside a
+-- string's {interpolation}), 1 a string's text, 2 a comment, 3 a character
+-- literal, also one still waiting for its closing quote.
+task iro_place(line: word, col: int) -> int {
+    pilot mut n = col
+    if n > line.length() { n = line.length() }
+    pilot mut i = 0
+    pilot mut in_str = false
+    pilot mut in_hole = false
+    repeat while i < n {
+        pilot b = line.byte_at(i)
+        if in_hole {
+            if b == 125 { in_hole = false }
+            else if b == 34 {
+                in_hole = false
+                in_str = false
+            }
+        } else if in_str {
+            if b == 92 { i += 1 }
+            else if b == 123 { in_hole = true }
+            else if b == 34 { in_str = false }
+        } else if b == 34 { in_str = true }
+        else if b == 45 and i + 1 < n and line.byte_at(i + 1) == 45 { give back 2 }
+        else if b == 39 {
+            -- a character literal: '"' opens no string
+            pilot mut j = i + 1
+            repeat while j < line.length() and j < i + 8 and line.byte_at(j) != 39 {
+                if line.byte_at(j) == 92 { j += 1 }
+                j += 1
+            }
+            if j < line.length() and line.byte_at(j) == 39 {
+                if j >= n { give back 3 }
+                i = j
+            } else if n == i + 1 or line.byte_at(i + 1) == 92 {
+                -- the quote was just typed, or an escape follows it
+                if n <= i + 8 { give back 3 }
+            }
+        }
+        i += 1
+    }
+    if in_str and not in_hole { give back 1 }
+    give back 0
+}
+
 -- Bracket bytes of a line that are code, not inside strings or comments:
 -- pairs (byte offset, bracket byte) for ( ) [ ] { }.
 task iro_brackets(line: word) -> List<int> {

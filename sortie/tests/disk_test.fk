@@ -1,0 +1,104 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::disk::{disk_stamp, disk_answer, disk_field, disk_unfield, disk_use, disk_look, disk_poll, disk_found_count, disk_has_worker}
+use self::live::{lv_mirror, lv_put, lv_sync, lv_take_unsaved, lv_cleanup}
+use self::tree::{tree_join}
+
+task temp_folder() -> word {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-disk-test-")
+    pilot mut root = ""
+    if fs::result_ok(made) { root = fs::result_word(made) }
+    fs::result_release(made)
+    give back root
+}
+
+-- a look names only the files that differ from the stamps sent along
+task t1() -> void {
+    pilot dir = temp_folder()
+    pilot a = tree_join(dir, "a.fk")
+    pilot b = tree_join(dir, "b.fk")
+    fs::write(a, "one")
+    fs::write(b, "two")
+    pilot sa = disk_stamp(a)
+    test_assert("a real stamp", sa.starts_with("3:"))
+    test_assert_word("missing file", "gone", disk_stamp(tree_join(dir, "no.fk")))
+    test_assert_word("nothing changed", "D", disk_answer("look\t" + a + "\t" + sa + "\t" + b + "\t" + disk_stamp(b)))
+    fs::write(b, "three")
+    test_assert_word("one changed", "S\t" + b + "\t" + disk_stamp(b) + "\nD", disk_answer("look\t" + a + "\t" + sa + "\t" + b + "\t3:1"))
+    test_assert_word("unknown request", "?", disk_answer("dance"))
+}
+
+-- a sync fills the mirror, and puts back files that held unsaved text
+task t2() -> void {
+    pilot proj = temp_folder()
+    fs::write(tree_join(proj, "hangar.toml"), "[project]\nname = \"t\"\n")
+    fs::write(tree_join(proj, "a.fk"), "saved")
+    pilot root = lv_mirror(proj)
+    test_assert_word("synced", "M\tok", disk_answer("sync\t" + proj + "\t" + root))
+    test_assert_word("copied", "saved", fs::read(tree_join(root, "a.fk")))
+    test_assert("unsaved text goes in", lv_put(proj, "a.fk", "typing"))
+    pilot un = lv_take_unsaved(proj)
+    test_assert_int("one file to put back", 1, un.length())
+    test_assert_word("its name", "a.fk", un[0])
+    test_assert_word("synced again", "M\tok", disk_answer("sync\t" + proj + "\t" + root + "\ta.fk"))
+    test_assert_word("the disk's text is back", "saved", fs::read(tree_join(root, "a.fk")))
+    lv_cleanup()
+}
+
+-- a new helper takes over a mirror an earlier one filled: what is gone from
+-- the project goes from the mirror too, also where a folder replaced a file
+task t5() -> void {
+    pilot proj = temp_folder()
+    pilot root = temp_folder()
+    fs::write(tree_join(root, "util"), "was a file")
+    fs::write(tree_join(root, "old.fk"), "deleted since")
+    fs::write(tree_join(proj, "hangar.toml"), "[project]\nname = \"t\"\n")
+    fs::make_dir(tree_join(proj, "util"))
+    fs::write(tree_join(proj, "util/x.fk"), "new")
+    test_assert_word("synced", "M\tok", disk_answer("sync\t" + proj + "\t" + root))
+    test_assert_word("the folder replaced the file", "new", fs::read(tree_join(root, "util/x.fk")))
+    test_assert("the deleted file is gone", not fs::exists(tree_join(root, "old.fk")))
+    lv_cleanup()
+}
+
+-- without a program to start there is no worker
+task t3() -> void {
+    test_assert("no worker by default", not disk_has_worker())
+    test_assert("no look then", not disk_look(["/a"], ["1:1"]))
+}
+
+-- any path is one field of one line, and comes back whole
+task t6() -> void {
+    pilot odd = "/a\tb\nc\rd %09 100%.fk"
+    pilot f = disk_field(odd)
+    test_assert("one field", not f.contains("\t") and not f.contains("\n") and not f.contains("\r"))
+    test_assert_word("and back", odd, disk_unfield(f))
+    pilot p = tree_join(temp_folder(), "100%25.fk")
+    fs::write(p, "one")
+    test_assert_word("the file itself is looked at", "S\t" + disk_field(p) + "\t" + disk_stamp(p) + "\nD", disk_answer("look\t" + disk_field(p) + "\t3:1"))
+}
+
+-- a helper that can't run is given up on, not started forever
+task t4() -> void {
+    disk_use("/no/such/program")
+    pilot mut rounds = 0
+    repeat while disk_has_worker() and rounds < 400 {
+        pilot asked = disk_look(["/a"], ["1:1"])
+        pilot answered = disk_poll()
+        time::sleep(5)
+        rounds += 1
+    }
+    test_assert("gave up", not disk_has_worker())
+    test_assert_int("found nothing", 0, disk_found_count())
+    disk_use("")
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+    t5()
+    t6()
+}

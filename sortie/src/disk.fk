@@ -1,0 +1,245 @@
+-- sortie::disk: file work that must not hold up typing. A project on a
+-- network share can take a second for each look at a file, so the looks
+-- Sortie makes on its own (did an open file change? bring the live check's
+-- mirror up to date) run in a second process: this same program, started
+-- with DISK_WORKER_ARG. It reads one request a line from its stdin and
+-- answers on its stdout, fields split by tabs:
+--
+--   look <path> <stamp> <path> <stamp>...   ->  S <path> <stamp> for each
+--                                               file whose stamp differs, then D
+--   sync <project> <mirror> <rel>...        ->  M ok, or M <what went wrong>
+--                                               (rel: files in the mirror that
+--                                               hold unsaved text)
+--
+-- Paths go through disk_field, so one with a tab or a newline stays one
+-- field on one line.
+-- The window only writes requests and reads answers that already came.
+-- A host that can't be started as a worker never calls disk_use, and the
+-- window then does the looks itself.
+
+use self::live::{lv_sync, lv_adopt, lv_error, lv_mirror, lv_take_unsaved}
+
+fixed pilot DISK_WORKER_ARG = "--disk-worker"
+-- Past this many answer bytes a fresh worker takes over (a child's output
+-- is kept whole for as long as it runs).
+fixed pilot DISK_MAX_OUT = 262144
+-- What the process API may keep of a child's output: far above
+-- DISK_MAX_OUT, so an answer is never cut.
+fixed pilot DISK_KEEP_OUT = 16777216
+-- A worker that keeps ending on its own isn't started again.
+fixed pilot DISK_MAX_FAILS = 3
+
+-- the program to start ("" = no worker)
+pilot mut dk_exe: List<word> = [""]
+-- [running, ticket, answer bytes read, looks unanswered, times it ended on
+--  its own]
+pilot mut dk: List<int> = [0, 0, 0, 0, 0]
+-- the last look's answers: path and stamp
+pilot mut dk_path: List<word> = []
+pilot mut dk_stamp: List<word> = []
+-- [project being synced ("" = none), its answer ("" = not yet)]
+pilot mut dk_sync: List<word> = ["", ""]
+
+-- A path as one field of a line, and back.
+task disk_field(p: word) -> word { give back p.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D") }
+task disk_unfield(f: word) -> word { give back f.replace("%09", "\t").replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%") }
+
+-- "size:modified ms" of a file, "gone" when it doesn't exist, "?" when it
+-- can't be read (no news, so nothing is reloaded).
+task disk_stamp(path: word) -> word {
+    if path == "" { give back "" }
+    pilot t = fs::stat_checked(path)
+    pilot mut out = "?"
+    if fs::result_ok(t) {
+        if fs::result_kind(t) == 1 { out = word_from_int(fs::result_size(t)) + ":" + word_from_int(fs::result_modified_ms(t)) }
+    } else if fs::result_missing(t) { out = "gone" }
+    fs::result_release(t)
+    give back out
+}
+
+-- ── the worker's side ───────────────────────────────────────────────────
+
+-- Whether this process was started as a worker.
+task disk_is_worker() -> bool { give back process::args_count() > 1 and process::arg(1) == DISK_WORKER_ARG }
+
+-- One request's answer, lines without the last newline.
+task disk_answer(request: word) -> word {
+    pilot parts = request.split("\t")
+    pilot what: word = parts[0]
+    if what == "look" {
+        pilot mut out: List<word> = []
+        pilot mut i = 1
+        repeat while i + 1 < parts.length() {
+            pilot path = disk_unfield(parts[i])
+            pilot had: word = parts[i + 1]
+            pilot st = disk_stamp(path)
+            if st != "?" and st != had { out.push("S\t" + parts[i] + "\t" + st) }
+            i += 2
+        }
+        out.push("D")
+        give back out.join("\n")
+    }
+    if what == "sync" and parts.length() >= 3 {
+        pilot mut unsaved: List<word> = []
+        for each i in 3..parts.length() { unsaved.push(disk_unfield(parts[i])) }
+        pilot proj = disk_unfield(parts[1])
+        if lv_adopt(proj, disk_unfield(parts[2]), unsaved) and lv_sync(proj) != "" { give back "M\tok" }
+        give back "M\t" + lv_error().replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    }
+    give back "?"
+}
+
+-- Answers requests until the window closes the pipe (or goes away).
+task disk_worker() -> void {
+    pilot mut more = true
+    repeat while more {
+        pilot request = process::input()
+        if request == "" { more = false } else { say disk_answer(request) }
+    }
+}
+
+-- ── the window's side ───────────────────────────────────────────────────
+
+-- exe runs disk_worker() when started with DISK_WORKER_ARG.
+task disk_use(exe: word) -> void { dk_exe[0] = exe }
+
+task disk_up() -> bool {
+    if dk[0] == 1 { give back true }
+    if dk_exe[0] == "" or dk[4] >= DISK_MAX_FAILS { give back false }
+    pilot t = process::command_new(dk_exe[0])
+    process::command_arg(t, DISK_WORKER_ARG)
+    process::command_stdin_pipe(t)
+    pilot started = process::command_spawn(t, 0, DISK_KEEP_OUT, DISK_KEEP_OUT)
+    dk[0] = 1
+    dk[1] = t
+    dk[2] = 0
+    dk[3] = 0
+    give back true
+}
+
+-- Whether file work goes to a worker (else the window does it itself).
+task disk_has_worker() -> bool { give back dk[0] == 1 or (dk_exe[0] != "" and dk[4] < DISK_MAX_FAILS) }
+
+task disk_drop() -> void {
+    if dk[0] == 0 { give back }
+    dk[0] = 0
+    dk[3] = 0
+    process::command_close_stdin(dk[1])
+    process::command_terminate(dk[1])
+    pilot mut rounds = 0
+    repeat while process::command_poll(dk[1]) == 1 and rounds < 200 {
+        time::sleep(5)
+        rounds += 1
+    }
+    process::command_release(dk[1])
+}
+
+-- The worker ended on its own (or never started): one failure more.
+task disk_lost() -> void {
+    disk_drop()
+    dk[4] = dk[4] + 1
+    if dk_sync[0] != "" and dk_sync[1] == "" { dk_sync[1] = "the disk helper stopped" }
+}
+
+-- Stops the worker (when the window closes).
+task disk_end() -> void {
+    disk_drop()
+    dk_exe[0] = ""
+    dk_sync[0] = ""
+    dk_sync[1] = ""
+}
+
+-- Asks which of these files differ from the stamps the window has. False
+-- when the last look is still being answered (or there is no worker).
+task disk_look(paths: List<word>, stamps: List<word>) -> bool {
+    if dk[3] > 0 or dk_sync[0] != "" { give back false }
+    pilot mut line = "look"
+    pilot mut n = 0
+    for each i in 0..paths.length() {
+        pilot p: word = paths[i]
+        pilot s: word = stamps[i]
+        if p != "" and s != "" {
+            line = line + "\t" + disk_field(p) + "\t" + s
+            n += 1
+        }
+    }
+    if n == 0 or not disk_up() { give back false }
+    dk_path.clear()
+    dk_stamp.clear()
+    if process::command_write(dk[1], line + "\n") != 0 {
+        disk_lost()
+        give back false
+    }
+    dk[3] = 1
+    give back true
+}
+
+-- Asks for proj's mirror to be brought up to date with its folder.
+task disk_sync_start(proj: word) -> bool {
+    if dk_sync[0] != "" or proj == "" { give back false }
+    pilot root = lv_mirror(proj)
+    if root == "" or not disk_up() { give back false }
+    pilot mut line = "sync\t" + disk_field(proj) + "\t" + disk_field(root)
+    pilot unsaved = lv_take_unsaved(proj)
+    for each i in 0..unsaved.length() { line = line + "\t" + disk_field(unsaved[i]) }
+    dk_sync[0] = proj
+    dk_sync[1] = ""
+    if process::command_write(dk[1], line + "\n") != 0 { disk_lost() }
+    give back true
+}
+
+-- "" while no sync runs, else the project it is for.
+task disk_syncing() -> word { give back dk_sync[0] }
+
+-- The finished sync's answer ("ok" or what went wrong), once; "" before.
+task disk_sync_take() -> word {
+    pilot out: word = dk_sync[1]
+    if out != "" {
+        dk_sync[0] = ""
+        dk_sync[1] = ""
+    }
+    give back out
+}
+
+-- Takes in answers that came. True when a look just finished: its
+-- differing files are disk_found_*.
+task disk_poll() -> bool {
+    if dk[0] == 0 or (dk[3] == 0 and (dk_sync[0] == "" or dk_sync[1] != "")) { give back false }
+    pilot ended = process::command_poll(dk[1]) != 1
+    pilot buf = process::command_stdout_bytes(dk[1])
+    pilot size = buf.length()
+    pilot mut upto = size
+    -- whole lines only
+    pilot mut cut = false
+    repeat while upto > dk[2] and not cut {
+        buf.seek(upto - 1)
+        if buf.read_byte() == 10 { cut = true } else { upto -= 1 }
+    }
+    pilot mut looked = false
+    if upto > dk[2] {
+        pilot part = buf.slice(dk[2], upto - dk[2])
+        pilot lines = part.to_word().replace("\r", "").split("\n")
+        part.release()
+        dk[2] = upto
+        for each i in 0..lines.length() {
+            pilot f = lines[i].split("\t")
+            pilot tag: word = f[0]
+            if tag == "S" and f.length() == 3 {
+                dk_path.push(disk_unfield(f[1]))
+                dk_stamp.push(f[2])
+            } else if tag == "D" {
+                dk[3] = 0
+                looked = true
+            } else if tag == "M" and f.length() == 2 { dk_sync[1] = f[1] }
+        }
+    }
+    buf.release()
+    if ended {
+        disk_lost()
+    } else if size > DISK_MAX_OUT and dk[3] == 0 and (dk_sync[0] == "" or dk_sync[1] != "") { disk_drop() }
+    give back looked
+}
+
+task disk_found_count() -> int { give back dk_path.length() }
+task disk_found_path(i: int) -> word { give back dk_path[i] }
+task disk_found_stamp(i: int) -> word { give back dk_stamp[i] }

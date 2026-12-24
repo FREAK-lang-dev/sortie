@@ -222,18 +222,36 @@ task rd_match(prefix: word, name: word) -> int {
     give back 0
 }
 
--- Entries whose name completes prefix, best first, each name once.
+-- Whether name is a whole keyword, built-in or definition already.
+task radar_known(name: word) -> bool {
+    radar_ready()
+    for each i in 0..rd_name.length() { if rd_name[i] == name { give back true } }
+    give back false
+}
+
+-- Whether name starts with prefix, in any case (not just its letters
+-- scattered through the name).
+task radar_starts(prefix: word, name: word) -> bool { give back rd_match(prefix, name) >= 2 }
+
+-- Entries whose name completes prefix, best first, each name once. Names
+-- that only hold prefix's letters in order (tls_handshake for "task") are
+-- for abbreviations: they show only when nothing starts with prefix and
+-- prefix isn't a whole name itself.
 task radar_complete(prefix: word, limit: int) -> List<int> {
     radar_ready()
     pilot mut picks: List<int> = []
     pilot mut ranks: List<int> = []
     if prefix == "" { give back picks }
     pilot modular = prefix.contains("::")
+    pilot mut least = 1
+    for each i in 0..rd_name.length() {
+        if least == 1 and rd_match(prefix, rd_name[i]) >= 2 { least = 2 }
+    }
     for each i in 0..rd_name.length() {
         pilot name: word = rd_name[i]
         if name != prefix and (modular or not name.contains("::") or prefix.length() >= 2) {
             pilot m = rd_match(prefix, name)
-            if m > 0 {
+            if m >= least {
                 -- rank: match quality, then kind, then shorter names
                 pilot mut kind_rank = 3
                 if rd_kind[i] == RD_KEYWORD { kind_rank = 1 }

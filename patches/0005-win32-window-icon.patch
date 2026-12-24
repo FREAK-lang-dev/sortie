@@ -1,0 +1,11 @@
+--- a/ui/win32_backend.c	2026-12-24 18:12:02.679585933 +0000
++++ b/ui/win32_backend.c	2026-12-24 18:12:02.711158397 +0000
+@@ -543,6 +543,8 @@
+     wc.lpfnWndProc = FreakWndProc;
+     wc.hInstance = GetModuleHandle(NULL);
+     wc.lpszClassName = "FreakUIClass";
++    /* the exe's icon, resource 1 (NULL without one: the system default) */
++    wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));
+     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+     RegisterClassA(&wc);

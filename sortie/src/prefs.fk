@@ -13,7 +13,7 @@ pilot mut pf_errors: List<word> = []
 
 -- The names settings.txt understands, with their defaults.
 task prefs_known() -> List<word> {
-    give back ["auto_save", "auto_save_delay_ms", "live_checks", "live_checks_delay_ms"]
+    give back ["auto_save", "auto_save_delay_ms", "live_checks", "live_checks_delay_ms", "auto_close"]
 }
 
 task prefs_default(name: word) -> word {
@@ -21,6 +21,7 @@ task prefs_default(name: word) -> word {
     if name == "auto_save_delay_ms" { give back "1000" }
     if name == "live_checks" { give back "on" }
     if name == "live_checks_delay_ms" { give back "800" }
+    if name == "auto_close" { give back "on" }
     give back ""
 }
 
@@ -37,6 +38,9 @@ task prefs_template() -> word {
     out.push("# on or off: check .fk files a moment after you stop typing, before saving")
     out.push("live_checks = on")
     out.push("live_checks_delay_ms = 800")
+    out.push("")
+    out.push("# on or off: typing ( [ \{ or a quote also types its closer")
+    out.push("auto_close = on")
     out.push("")
     out.push("# Keys: \"key <keys> = <command>\". Keys are like ctrl+shift+p, alt+f5 or f6;")
     out.push("# commands are the menu commands' names, for example:")

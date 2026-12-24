@@ -15,10 +15,11 @@ FREAK release has `ui::move_pixels`.
 | `0002-win32-...patch` | `runtime/ui/win32_backend.c` (`patch -p1`) | Direct3D 11 present, Home/End/PgUp/PgDn key codes 62-65 and the / key as 66, mouse capture while dragging, signed mouse coords |
 | `0003-win32-child-processes-without-console-window.patch` | `runtime/freak_v35_process.inc` (`patch -p1`) | Sortie.exe has no console, so each `freak check` / `freak run` it starts would flash a console window; children get `CREATE_NO_WINDOW` when the parent has no console |
 | `0004-child-process-stdin-pipes.patch` | Freak-lang repo root (`git am`, after 0000) | `process::command_stdin_pipe` / `command_write` / `command_stdin_pending` / `command_close_stdin`, so the output panel can type into a running program (Freak-lang PR #438, due in 0.16.1) |
+| `0005-win32-window-icon.patch` | `runtime/ui/win32_backend.c` (`patch -p1`, after 0002) | the window and taskbar show the exe's icon (resource 1) |
 
 0000 and 0004 change the compiler, so build a toolchain from the patched
-Freak-lang; 0001-0003 patch the runtime folder of that toolchain. Once a
-FREAK release has 0004 (0.16.1), only 0000-0003 are needed.
+Freak-lang; 0001-0003 and 0005 patch the runtime folder of that toolchain. Once a
+FREAK release has 0004 (0.16.1), only 0000-0003 and 0005 are needed.
 
 ## Linux (X11)
 
@@ -56,8 +57,12 @@ repaint off.
 
 ```
 cd sortie/examples/window
-FREAK_HOME=<windows toolchain> freak build src/main.fk --c --target=windows-x64
+x86_64-w64-mingw32-windres -I ../../../tools/windows ../../../tools/windows/sortie.rc -O coff -o <dir>/libsortie_icon.a
+FREAK_HOME=<windows toolchain> freak build src/main.fk --c --target=windows-x64 --link=sortie_icon --lib-dir=<dir>
 ```
+
+The icon file is a plain object under a library's name, so the linker keeps
+its resource without anything calling into it.
 
 The CLI reports "Clang did not produce ... src/main" because it looks for a
 file without `.exe`; `src/main.exe` is fine. `tools/pack-windows.sh` strips it,

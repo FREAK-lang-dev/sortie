@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::iro::{iro_tokens, iro_kind_name, iro_brackets}
+use self::iro::{iro_tokens, iro_kind_name, iro_brackets, iro_place}
 
 task kinds(line: word) -> word {
     pilot t = iro_tokens(line)
@@ -53,7 +53,25 @@ task t6() -> void {
     test_assert_word("brackets outside strings and comments", "4:( 6:[ 8:] 9:) 11:" + lb, found.join(" "))
 }
 
+-- where typing lands: code, a string's text, or a comment
+task places() -> void {
+    pilot l = "say \"hi \{name} yo\" -- why"
+    test_assert_int("code", 0, iro_place(l, 3))
+    test_assert_int("in the string", 1, iro_place(l, 7))
+    test_assert_int("in the interpolation", 0, iro_place(l, 11))
+    test_assert_int("back in the string", 1, iro_place(l, 16))
+    test_assert_int("after it", 0, iro_place(l, 19))
+    test_assert_int("comment", 2, iro_place(l, l.length()))
+    test_assert_int("an escaped quote stays inside", 1, iro_place("\"a\\\"b", 5))
+    test_assert_int("a character just opened", 3, iro_place("x = '", 5))
+    test_assert_int("its escape", 3, iro_place("x = '\\", 6))
+    test_assert_int("inside a whole one", 3, iro_place("x = '('", 5))
+    test_assert_int("an apostrophe in prose", 0, iro_place("don't x", 7))
+    test_assert_int("a quote character opens nothing", 0, iro_place("x = '\"' + ta", 12))
+}
+
 task main() {
+    places()
     t1()
     t2()
     t3()
