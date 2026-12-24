@@ -245,13 +245,25 @@ task lv_sync(proj: word) -> word {
 
 -- Another process made this project's mirror (disk.fk's worker syncs it
 -- for the window). unsaved: files in it that hold unsaved text, so the
--- next sync copies the disk's version again.
-task lv_adopt(proj: word, root: word, unsaved: List<word>) -> void {
+-- next sync copies the disk's version again. A mirror new to this process
+-- may already hold files (an earlier worker made them): they are listed, so
+-- the next sync removes the ones gone from the project. False when they
+-- can't be (lv_error says why).
+task lv_adopt(proj: word, root: word, unsaved: List<word>) -> bool {
     pilot mut m = lv_index(proj)
     if m < 0 {
+        lv_err[0] = ""
+        pilot mut there: List<word> = []
+        lv_walk(root, "", 0, there)
+        if lv_err[0] != "" { give back false }
         lv_proj.push(proj)
         lv_root.push(root)
         m = lv_index(proj)
+        for each i in 0..there.length() {
+            lv_of.push(m)
+            lv_rel.push(there[i])
+            lv_stamp.push("")
+        }
     }
     for each i in 0..unsaved.length() {
         pilot e = lv_entry(m, unsaved[i])
@@ -262,6 +274,7 @@ task lv_adopt(proj: word, root: word, unsaved: List<word>) -> void {
             lv_stamp.push("")
         }
     }
+    give back true
 }
 
 -- The files lv_put filled in proj's mirror since the last call, handed

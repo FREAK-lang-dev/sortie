@@ -76,8 +76,7 @@ task disk_answer(request: word) -> word {
     if what == "sync" and parts.length() >= 3 {
         pilot mut unsaved: List<word> = []
         for each i in 3..parts.length() { unsaved.push(parts[i]) }
-        lv_adopt(parts[1], parts[2], unsaved)
-        if lv_sync(parts[1]) != "" { give back "M\tok" }
+        if lv_adopt(parts[1], parts[2], unsaved) and lv_sync(parts[1]) != "" { give back "M\tok" }
         give back "M\t" + lv_error().replace("\n", " ").replace("\r", " ").replace("\t", " ")
     }
     give back "?"

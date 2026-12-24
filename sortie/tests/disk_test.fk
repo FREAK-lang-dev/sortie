@@ -46,6 +46,22 @@ task t2() -> void {
     lv_cleanup()
 }
 
+-- a new helper takes over a mirror an earlier one filled: what is gone from
+-- the project goes from the mirror too, also where a folder replaced a file
+task t5() -> void {
+    pilot proj = temp_folder()
+    pilot root = temp_folder()
+    fs::write(tree_join(root, "util"), "was a file")
+    fs::write(tree_join(root, "old.fk"), "deleted since")
+    fs::write(tree_join(proj, "hangar.toml"), "[project]\nname = \"t\"\n")
+    fs::make_dir(tree_join(proj, "util"))
+    fs::write(tree_join(proj, "util/x.fk"), "new")
+    test_assert_word("synced", "M\tok", disk_answer("sync\t" + proj + "\t" + root))
+    test_assert_word("the folder replaced the file", "new", fs::read(tree_join(root, "util/x.fk")))
+    test_assert("the deleted file is gone", not fs::exists(tree_join(root, "old.fk")))
+    lv_cleanup()
+}
+
 -- without a program to start there is no worker, and paths must fit a line
 task t3() -> void {
     test_assert("no worker by default", not disk_has_worker())
@@ -74,4 +90,5 @@ task main() {
     t2()
     t3()
     t4()
+    t5()
 }
