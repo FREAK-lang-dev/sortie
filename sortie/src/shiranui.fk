@@ -502,6 +502,13 @@ task sh_surplus(line: word, open: int, close: int) -> int {
     give back n
 }
 
+-- Whether an odd run of backslashes ends right before byte c.
+task sh_escaped(line: word, c: int) -> bool {
+    pilot mut i = c
+    repeat while i > 0 and line.byte_at(i - 1) == 92 { i -= 1 }
+    give back (c - i) % 2 == 1
+}
+
 -- One typed character, with pairs: ( [ { and " bring their closer along,
 -- typing a closer that is already there steps over it, and a selection
 -- gets wrapped. Not in string text or comments, except { in a string,
@@ -543,7 +550,7 @@ task sh_type_one(text: word) -> void {
     if c < line.length() { next = line.byte_at(c) }
     pilot place = iro_place(line, c)
     -- step over a closer, unless the line still lacks one
-    pilot mut over = b == 34 and next == 34 and place == 1
+    pilot mut over = b == 34 and next == 34 and place == 1 and not sh_escaped(line, c)
     if next == b and place == 0 {
         if b == 41 { over = sh_surplus(line, 40, 41) >= 0 }
         if b == 93 { over = sh_surplus(line, 91, 93) >= 0 }
@@ -553,7 +560,7 @@ task sh_type_one(text: word) -> void {
         sh_set_cursor(l, c + 1, false)
         give back
     }
-    pilot mut pair = close != 0 and (place == 0 or (place == 1 and b == 123))
+    pilot mut pair = close != 0 and (place == 0 or (place == 1 and b == 123 and not sh_escaped(line, c)))
     -- only where nothing follows that the closer would cut off
     if pair and not (next == 0 or next == 32 or next == 9 or next == 41 or next == 93 or next == 125 or next == 44 or next == 59 or (next == 34 and place == 1)) { pair = false }
     if pair and b == 34 and c > 0 {
@@ -576,9 +583,10 @@ task sh_in_empty_pair(line: word, c: int) -> bool {
     if c < 1 or c >= line.length() { give back false }
     pilot b = line.byte_at(c - 1)
     if sh_closer(b) == 0 or line.byte_at(c) != sh_closer(b) { give back false }
-    if b == 34 { give back iro_place(line, c) == 1 }
     pilot place = iro_place(line, c - 1)
-    give back place == 0 or (place == 1 and b == 123)
+    -- the quote has to open the string, not be an escaped one in it
+    if b == 34 { give back place == 0 and iro_place(line, c) == 1 }
+    give back place == 0 or (place == 1 and b == 123 and not sh_escaped(line, c - 1))
 }
 
 -- Enter: keeps the line's indent, one more after an opening brace. Between
