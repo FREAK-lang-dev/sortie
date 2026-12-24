@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::disk::{disk_stamp, disk_answer, disk_plain, disk_use, disk_look, disk_poll, disk_found_count, disk_has_worker}
+use self::disk::{disk_stamp, disk_answer, disk_field, disk_unfield, disk_use, disk_look, disk_poll, disk_found_count, disk_has_worker}
 use self::live::{lv_mirror, lv_put, lv_sync, lv_take_unsaved, lv_cleanup}
 use self::tree::{tree_join}
 
@@ -62,12 +62,21 @@ task t5() -> void {
     lv_cleanup()
 }
 
--- without a program to start there is no worker, and paths must fit a line
+-- without a program to start there is no worker
 task t3() -> void {
     test_assert("no worker by default", not disk_has_worker())
     test_assert("no look then", not disk_look(["/a"], ["1:1"]))
-    test_assert("plain path", disk_plain("/a b/c.fk"))
-    test_assert("a tab doesn't fit", not disk_plain("/a\tb"))
+}
+
+-- any path is one field of one line, and comes back whole
+task t6() -> void {
+    pilot odd = "/a\tb\nc\rd %09 100%.fk"
+    pilot f = disk_field(odd)
+    test_assert("one field", not f.contains("\t") and not f.contains("\n") and not f.contains("\r"))
+    test_assert_word("and back", odd, disk_unfield(f))
+    pilot p = tree_join(temp_folder(), "100%25.fk")
+    fs::write(p, "one")
+    test_assert_word("the file itself is looked at", "S\t" + disk_field(p) + "\t" + disk_stamp(p) + "\nD", disk_answer("look\t" + disk_field(p) + "\t3:1"))
 }
 
 -- a helper that can't run is given up on, not started forever
@@ -91,4 +100,5 @@ task main() {
     t3()
     t4()
     t5()
+    t6()
 }

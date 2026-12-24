@@ -11,6 +11,8 @@
 --                                               (rel: files in the mirror that
 --                                               hold unsaved text)
 --
+-- Paths go through disk_field, so one with a tab or a newline stays one
+-- field on one line.
 -- The window only writes requests and reads answers that already came.
 -- A host that can't be started as a worker never calls disk_use, and the
 -- window then does the looks itself.
@@ -38,6 +40,10 @@ pilot mut dk_stamp: List<word> = []
 -- [project being synced ("" = none), its answer ("" = not yet)]
 pilot mut dk_sync: List<word> = ["", ""]
 
+-- A path as one field of a line, and back.
+task disk_field(p: word) -> word { give back p.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D") }
+task disk_unfield(f: word) -> word { give back f.replace("%09", "\t").replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%") }
+
 -- "size:modified ms" of a file, "gone" when it doesn't exist, "?" when it
 -- can't be read (no news, so nothing is reloaded).
 task disk_stamp(path: word) -> word {
@@ -64,10 +70,10 @@ task disk_answer(request: word) -> word {
         pilot mut out: List<word> = []
         pilot mut i = 1
         repeat while i + 1 < parts.length() {
-            pilot path: word = parts[i]
+            pilot path = disk_unfield(parts[i])
             pilot had: word = parts[i + 1]
             pilot st = disk_stamp(path)
-            if st != "?" and st != had { out.push("S\t" + path + "\t" + st) }
+            if st != "?" and st != had { out.push("S\t" + parts[i] + "\t" + st) }
             i += 2
         }
         out.push("D")
@@ -75,8 +81,9 @@ task disk_answer(request: word) -> word {
     }
     if what == "sync" and parts.length() >= 3 {
         pilot mut unsaved: List<word> = []
-        for each i in 3..parts.length() { unsaved.push(parts[i]) }
-        if lv_adopt(parts[1], parts[2], unsaved) and lv_sync(parts[1]) != "" { give back "M\tok" }
+        for each i in 3..parts.length() { unsaved.push(disk_unfield(parts[i])) }
+        pilot proj = disk_unfield(parts[1])
+        if lv_adopt(proj, disk_unfield(parts[2]), unsaved) and lv_sync(proj) != "" { give back "M\tok" }
         give back "M\t" + lv_error().replace("\n", " ").replace("\r", " ").replace("\t", " ")
     }
     give back "?"
@@ -142,9 +149,6 @@ task disk_end() -> void {
     dk_sync[1] = ""
 }
 
--- A path the one-line requests can carry.
-task disk_plain(p: word) -> bool { give back p != "" and not p.contains("\t") and not p.contains("\n") and not p.contains("\r") }
-
 -- Asks which of these files differ from the stamps the window has. False
 -- when the last look is still being answered (or there is no worker).
 task disk_look(paths: List<word>, stamps: List<word>) -> bool {
@@ -154,8 +158,8 @@ task disk_look(paths: List<word>, stamps: List<word>) -> bool {
     for each i in 0..paths.length() {
         pilot p: word = paths[i]
         pilot s: word = stamps[i]
-        if disk_plain(p) and s != "" {
-            line = line + "\t" + p + "\t" + s
+        if p != "" and s != "" {
+            line = line + "\t" + disk_field(p) + "\t" + s
             n += 1
         }
     }
@@ -172,12 +176,12 @@ task disk_look(paths: List<word>, stamps: List<word>) -> bool {
 
 -- Asks for proj's mirror to be brought up to date with its folder.
 task disk_sync_start(proj: word) -> bool {
-    if dk_sync[0] != "" or not disk_plain(proj) { give back false }
+    if dk_sync[0] != "" or proj == "" { give back false }
     pilot root = lv_mirror(proj)
     if root == "" or not disk_up() { give back false }
-    pilot mut line = "sync\t" + proj + "\t" + root
+    pilot mut line = "sync\t" + disk_field(proj) + "\t" + disk_field(root)
     pilot unsaved = lv_take_unsaved(proj)
-    for each i in 0..unsaved.length() { line = line + "\t" + unsaved[i] }
+    for each i in 0..unsaved.length() { line = line + "\t" + disk_field(unsaved[i]) }
     dk_sync[0] = proj
     dk_sync[1] = ""
     if process::command_write(dk[1], line + "\n") != 0 { disk_lost() }
@@ -221,7 +225,7 @@ task disk_poll() -> bool {
             pilot f = lines[i].split("\t")
             pilot tag: word = f[0]
             if tag == "S" and f.length() == 3 {
-                dk_path.push(f[1])
+                dk_path.push(disk_unfield(f[1]))
                 dk_stamp.push(f[2])
             } else if tag == "D" {
                 dk[3] = 0
