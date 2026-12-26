@@ -67,7 +67,7 @@ iro_brackets = "iro::iro_brackets"
 
 [dependencies]
 cockpit = "^0.4.0"
-sumi = "^0.1.0"
+sumi = { path = "../sumi" }
 kagami = "^0.2.0"
 cockpit-sumi = { path = "../cockpit-sumi" }
 

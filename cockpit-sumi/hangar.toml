@@ -29,4 +29,4 @@ sumi_event_field = "driver::sumi_event_field"
 
 [dependencies]
 cockpit = "^0.4.0"
-sumi = "^0.1.0"
+sumi = { path = "../sumi" }
