@@ -1,0 +1,105 @@
+use std::test::{test_assert, test_assert_int}
+use self::canvas::{sumi_begin, sumi_rect, sumi_text, sumi_clip, sumi_unclip, sumi_set_band, sumi_scroll_layer, sumi_plan, sumi_plan_move, sumi_plan_y, sumi_plan_h, sumi_plan_dy, sumi_plan_spans, sumi_plan_start, sumi_plan_end, sumi_plan_rows}
+
+-- A 40x60 picture: a grey bar on top (rows 0..10), a scrolled view below
+-- (rows 10..60) with a stripe every 8 content rows, and a thumb on top.
+task picture(offset: int, thumb: int, bar: int) -> void { picture_with(offset, thumb, bar, false) }
+
+task picture_with(offset: int, thumb: int, bar: int, mark: bool) -> void {
+    sumi_begin(40, 60, 16777215)
+    sumi_rect(0, 0, 40, 10, 0, bar, 255)
+    sumi_scroll_layer(0, 10, 40, 50, offset)
+    sumi_clip(0, 10, 40, 50)
+    pilot mut row = 0
+    repeat while row < 200 {
+        pilot y = 10 + row - offset
+        if y > 0 and y < 70 { sumi_rect(2, y, 30, 3, 0, 255, 255) }
+        row += 8
+    }
+    if mark { sumi_rect(10, 30, 4, 4, 0, 65280, 255) }
+    sumi_unclip()
+    if thumb >= 0 { sumi_rect(36, thumb, 3, 6, 0, 0, 120) }
+}
+
+task spans() -> word {
+    pilot mut out = ""
+    for each i in 0..sumi_plan_spans() {
+        pilot a = sumi_plan_start(i)
+        pilot b = sumi_plan_end(i)
+        out = out + "{a}-{b} "
+    }
+    give back out.trim()
+}
+
+task main() {
+    sumi_set_band(16)
+    picture(0, -1, 8421504)
+    sumi_plan(false)
+    test_assert("first frame repaints everything", spans() == "0-60")
+    test_assert("first frame moves nothing", not sumi_plan_move())
+
+    picture(0, -1, 8421504)
+    sumi_plan(false)
+    test_assert_int("same picture: nothing to do", 0, sumi_plan_spans())
+
+    picture(0, -1, 8421504)
+    sumi_plan(true)
+    test_assert("forced: everything", spans() == "0-60")
+
+    -- the bar changes colour: only its band
+    picture(0, -1, 255)
+    sumi_plan(false)
+    test_assert("bar band only", spans() == "0-16")
+
+    -- scroll down 5 rows: move the view up 5, paint the strip at the bottom
+    picture(5, -1, 255)
+    sumi_plan(false)
+    test_assert("scroll moves", sumi_plan_move())
+    test_assert_int("move rect top", 10, sumi_plan_y())
+    test_assert_int("move rect height", 50, sumi_plan_h())
+    test_assert_int("move by -5", -5, sumi_plan_dy())
+    test_assert("scroll paints the bottom strip", spans() == "55-60")
+
+    -- scroll back up 3: strip at the top of the view
+    picture(2, -1, 255)
+    sumi_plan(false)
+    test_assert_int("move by 3", 3, sumi_plan_dy())
+    test_assert("scroll up paints the top strip", spans() == "10-13")
+
+    -- an overlay thumb on the view: where it is and where the move took it
+    picture(2, 20, 255)
+    sumi_plan(false)
+    test_assert("thumb appears: no move", not sumi_plan_move())
+    test_assert("thumb rows", spans() == "20-26")
+    picture(6, 22, 255)
+    sumi_plan(false)
+    test_assert_int("thumb scroll moves by -4", -4, sumi_plan_dy())
+    test_assert("thumb: old place moved, new place, strip", spans() == "16-28 56-60")
+
+    -- content that changes inside the kept part is not a plain scroll
+    picture_with(6, 22, 255, true)
+    sumi_plan(false)
+    test_assert("changed content: no move", not sumi_plan_move())
+    test_assert("changed content: its bands", spans() == "16-48")
+
+    -- an overlay that changes without a scroll: just its rows
+    picture(6, 22, 255)
+    sumi_plan(false)
+    picture(6, 22, 255)
+    sumi_rect(10, 30, 4, 4, 0, 65280, 255)
+    sumi_plan(false)
+    test_assert("overlay change: overlay rows", spans() == "22-28 30-34")
+    picture(6, 22, 255)
+    sumi_rect(10, 30, 4, 4, 0, 65280, 255)
+    sumi_plan(false)
+    test_assert_int("overlay unchanged: nothing", 0, sumi_plan_spans())
+
+    -- a jump bigger than the view repaints the whole view
+    picture(6, 22, 255)
+    sumi_plan(false)
+    picture(90, 22, 255)
+    sumi_plan(false)
+    test_assert("big jump: no move", not sumi_plan_move())
+    pilot n = sumi_plan_rows()
+    test_assert("big jump repaints the view bands", n >= 50)
+}
