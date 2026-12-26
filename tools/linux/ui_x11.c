@@ -32,10 +32,10 @@
 #include "freak_runtime.h"
 
 enum { EV_QUIT = 1, EV_KEY = 2, EV_CHAR = 3, EV_MOUSE = 4, EV_SCROLL = 5, EV_RESIZE = 6, EV_FOCUS = 7 };
-/* Key codes cockpit knows (freak_ui_platform.h, plus 62-65 from Sortie's
-   Windows patch: Home, End, Page Up, Page Down). */
+/* Key codes cockpit knows (freak_ui_platform.h, plus 62-68 from Sortie's
+   Windows patch: Home, End, Page Up, Page Down, and the /, + and - keys). */
 enum { K_ENTER = 37, K_ESCAPE, K_SPACE, K_TAB, K_BACKSPACE, K_DELETE, K_UP, K_DOWN, K_LEFT, K_RIGHT,
-       K_SHIFT, K_CTRL, K_ALT, K_F1, K_HOME = 62, K_END, K_PAGE_UP, K_PAGE_DOWN, K_SLASH };
+       K_SHIFT, K_CTRL, K_ALT, K_F1, K_HOME = 62, K_END, K_PAGE_UP, K_PAGE_DOWN, K_SLASH, K_PLUS, K_MINUS };
 
 typedef struct { int64_t kind, key, pressed, repeat, ch, x, y, button, dy, w, h, gained; } x_event;
 
@@ -248,6 +248,8 @@ static int64_t map_key(KeySym k) {
         case XK_Prior: case XK_KP_Prior: return K_PAGE_UP;
         case XK_Next: case XK_KP_Next: return K_PAGE_DOWN;
         case XK_slash: return K_SLASH;
+        case XK_equal: case XK_plus: case XK_KP_Add: return K_PLUS;
+        case XK_minus: case XK_KP_Subtract: return K_MINUS;
         default: return 0;
     }
 }
