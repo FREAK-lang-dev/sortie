@@ -1,0 +1,928 @@
+-- sortie::koma: kamishibai's .koma templates. Colours for them, and the
+-- checks the editor makes while one is typed. Both read a template the way
+-- kamishibai's press does (kamishibai docs/08-koma-templates.md):
+--
+--   @koma name, @hold int n = 0, @if cond {     a line starting with @
+--   @cue name {  ...FREAK...  }                 code until a lone }
+--   <p class="big">Count: {count}</p>           anything else is markup
+--
+-- The press itself runs in the user's project. It takes most mistakes in a
+-- {hole} for good FREAK, which then fails to build in the pressed file; the
+-- checks here name them in the template.
+
+use self::iro::{iro_tokens, iro_ident_start, iro_ident_byte, iro_word_kind}
+use self::fixes::{fx_close_names}
+use self::radar::{radar_known, radar_count, radar_name}
+
+-- What a line starts in: markup, inside a tag, inside a quoted attribute, an
+-- HTML comment, or code (KM_CODE plus how many brackets are open in it).
+fixed pilot KM_MARKUP = 0
+fixed pilot KM_TAG = 1
+fixed pilot KM_DOUBLE = 2
+fixed pilot KM_SINGLE = 3
+fixed pilot KM_COMMENT = 4
+fixed pilot KM_CODE = 10
+
+-- iro's token kinds, as used here
+fixed pilot T_KEYWORD = 1
+fixed pilot T_TYPE = 2
+fixed pilot T_STRING = 3
+fixed pilot T_COMMENT = 5
+fixed pilot T_FUNCTION = 6
+fixed pilot T_PUNCT = 9
+fixed pilot T_INTERP = 10
+fixed pilot T_ESCAPE = 12
+
+-- ── small helpers ───────────────────────────────────────────────────────
+
+task km_space(b: int) -> bool { give back b == 32 or b == 9 or b == 13 }
+
+task km_after(s: word, n: int) -> word {
+    if n >= s.length() { give back "" }
+    give back s.substring(n, s.length() - n)
+}
+
+-- The first word of a trimmed line, and what follows it.
+task km_head(s: word) -> word {
+    pilot mut i = 0
+    repeat while i < s.length() and not km_space(s.byte_at(i)) { i += 1 }
+    give back s.substring(0, i)
+}
+task km_tail(s: word) -> word {
+    pilot h = km_head(s)
+    give back km_after(s, h.length()).trim()
+}
+
+task km_find(s: word, b: int) -> int {
+    for each i in 0..s.length() {
+        if s.byte_at(i) == b { give back i }
+    }
+    give back 0 - 1
+}
+
+task km_ident(s: word) -> bool {
+    if s == "" or not iro_ident_start(s.byte_at(0)) { give back false }
+    for each i in 0..s.length() {
+        if not iro_ident_byte(s.byte_at(i)) { give back false }
+    }
+    give back true
+}
+
+task km_count(s: word, b: int) -> int {
+    pilot mut n = 0
+    for each i in 0..s.length() {
+        if s.byte_at(i) == b { n += 1 }
+    }
+    give back n
+}
+
+-- The } that closes the { at `at` (inner ones count), or -1.
+task km_hole_end(s: word, at: int) -> int {
+    pilot mut depth = 0
+    pilot mut i = at
+    repeat while i < s.length() {
+        pilot b = s.byte_at(i)
+        if b == 123 { depth += 1 }
+        if b == 125 {
+            depth -= 1
+            if depth == 0 { give back i }
+        }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task km_has(list: List<word>, w: word) -> bool {
+    for each i in 0..list.length() {
+        if list[i] == w { give back true }
+    }
+    give back false
+}
+
+-- ── colours ─────────────────────────────────────────────────────────────
+
+-- [the state after the line km_tokens last read]
+pilot mut km_end: List<int> = [0]
+
+task km_push(out: List<int>, a: int, b: int, kind: int) -> void {
+    if b <= a { give back }
+    out.push(a)
+    out.push(b)
+    out.push(kind)
+}
+
+-- FREAK between a and b of a line; `stir` is a word only templates have.
+task km_freak(out: List<int>, line: word, a: int, b: int) -> void {
+    if b <= a { give back }
+    pilot piece = line.substring(a, b - a)
+    pilot toks = iro_tokens(piece)
+    pilot mut k = 0
+    repeat while k < toks.length() {
+        pilot mut kind = toks[k + 2]
+        if piece.substring(toks[k], toks[k + 1] - toks[k]) == "stir" { kind = T_KEYWORD }
+        km_push(out, a + toks[k], a + toks[k + 1], kind)
+        k += 3
+    }
+}
+
+-- A {hole} at i; gives back where it ends.
+task km_hole(out: List<int>, line: word, i: int) -> int {
+    pilot close = km_hole_end(line, i)
+    pilot mut from = i + 1
+    if from < line.length() and line.byte_at(from) == 33 { from += 1 }
+    km_push(out, i, from, T_INTERP)
+    if close < 0 {
+        km_freak(out, line, from, line.length())
+        give back line.length()
+    }
+    km_freak(out, line, from, close)
+    km_push(out, close, close + 1, T_INTERP)
+    give back close + 1
+}
+
+-- What a line after this one starts in.
+task km_state_after() -> int { give back km_end[0] }
+
+-- A line's colours, like iro_tokens, for a line that starts in `state`.
+task km_tokens(line: word, state: int) -> List<int> {
+    pilot mut out: List<int> = []
+    km_end[0] = state
+    pilot t = line.trim()
+    if t == "" { give back out }
+    pilot mut at = 0
+    repeat while km_space(line.byte_at(at)) { at += 1 }
+    if state >= KM_CODE {
+        if t == "}" and state == KM_CODE {
+            km_push(out, at, at + 1, T_PUNCT)
+            km_end[0] = KM_MARKUP
+            give back out
+        }
+        km_freak(out, line, at, line.length())
+        pilot mut depth = state - KM_CODE + km_count(t, 123) - km_count(t, 125)
+        if depth < 0 { depth = 0 }
+        km_end[0] = KM_CODE + depth
+        give back out
+    }
+    if t.starts_with("@--") {
+        km_push(out, at, line.length(), T_COMMENT)
+        give back out
+    }
+    if t.starts_with("@") {
+        km_directive(out, line, at, t)
+        give back out
+    }
+    if t == "}" or (t.starts_with("}") and km_after(t, 1).trim().starts_with("@else")) {
+        km_push(out, at, at + 1, T_PUNCT)
+        pilot e = km_find(line, 64)
+        if e >= 0 {
+            km_push(out, e, e + 5, T_KEYWORD)
+            km_freak(out, line, e + 5, line.length())
+        }
+        km_end[0] = KM_MARKUP
+        give back out
+    }
+    km_markup(out, line, at, state)
+    give back out
+}
+
+task km_directive(out: List<int>, line: word, at: int, t: word) -> void {
+    pilot name = km_head(t)
+    pilot mut from = at + name.length()
+    km_push(out, at, from, T_KEYWORD)
+    km_end[0] = KM_MARKUP
+    pilot rest = km_tail(t)
+    if name == "@koma" or name == "@cue" {
+        repeat while from < line.length() and km_space(line.byte_at(from)) { from += 1 }
+        pilot mut b = from
+        repeat while b < line.length() and iro_ident_byte(line.byte_at(b)) { b += 1 }
+        km_push(out, from, b, T_FUNCTION)
+        from = b
+    }
+    if name == "@hold" and km_head(rest) == "words" {
+        pilot w = from + 1
+        repeat while from < line.length() and km_space(line.byte_at(from)) { from += 1 }
+        km_push(out, from, from + 5, T_TYPE)
+        from += 5
+    }
+    km_freak(out, line, from, line.length())
+    -- "@cue name {" and "@code {" with nothing after the { open a code block
+    if (name == "@cue" or (name == "@code" and rest.starts_with("{"))) and t.ends_with("{") { km_end[0] = KM_CODE }
+}
+
+task km_markup(out: List<int>, line: word, from: int, state: int) -> void {
+    pilot n = line.length()
+    pilot mut s = state
+    pilot mut i = from
+    repeat while i < n {
+        pilot b = line.byte_at(i)
+        if s == KM_COMMENT {
+            pilot mut j = i
+            repeat while j < n and not km_at(line, j, "-->") { j += 1 }
+            if j < n {
+                j += 3
+                s = KM_MARKUP
+            }
+            km_push(out, i, j, T_COMMENT)
+            i = j
+        } else if b == 92 and i + 1 < n and s != KM_TAG and (line.byte_at(i + 1) == 123 or line.byte_at(i + 1) == 125) {
+            km_push(out, i, i + 2, T_ESCAPE)
+            i += 2
+        } else if b == 123 and s != KM_TAG {
+            i = km_hole(out, line, i)
+        } else if s == KM_DOUBLE or s == KM_SINGLE {
+            pilot mut quote = 34
+            if s == KM_SINGLE { quote = 39 }
+            pilot mut j = i
+            repeat while j < n and line.byte_at(j) != quote and line.byte_at(j) != 123 and line.byte_at(j) != 92 { j += 1 }
+            if j < n and line.byte_at(j) == quote {
+                j += 1
+                s = KM_TAG
+            } else if j == i { j += 1 }
+            km_push(out, i, j, T_STRING)
+            i = j
+        } else if s == KM_TAG {
+            if km_space(b) { i += 1 }
+            else if b == 62 {
+                km_push(out, i, i + 1, T_PUNCT)
+                s = KM_MARKUP
+                i += 1
+            } else if b == 34 or b == 39 {
+                km_push(out, i, i + 1, T_STRING)
+                if b == 34 { s = KM_DOUBLE } else { s = KM_SINGLE }
+                i += 1
+            } else if b == 61 or b == 47 {
+                km_push(out, i, i + 1, T_PUNCT)
+                i += 1
+            } else {
+                pilot mut j = i + 1
+                repeat while j < n and not km_space(line.byte_at(j)) and line.byte_at(j) != 61 and line.byte_at(j) != 62 and line.byte_at(j) != 47 and line.byte_at(j) != 34 and line.byte_at(j) != 39 { j += 1 }
+                if b == 64 or b == 63 { km_push(out, i, j, T_KEYWORD) } else { km_push(out, i, j, T_TYPE) }
+                i = j
+            }
+        } else if km_at(line, i, "<!--") {
+            s = KM_COMMENT
+        } else if km_tag_opens(line, i) {
+            pilot mut j = i + 1
+            if line.byte_at(j) == 47 { j += 1 }
+            km_push(out, i, j, T_PUNCT)
+            pilot mut e = j
+            repeat while e < n and not km_space(line.byte_at(e)) and line.byte_at(e) != 62 and line.byte_at(e) != 47 { e += 1 }
+            km_push(out, j, e, T_FUNCTION)
+            s = KM_TAG
+            i = e
+        } else {
+            pilot mut j = i + 1
+            repeat while j < n and line.byte_at(j) != 60 and line.byte_at(j) != 123 and line.byte_at(j) != 92 { j += 1 }
+            i = j
+        }
+    }
+    km_end[0] = s
+}
+
+task km_at(s: word, i: int, what: word) -> bool {
+    give back i + what.length() <= s.length() and s.substring(i, what.length()) == what
+}
+
+-- "<" opens a tag only before a name or a /.
+task km_tag_opens(s: word, i: int) -> bool {
+    if s.byte_at(i) != 60 or i + 1 >= s.length() { give back false }
+    pilot b = s.byte_at(i + 1)
+    give back b == 47 or iro_ident_start(b)
+}
+
+-- ── what other templates offer ──────────────────────────────────────────
+-- <koma:badge level="3"/> names a koma and its gifts, usually from another
+-- file: km_offer notes what a file declares, by its path.
+
+pilot mut kx_file: List<word> = []
+-- "badge" for a koma, "badge.level" for a gift
+pilot mut kx_name: List<word> = []
+
+task km_forget_offers() -> void {
+    kx_file.clear()
+    kx_name.clear()
+}
+
+task km_offer(path: word, text: word) -> void {
+    pilot mut files: List<word> = []
+    pilot mut names: List<word> = []
+    for each i in 0..kx_file.length() {
+        if kx_file[i] != path {
+            files.push(kx_file[i])
+            names.push(kx_name[i])
+        }
+    }
+    km_forget_offers()
+    for each i in 0..files.length() {
+        kx_file.push(files[i])
+        kx_name.push(names[i])
+    }
+    pilot lines = text.split("\n")
+    pilot mut koma = ""
+    for each i in 0..lines.length() {
+        pilot t = lines[i].trim()
+        if t.starts_with("@koma ") {
+            koma = km_tail(t)
+            kx_file.push(path)
+            kx_name.push(koma)
+        } else if t.starts_with("@gift ") and koma != "" {
+            kx_file.push(path)
+            kx_name.push(koma + "." + km_declared(t))
+        }
+    }
+}
+
+-- The name an "@hold type name = v" or "@gift type name = v" line declares.
+task km_declared(t: word) -> word {
+    pilot after = km_tail(km_tail(t))
+    pilot eq = km_find(after, 61)
+    if eq >= 0 { give back after.substring(0, eq).trim() }
+    give back km_head(after)
+}
+
+-- ── the checks ──────────────────────────────────────────────────────────
+
+-- what was found: line (from 1) and message
+pilot mut kl_line: List<int> = []
+pilot mut kl_msg: List<word> = []
+
+-- the koma being read: every name its holes can use, its cues, the names
+-- @hold declares, and the uses of names that are looked up once the whole
+-- koma is known (a cue may stand below the button that calls it)
+pilot mut kl_names: List<word> = []
+pilot mut kl_cues: List<word> = []
+pilot mut kl_holds: List<word> = []
+pilot mut kl_want: List<word> = []
+pilot mut kl_want_kind: List<word> = []
+pilot mut kl_want_line: List<int> = []
+-- open tags: name, line; open blocks: kind, line, tags open when it began,
+-- names known when it began
+pilot mut kl_tag: List<word> = []
+pilot mut kl_tag_line: List<int> = []
+pilot mut kl_block: List<word> = []
+pilot mut kl_block_line: List<int> = []
+pilot mut kl_block_tags: List<int> = []
+pilot mut kl_block_names: List<int> = []
+-- names the file's @use lines bring in; [an @use brings in names that
+-- aren't spelled out (1)]
+pilot mut kl_used: List<word> = []
+pilot mut kl_open_use: List<int> = [0]
+pilot mut kl_koma: List<word> = [""]
+
+fixed pilot KM_VOID = " area base br col embed hr img input link meta source track wbr "
+fixed pilot KM_EVENTS = " click dblclick input change submit keydown focus blur "
+fixed pilot KM_DIRECTIVES = "@koma @use @hold @gift @cue @code @title @if @each"
+-- what every pressed module imports from kamishibai, plus k, the koma
+fixed pilot KM_PRESSED = "k Koma koma_name koma_key el shut attr cls key ink ink_raw cue cue_key cued cued_value cued_key debut hold_int hold_word hold_bool hold_words stir_int stir_word stir_bool stir_words bind bind_check panel gift_int gift_word gift_bool gifted_int gifted_word gifted_bool scene_query scene_param scene_path stage_title travel travel_link press_yes press_stage"
+-- the compiler's calls with no module name, which radar's table leaves out
+-- (tc_builtin_call_type in Freak-lang's src/compiler/v3/checker.fk)
+fixed pilot KM_BUILT_IN = "array_get array_len array_new array_push array_release array_set ask char_to_word chr format_num panic parse_clear_status parse_num parse_status say say_err tcp_close tcp_connect tcp_recv tcp_recv_all tcp_send word_concat word_from_bool word_from_int word_join word_to_int word_to_num"
+
+task km_say(line: int, msg: word) -> void {
+    kl_line.push(line)
+    kl_msg.push(msg)
+}
+
+task km_problem_count() -> int { give back kl_line.length() }
+task km_problem_line(i: int) -> int { give back kl_line[i] }
+task km_problem_msg(i: int) -> word { give back kl_msg[i] }
+
+-- " Did you mean x?" for the closest name, else "".
+task km_near(name: word, names: List<word>) -> word {
+    pilot close = fx_close_names(name, names, 1)
+    if close.length() == 0 { give back "" }
+    give back " Did you mean " + close[0] + "?"
+}
+
+-- Reads a template and notes what is wrong with it (km_problem_*). Names of
+-- the project and of FREAK are radar's.
+task km_check(text: word) -> void {
+    kl_line.clear()
+    kl_msg.clear()
+    kl_used.clear()
+    kl_open_use[0] = 0
+    kl_koma[0] = ""
+    km_fresh_koma()
+    pilot lines = text.replace("\r", "").split("\n")
+    pilot mut depth = 0
+    pilot mut markup = ""
+    pilot mut markup_at = 1
+    for each i in 0..lines.length() {
+        pilot t = lines[i].trim()
+        pilot n = i + 1
+        if km_in_code() {
+            if t == "}" and depth == 0 { km_pop_block() }
+            else {
+                km_code_line(t, n)
+                depth = depth + km_count(t, 123) - km_count(t, 125)
+                if depth < 0 { depth = 0 }
+            }
+        } else if t.starts_with("@--") {
+            -- a comment
+        } else if t.starts_with("@") or t == "}" or (t.starts_with("}") and km_after(t, 1).trim().starts_with("@else")) {
+            km_read_markup(markup, markup_at)
+            markup = ""
+            depth = 0
+            if t.starts_with("@") { km_read_directive(t, n) } else { km_read_closer(t, n) }
+        } else {
+            if markup == "" { markup_at = n }
+            markup = markup + t + "\n"
+        }
+    }
+    km_read_markup(markup, markup_at)
+    km_end_koma()
+}
+
+task km_fresh_koma() -> void {
+    kl_names.clear()
+    kl_cues.clear()
+    kl_holds.clear()
+    kl_want.clear()
+    kl_want_kind.clear()
+    kl_want_line.clear()
+    kl_tag.clear()
+    kl_tag_line.clear()
+    kl_block.clear()
+    kl_block_line.clear()
+    kl_block_tags.clear()
+    kl_block_names.clear()
+}
+
+task km_in_code() -> bool {
+    if kl_block.length() == 0 { give back false }
+    pilot top: word = kl_block[kl_block.length() - 1]
+    give back top == "@cue" or top == "@code"
+}
+
+task km_want(kind: word, name: word, line: int) -> void {
+    kl_want.push(name)
+    kl_want_kind.push(kind)
+    kl_want_line.push(line)
+}
+
+-- The koma ended: what is still open, and the names nothing declared.
+task km_end_koma() -> void {
+    if kl_koma[0] == "" { give back }
+    for each i in 0..kl_block.length() { km_say(kl_block_line[i], kl_block[i] + " is never closed: it needs a line with only }.") }
+    if kl_block.length() == 0 { km_open_tags(0) }
+    for each i in 0..kl_want.length() {
+        pilot name: word = kl_want[i]
+        pilot at = kl_want_line[i]
+        if kl_want_kind[i] == "cue" {
+            if not km_has(kl_cues, name) { km_say(at, "No @cue called " + name + " in this koma." + km_near(name, kl_cues)) }
+        } else if not km_has(kl_holds, name) {
+            km_say(at, "No @hold called " + name + " in this koma." + km_near(name, kl_holds))
+        }
+    }
+    km_fresh_koma()
+}
+
+-- Tags still open past the first `keep`: each is a problem.
+task km_open_tags(keep: int) -> void {
+    repeat while kl_tag.length() > keep {
+        pilot line = kl_tag_line.pop()
+        pilot tag = kl_tag.pop()
+        km_say(line, "<" + tag + "> is never closed.")
+    }
+}
+
+task km_open_block(kind: word, line: int) -> void {
+    kl_block.push(kind)
+    kl_block_line.push(line)
+    kl_block_tags.push(kl_tag.length())
+    kl_block_names.push(kl_names.length())
+}
+
+-- Closes a block; an @each's own name goes with it.
+task km_pop_block() -> word {
+    pilot kind = kl_block.pop()
+    pilot line = kl_block_line.pop()
+    pilot tags = kl_block_tags.pop()
+    pilot names = kl_block_names.pop()
+    km_open_tags(tags)
+    if kind == "@each" {
+        repeat while kl_names.length() > names { pilot gone = kl_names.pop() }
+    }
+    give back kind
+}
+
+task km_read_directive(t: word, line: int) -> void {
+    pilot name = km_head(t)
+    pilot rest = km_tail(t)
+    if name == "@koma" {
+        km_end_koma()
+        kl_koma[0] = rest
+        km_fresh_koma()
+        if not km_ident(rest) {
+            kl_koma[0] = "?"
+            km_say(line, "@koma needs a name made of letters, digits and _.")
+        }
+        give back
+    }
+    if name == "@use" {
+        km_read_use(rest)
+        give back
+    }
+    pilot known = KM_DIRECTIVES.split(" ")
+    if not km_has(known, name) {
+        if (" " + KM_EVENTS).contains(" " + km_after(name, 1).split("=")[0] + " ") { km_say(line, name.split("=")[0] + " starts a line, so it is read as a directive: keep it on the same line as its tag.") }
+        else { km_say(line, "Unknown directive " + name + "." + km_near(name, known)) }
+        give back
+    }
+    if kl_koma[0] == "" {
+        km_say(line, name + " comes before any @koma.")
+        give back
+    }
+    if name == "@hold" or name == "@gift" {
+        pilot ty = km_head(rest)
+        pilot declared = km_declared(t)
+        pilot fine = ty == "int" or ty == "word" or ty == "bool" or (ty == "words" and name == "@hold")
+        if not fine {
+            pilot mut types = "int, word or bool"
+            if name == "@hold" { types = "int, word, bool or words" }
+            km_say(line, name + " takes " + types + ", not '" + ty + "'.")
+        } else if not km_ident(declared) { km_say(line, name + " needs a name: " + name + " int count = 0") }
+        pilot eq = km_find(t, 61)
+        if eq >= 0 { km_names_in(km_after(t, eq + 1), line, "") }
+        kl_names.push(declared)
+        if name == "@hold" { kl_holds.push(declared) }
+    } else if name == "@title" { km_names_in(rest, line, "") }
+    else if name == "@code" and not rest.starts_with("{") { km_code_line(rest, line) }
+    else {
+        pilot open = km_find(rest, 123)
+        if open < 0 {
+            km_say(line, name + " needs a \{ at the end of the line.")
+            give back
+        }
+        if name == "@cue" {
+            pilot cue = rest.substring(0, open).trim()
+            if km_ident(cue) { kl_cues.push(cue) } else { km_say(line, "@cue needs a name: @cue bump {") }
+        }
+        if name == "@if" { km_names_in(rest.substring(0, rest.length() - 1), line, "") }
+        pilot inner = km_after(rest, open + 1).trim()
+        if (name == "@cue" or name == "@code") and inner != "" {
+            if inner.ends_with("}") { km_code_line(inner.substring(0, inner.length() - 1).trim(), line) }
+            else { km_say(line, "Put the rest of " + name + " on its own lines, ending with a line with only }.") }
+            give back
+        }
+        km_open_block(name, line)
+        if name == "@each" { km_read_each(rest.substring(0, rest.length() - 1), line) }
+    }
+}
+
+-- "x in list" (or "i in 0..n"): x is a name until the block ends.
+task km_read_each(head: word, line: int) -> void {
+    pilot name = km_head(head.trim())
+    pilot rest = km_tail(head.trim())
+    if not km_ident(name) or km_head(rest) != "in" {
+        km_say(line, "@each reads like a FREAK loop: @each name in names {")
+        give back
+    }
+    km_names_in(km_tail(rest), line, "")
+    kl_names.push(name)
+}
+
+-- "a::b::{c, d}" brings in c and d; "a::b" only the name b.
+task km_read_use(what: word) -> void {
+    pilot open = km_find(what, 123)
+    if open < 0 {
+        kl_open_use[0] = 1
+        pilot parts = what.split("::")
+        kl_used.push(parts[parts.length() - 1].trim())
+        give back
+    }
+    pilot names = km_after(what, open + 1).replace("}", "").split(",")
+    for each i in 0..names.length() { kl_used.push(names[i].trim()) }
+}
+
+task km_read_closer(t: word, line: int) -> void {
+    if kl_block.length() == 0 {
+        km_say(line, "A } with no open @if, @each, @cue or @code.")
+        give back
+    }
+    pilot kind = km_pop_block()
+    if t == "}" { give back }
+    pilot rest = km_after(t, 1).trim()
+    if kind != "@if" {
+        km_say(line, "@else only follows an @if.")
+        give back
+    }
+    if not rest.ends_with("{") {
+        km_say(line, "@else needs a \{ at the end of the line.")
+        give back
+    }
+    pilot cond = rest.substring(5, rest.length() - 6).trim()
+    if cond.starts_with("if ") { km_names_in(km_after(cond, 3), line, "") }
+    else if cond != "" { km_say(line, "@else takes 'if' and a condition, or nothing.") }
+    km_open_block("@if", line)
+}
+
+-- A line of FREAK in a cue or code block. Only stir's name is looked up
+-- (the block's own variables aren't followed); `pilot x` in @code at the
+-- top of a koma is a name its holes can use.
+task km_code_line(t: word, line: int) -> void {
+    if t.starts_with("stir ") {
+        pilot body = km_after(t, 5)
+        pilot eq = km_find(body, 61)
+        if eq > 0 { km_want("hold", body.substring(0, eq).trim(), line) }
+        give back
+    }
+    if t.starts_with("pilot ") or t.starts_with("fixed pilot ") {
+        pilot mut rest = km_after(t, 6)
+        if t.starts_with("fixed ") { rest = km_after(t, 12) }
+        rest = rest.trim()
+        if rest.starts_with("mut ") { rest = km_after(rest, 4).trim() }
+        pilot mut e = 0
+        repeat while e < rest.length() and iro_ident_byte(rest.byte_at(e)) { e += 1 }
+        if e > 0 { kl_names.push(rest.substring(0, e)) }
+    }
+}
+
+-- Every name in a piece of FREAK has to be known. Names after a dot or a
+-- "::" belong to something else, and so do module names before "::".
+task km_names_in(code: word, line: int, tag: word) -> void {
+    pilot toks = iro_tokens(code)
+    pilot mut k = 0
+    repeat while k < toks.length() {
+        pilot a = toks[k]
+        pilot b = toks[k + 1]
+        pilot kind = toks[k + 2]
+        pilot name = code.substring(a, b - a)
+        if kind == T_INTERP and name.length() > 2 and name.ends_with("}") { km_names_in(name.substring(1, name.length() - 2), line, tag) }
+        else if iro_ident_start(name.byte_at(0)) and (kind == 0 or kind == T_FUNCTION) and km_ident(name) {
+            pilot mut before = a - 1
+            repeat while before >= 0 and code.byte_at(before) == 32 { before -= 1 }
+            pilot mut part = before >= 0 and (code.byte_at(before) == 58 or code.byte_at(before) == 46)
+            -- the second dot of a range isn't a member's
+            if part and code.byte_at(before) == 46 and before > 0 and code.byte_at(before - 1) == 46 { part = false }
+            if not part { km_name(name, kind == T_FUNCTION, line) }
+        }
+        k += 3
+    }
+}
+
+task km_world() -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..radar_count() { out.push(radar_name(i)) }
+    give back out
+}
+
+task km_name(name: word, called: bool, line: int) -> void {
+    if km_has(kl_names, name) or km_has(kl_used, name) or km_has(KM_PRESSED.split(" "), name) or km_has(KM_BUILT_IN.split(" "), name) or radar_known(name) { give back }
+    if called and kl_open_use[0] == 1 { give back }
+    pilot mut near = km_near(name, kl_names)
+    if near == "" and called { near = km_near(name, km_world()) }
+    pilot mut hint = ""
+    if near == "" and not called { hint = " Declare it with @hold, @gift or @code pilot." }
+    if near == "" and called { hint = " Bring it in with @use." }
+    km_say(line, "Unknown name " + name + " in this koma." + near + hint)
+}
+
+-- Markup gathered since the last directive; `at` is its first line.
+task km_read_markup(s: word, at: int) -> void {
+    if s.trim() == "" { give back }
+    if kl_koma[0] == "" {
+        km_say(at, "Markup before any @koma: start the file with @koma and a name.")
+        give back
+    }
+    pilot n = s.length()
+    pilot mut line = at
+    pilot mut i = 0
+    repeat while i < n {
+        pilot b = s.byte_at(i)
+        if b == 10 {
+            line += 1
+            i += 1
+        } else if b == 92 and i + 1 < n and (s.byte_at(i + 1) == 123 or s.byte_at(i + 1) == 125) { i += 2 }
+        else if km_at(s, i, "<!--") {
+            repeat while i < n and not km_at(s, i, "-->") {
+                if s.byte_at(i) == 10 { line += 1 }
+                i += 1
+            }
+            i += 3
+        } else if b == 123 {
+            pilot close = km_hole_end(s, i)
+            if close < 0 {
+                km_say(line, "A \{ with no } after it; write \\\{ for a plain brace.")
+                i += 1
+            } else {
+                pilot mut inner = s.substring(i + 1, close - i - 1)
+                if inner.starts_with("!") { inner = km_after(inner, 1) }
+                km_names_in(inner, line, "")
+                line += km_count(inner, 10)
+                i = close + 1
+            }
+        } else if km_tag_opens(s, i) {
+            pilot e = km_read_tag(s, i, line)
+            line += km_count(s.substring(i, e - i), 10)
+            i = e
+        } else { i += 1 }
+    }
+}
+
+-- One tag at i; gives back where it ends.
+task km_read_tag(s: word, i: int, line: int) -> int {
+    pilot n = s.length()
+    pilot closing = s.byte_at(i + 1) == 47
+    pilot mut a = i + 1
+    if closing { a += 1 }
+    pilot mut j = a
+    repeat while j < n and not km_space(s.byte_at(j)) and s.byte_at(j) != 10 and s.byte_at(j) != 62 and s.byte_at(j) != 47 { j += 1 }
+    pilot tag = s.substring(a, j - a)
+    if closing {
+        repeat while j < n and s.byte_at(j) != 62 { j += 1 }
+        km_close_tag(tag, line)
+        give back km_min(j + 1, n)
+    }
+    pilot koma = tag.starts_with("koma:")
+    if koma { km_child(km_after(tag, 5), line) }
+    pilot mut at = line
+    pilot mut whole = false
+    pilot mut going = true
+    repeat while going {
+        repeat while j < n and (km_space(s.byte_at(j)) or s.byte_at(j) == 10) {
+            if s.byte_at(j) == 10 { at += 1 }
+            j += 1
+        }
+        if j >= n {
+            km_say(line, "<" + tag + " has no > to end it.")
+            give back n
+        }
+        pilot b = s.byte_at(j)
+        if b == 62 {
+            j += 1
+            going = false
+        } else if b == 47 and j + 1 < n and s.byte_at(j + 1) == 62 {
+            whole = true
+            j += 2
+            going = false
+        } else {
+            pilot from = j
+            repeat while j < n and not km_space(s.byte_at(j)) and s.byte_at(j) != 10 and s.byte_at(j) != 61 and s.byte_at(j) != 62 and not (s.byte_at(j) == 47 and j + 1 < n and s.byte_at(j + 1) == 62) { j += 1 }
+            pilot name = s.substring(from, j - from)
+            pilot mut v = ""
+            pilot mut opened = at
+            if j < n and s.byte_at(j) == 61 {
+                j += 1
+                if j < n and (s.byte_at(j) == 34 or s.byte_at(j) == 39) {
+                    pilot quote = s.byte_at(j)
+                    pilot start = j + 1
+                    j += 1
+                    repeat while j < n and s.byte_at(j) != quote {
+                        if s.byte_at(j) == 10 { at += 1 }
+                        j += 1
+                    }
+                    if j >= n {
+                        km_say(opened, name + " has no closing quote.")
+                        give back n
+                    }
+                    v = s.substring(start, j - start)
+                    j += 1
+                } else {
+                    pilot start = j
+                    repeat while j < n and not km_space(s.byte_at(j)) and s.byte_at(j) != 10 and s.byte_at(j) != 62 { j += 1 }
+                    v = s.substring(start, j - start)
+                }
+            }
+            if j == from {
+                km_say(at, "A stray character in <" + tag + ">.")
+                j += 1
+            } else { km_attribute(tag, name, v, opened) }
+        }
+    }
+    if not whole and not KM_VOID.contains(" " + tag + " ") {
+        kl_tag.push(tag)
+        kl_tag_line.push(line)
+    }
+    give back j
+}
+
+task km_min(a: int, b: int) -> int {
+    if a < b { give back a }
+    give back b
+}
+
+task km_attribute(tag: word, name: word, v: word, line: int) -> void {
+    if name.starts_with("@") {
+        pilot ev = km_after(name, 1)
+        if ev == "bind" or ev == "check" { km_want("hold", v, line) }
+        else if ev.starts_with("keydown:") or KM_EVENTS.contains(" " + ev + " ") { km_want("cue", v, line) }
+        else if ev == "key" or ev == "travel" { km_value(v, line) }
+        else { km_say(line, "Unknown " + name + " on <" + tag + ">." + km_near(name, "@click @dblclick @input @change @submit @keydown @focus @blur @key @bind @check @travel".split(" "))) }
+        give back
+    }
+    if name.starts_with("?") {
+        pilot t = v.trim()
+        if t.starts_with("{") and t.ends_with("}") { km_names_in(t.substring(1, t.length() - 2), line, tag) } else { km_names_in(t, line, tag) }
+        give back
+    }
+    if tag.starts_with("koma:") { km_gift(km_after(tag, 5), name, line) }
+    km_value(v, line)
+}
+
+-- The holes of an attribute's text.
+task km_value(v: word, line: int) -> void {
+    pilot mut i = 0
+    repeat while i < v.length() {
+        pilot b = v.byte_at(i)
+        if b == 92 { i += 2 }
+        else if b == 123 {
+            pilot close = km_hole_end(v, i)
+            if close < 0 {
+                km_say(line, "A \{ with no } after it; write \\\{ for a plain brace.")
+                give back
+            }
+            km_names_in(v.substring(i + 1, close - i - 1), line, "")
+            i = close + 1
+        } else { i += 1 }
+    }
+}
+
+task km_child(name: word, line: int) -> void {
+    if kx_name.length() == 0 or km_has(kx_name, name) { give back }
+    pilot mut komas: List<word> = []
+    for each i in 0..kx_name.length() {
+        if km_find(kx_name[i], 46) < 0 { komas.push(kx_name[i]) }
+    }
+    km_say(line, "No koma called " + name + "." + km_near(name, komas))
+}
+
+task km_gift(koma: word, gift: word, line: int) -> void {
+    if not km_has(kx_name, koma) or km_has(kx_name, koma + "." + gift) { give back }
+    pilot mut gifts: List<word> = []
+    for each i in 0..kx_name.length() {
+        pilot n: word = kx_name[i]
+        if n.starts_with(koma + ".") { gifts.push(km_after(n, koma.length() + 1)) }
+    }
+    km_say(line, "The koma " + koma + " takes no @gift called " + gift + "." + km_near(gift, gifts))
+}
+
+task km_close_tag(tag: word, line: int) -> void {
+    if KM_VOID.contains(" " + tag + " ") { give back }
+    pilot mut base = 0
+    if kl_block.length() > 0 { base = kl_block_tags[kl_block.length() - 1] }
+    pilot mut at = kl_tag.length() - 1
+    repeat while at >= base and kl_tag[at] != tag { at -= 1 }
+    if at < base {
+        km_say(line, "</" + tag + "> closes a tag that isn't open here.")
+        give back
+    }
+    km_open_tags(at + 1)
+    pilot l = kl_tag_line.pop()
+    pilot t = kl_tag.pop()
+}
+
+-- ── the press ───────────────────────────────────────────────────────────
+
+-- What a project's main presses: [templates' folder, pressed module], from
+-- its press_dir("komas", "src/komas.fk") call; [] when it presses nothing on
+-- KS_PRESS=1.
+task km_press_call(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if not text.contains("KS_PRESS") { give back out }
+    pilot lines = text.split("\n")
+    for each i in 0..lines.length() {
+        pilot line = lines[i].trim()
+        if out.length() == 0 and not line.starts_with("--") and line.contains("press_dir(\"") {
+            pilot parts = line.split("press_dir(")[1].split("\"")
+            if parts.length() >= 5 and parts[1] != "" and parts[3] != "" {
+                out.push(parts[1])
+                out.push(parts[3])
+            }
+        }
+    }
+    give back out
+}
+
+-- The empty module a project starts with, so it builds before the first
+-- press (kamishibai's docs).
+task km_stub() -> word { give back "use kamishibai::\{Koma}\ntask press_stage(k: Koma) -> bool \{ give back false }\n" }
+
+-- Whether the press said it wrote its module.
+task km_pressed(lines: List<word>) -> bool {
+    for each i in 0..lines.length() {
+        if lines[i].starts_with("press: ") and lines[i].contains(" -> ") { give back true }
+    }
+    give back false
+}
+
+-- The press's own complaints ("komas/a.koma:3: message") as freak check
+-- would print them, for the Problems panel.
+task km_press_problems(lines: List<word>) -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..lines.length() {
+        pilot line: word = lines[i]
+        pilot parts = line.split(".koma:")
+        if parts.length() >= 2 {
+            pilot rest = km_after(line, parts[0].length() + 6)
+            pilot c = km_find(rest, 58)
+            if c > 0 and rest.substring(0, c).to_int() > 0 {
+                out.push("press error: " + km_after(rest, c + 1).trim())
+                out.push(" --> " + parts[0] + ".koma:" + rest.substring(0, c) + ":1")
+            }
+        } else if line.starts_with("press: can't ") {
+            out.push("Project error: " + line)
+        }
+    }
+    give back out
+}

@@ -1,0 +1,92 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::koma::{km_tokens, km_state_after, km_check, km_problem_count, km_problem_line, km_problem_msg, km_offer, km_forget_offers, km_press_call, km_pressed, km_press_problems}
+
+-- "text:kind" for each token
+task colours(line: word, state: int) -> word {
+    pilot t = km_tokens(line, state)
+    pilot mut out: List<word> = []
+    for each i in 0..t.length() / 3 { out.push(line.substring(t[i * 3], t[i * 3 + 1] - t[i * 3]) + ":" + word_from_int(t[i * 3 + 2])) }
+    give back out.join(" ")
+}
+
+-- every problem as "line message", one a line
+task found(text: word) -> word {
+    km_check(text)
+    pilot mut out: List<word> = []
+    for each i in 0..km_problem_count() { out.push(word_from_int(km_problem_line(i)) + " " + km_problem_msg(i)) }
+    give back out.join("\n")
+}
+
+task t1() -> void {
+    test_assert_word("a koma", "@koma:1 counter:6", colours("@koma counter", 0))
+    test_assert_word("a hold", "@hold:1 int:2 count:0 =:9 0:4", colours("@hold int count = 0", 0))
+    test_assert_word("words is a type here", "@hold:1 words:2 names:0", colours("@hold words names", 0))
+    test_assert_word("markup with a hole", "<:9 p:6 >:9 \{:10 count:0 }:10 </:9 p:6 >:9", colours("<p>Count: \{count}</p>", 0))
+    test_assert_word("an event", "<:9 b:6 @click:1 =:9 \":3 bump\":3 >:9", colours("<b @click=\"bump\">", 0))
+    test_assert_word("a plain brace", "\\\{:12", colours("\\\{", 0))
+    test_assert_word("a comment", "@-- hi:5", colours("@-- hi", 0))
+    pilot open = km_tokens("@cue add \{", 0)
+    pilot code = km_state_after()
+    test_assert_int("a cue opens code", 10, code)
+    test_assert_word("stir is a keyword there", "stir:1 n:0 =:9 n:0 +:9 1:4", colours("    stir n = n + 1", code))
+    pilot inner = km_tokens("    if n > 1 \{", code)
+    test_assert_int("a bracket deeper", 11, km_state_after())
+    pilot close = km_tokens("}", 10)
+    test_assert_int("a lone } ends it", 0, km_state_after())
+    pilot tag = km_tokens("<input", 0)
+    test_assert_int("a tag goes on", 1, km_state_after())
+    test_assert_word("its attributes", "type:2 =:9 \":3 text\":3 >:9", colours("  type=\"text\">", 1))
+    pilot note = km_tokens("<!-- one", 0)
+    test_assert_int("so does a comment", 4, km_state_after())
+}
+
+-- kamishibai's own examples are fine
+task t2() -> void {
+    km_forget_offers()
+    pilot roster = "@koma roster\n@hold words names\n@hold word draft\n@cue add \{\n    if draft != \"\" \{\n        names.push(draft)\n    }\n    stir names = names\n}\n<input @bind=\"draft\" @keydown:Enter=\"add\">\n<ul>\n@each n in names \{\n    <li @key=\"\{n}\">\{n}</li>\n}\n</ul>\n@if names.length() == 0 \{\n<p>nobody</p>\n} @else \{\n<koma:badge level=\"\{names.length()}\" label=\"crew\" @key=\"b\"/>\n}\n@koma badge\n@gift int level = 1\n@gift word label = \"?\"\n<span>\{label} x\{level} \\\{raw\\}</span>\n"
+    km_offer("a.koma", roster)
+    test_assert_word("roster", "", found(roster))
+    test_assert_word("counter", "", found("@koma counter\n@gift int start = 0\n@hold int count = start\n@cue bump \{ stir count = count + 1 }\n@title \"Count \" + word_from_int(count)\n<p>\{count}</p>\n<button @click=\"bump\" ?disabled=\"\{count > 9}\">+1</button>\n"))
+    test_assert_word("pilots", "", found("@use self::x::\{shout}\n@koma pilot\n@code pilot id = scene_param(k, \"id\")\n<h1>\n  Pilot \{shout(id)}\n</h1>\n@if id == \"1\" \{\n<p>one</p>\n} @else if id == \"2\" \{\n<p>two</p>\n}\n@each i in 0..id.length() \{\n<br>\{i}\n}\n"))
+}
+
+-- mistakes, on their line, with the likely name
+task t3() -> void {
+    test_assert_word("a name in a hole", "4 Unknown name coutn in this koma. Did you mean count?", found("@koma a\n@hold int count\n\n<p>\{coutn}</p>"))
+    test_assert_word("inside a call", "3 Unknown name coun in this koma. Did you mean count?", found("@koma a\n@hold int count\n<p>\{word_from_int(coun)}</p>"))
+    test_assert_word("in an attribute", "3 Unknown name tone in this koma. Declare it with @hold, @gift or @code pilot.", found("@koma a\n<p\n class=\"big \{tone}\">x</p>"))
+    test_assert_word("a cue", "3 No @cue called bmp in this koma. Did you mean bump?", found("@koma a\n@cue bump \{ travel(k, \"/\") }\n<b @click=\"bmp\">x</b>"))
+    test_assert_word("stir", "3 No @hold called cont in this koma. Did you mean count?", found("@koma a\n@hold int count\n@cue bump \{ stir cont = 1 }"))
+    test_assert_word("an @each name ends with its block", "5 Unknown name n in this koma. Declare it with @hold, @gift or @code pilot.", found("@koma a\n@hold words names\n@each n in names \{\n}\n\{n}"))
+    test_assert_word("an unclosed tag", "3 <li> is never closed.", found("@koma a\n<ul>\n<li>x\n</ul>"))
+    test_assert_word("closed in another block", "3 <p> is never closed.\n5 </p> closes a tag that isn't open here.", found("@koma a\n@if true \{\n<p>\n}\n</p>"))
+    test_assert_word("a tag cut short", "2 <p has no > to end it.", found("@koma a\n<p class=\"x\""))
+    test_assert_word("an open block", "2 @if is never closed: it needs a line with only }.", found("@koma a\n@if true \{\n<p>x</p>"))
+    test_assert_word("a wrong type", "2 @hold takes int, word, bool or words, not 'float'.", found("@koma a\n@hold float x"))
+    test_assert_word("a wrong event", "2 Unknown @clik on <b>. Did you mean @click?", found("@koma a\n<b @clik=\"x\">y</b>"))
+    test_assert_word("a directive", "2 Unknown directive @hld. Did you mean @hold?", found("@koma a\n@hld int x"))
+    test_assert_word("a child", "2 No koma called bagde. Did you mean badge?", found("@koma a\n<koma:bagde/>"))
+    test_assert_word("a gift", "2 The koma badge takes no @gift called levle. Did you mean level?", found("@koma a\n<koma:badge levle=\"3\"/>"))
+    test_assert_word("an open hole", "2 A \{ with no } after it; write \\\{ for a plain brace.", found("@koma a\n<p>\{x</p>"))
+}
+
+-- finding the press, and what it says
+task t4() -> void {
+    pilot call = km_press_call("-- KS_PRESS=1\n-- press_dir(\"no\", \"no\")\nif process::env(\"KS_PRESS\") == \"1\" \{\n    if press_dir(\"komas\", \"src/komas.fk\") < 0 \{ process::exit(1) }")
+    test_assert_int("folder and module", 2, call.length())
+    test_assert_word("the folder", "komas", call[0])
+    test_assert_word("the module", "src/komas.fk", call[1])
+    test_assert_int("a program that doesn't press", 0, km_press_call("task main() \{ }").length())
+    test_assert("pressed", km_pressed(["press: 3 koma(s) from 3 file(s) -> src/komas.fk"]))
+    test_assert("not pressed", not km_pressed(["komas/a.koma:3: a '}' with no open @if"]))
+    pilot p = km_press_problems(["komas/a.koma:3: unknown directive @x: y"])
+    test_assert_word("the message", "press error: unknown directive @x: y", p[0])
+    test_assert_word("the place", " --> komas/a.koma:3:1", p[1])
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+}
