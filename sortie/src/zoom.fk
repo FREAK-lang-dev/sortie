@@ -1,0 +1,102 @@
+-- sortie::zoom: the whole window, bigger or smaller.
+--
+-- Everything in app.fk is laid out in its own units: at 100% one unit is one
+-- pixel. The zoom_* drawing calls take what the sumi_* calls take, in units,
+-- and turn them into pixels; zoom_units turns the mouse's pixels back. So
+-- nothing else has to know about the zoom.
+--
+-- The steps are eighths because the code font's cell is 8 units wide: every
+-- step gives whole-pixel letters (sumi has a JetBrains Mono size for each).
+use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_clip, sumi_scroll_layer}
+
+-- eighths per unit
+pilot mut zm: List<int> = [8]
+pilot mut zm_steps: List<int> = [7, 8, 9, 10, 11, 12, 14, 16]
+fixed pilot ZM_PLAIN = 8
+
+task zoom_percent_of(eighths: int) -> int { give back (eighths * 100 + 4) / 8 }
+
+-- The zoom in percent (100 = as drawn).
+task zoom_percent() -> int { give back zoom_percent_of(zm[0]) }
+
+-- The step nearest to a percentage.
+task zoom_set(percent: int) -> void {
+    pilot mut best = ZM_PLAIN
+    for each i in 0..zm_steps.length() {
+        pilot far = zoom_percent_of(zm_steps[i]) - percent
+        pilot near = zoom_percent_of(best) - percent
+        if far * far < near * near { best = zm_steps[i] }
+    }
+    zm[0] = best
+}
+
+-- One step up or down (it stops at the last one).
+task zoom_step(up: bool) -> void {
+    for each i in 0..zm_steps.length() {
+        if zm_steps[i] == zm[0] {
+            if up and i + 1 < zm_steps.length() { zm[0] = zm_steps[i + 1] }
+            else if not up and i > 0 { zm[0] = zm_steps[i - 1] }
+            give back
+        }
+    }
+}
+
+-- Units to pixels, rounded; also for places left of or above the window.
+task zoom_px(v: int) -> int {
+    if zm[0] == ZM_PLAIN { give back v }
+    pilot n = v * zm[0] + 4
+    if n < 0 { give back 0 - (7 - n) / 8 }
+    give back n / 8
+}
+
+-- Pixels to units, for the mouse.
+task zoom_units(px: int) -> int {
+    if zm[0] == ZM_PLAIN or px < 0 { give back px }
+    give back px * 8 / zm[0]
+}
+
+-- Pixels to units, rounded up: sizes, where a cut-off last pixel shows.
+task zoom_units_up(px: int) -> int { give back (px * 8 + zm[0] - 1) / zm[0] }
+
+-- From v to v + size, in pixels. Both ends are rounded, so boxes that touch
+-- in units touch on screen; a thin line never disappears.
+task zoom_span(v: int, size: int) -> int {
+    pilot n = zoom_px(v + size) - zoom_px(v)
+    if n < 1 and size > 0 { give back 1 }
+    give back n
+}
+
+-- ── drawing, in units ───────────────────────────────────────────────────
+
+task zoom_rect(x: int, y: int, w: int, h: int, r: int, color: int, alpha: int) -> void {
+    sumi_rect(zoom_px(x), zoom_px(y), zoom_span(x, w), zoom_span(y, h), zoom_px(r), color, alpha)
+}
+
+task zoom_stroke(x: int, y: int, w: int, h: int, r: int, width: int, color: int, alpha: int) -> void {
+    sumi_stroke(zoom_px(x), zoom_px(y), zoom_span(x, w), zoom_span(y, h), zoom_px(r), zoom_span(0, width), color, alpha)
+}
+
+-- These two count in 1/16 of a unit.
+task zoom_line_fine(x1: int, y1: int, x2: int, y2: int, width: int, color: int, alpha: int) -> void {
+    sumi_line_fine(zoom_px(x1), zoom_px(y1), zoom_px(x2), zoom_px(y2), zoom_px(width), color, alpha)
+}
+
+task zoom_arc_fine(cx: int, cy: int, radius: int, a0: int, a1: int, width: int, color: int, alpha: int) -> void {
+    sumi_arc_fine(zoom_px(cx), zoom_px(cy), zoom_px(radius), a0, a1, zoom_px(width), color, alpha)
+}
+
+task zoom_text(x: int, y: int, text: word, size: int, weight: int, color: int, alpha: int) -> void {
+    sumi_text_snapped(zoom_px(x), zoom_px(y), text, zoom_px(size), weight, color, alpha)
+}
+
+task zoom_text_width(text: word, size: int, weight: int) -> int {
+    give back zoom_units_up(sumi_text_width(text, zoom_px(size), weight))
+}
+
+task zoom_clip(x: int, y: int, w: int, h: int) -> void {
+    sumi_clip(zoom_px(x), zoom_px(y), zoom_span(x, w), zoom_span(y, h))
+}
+
+task zoom_scroll_layer(x: int, y: int, w: int, h: int, offset: int) -> void {
+    sumi_scroll_layer(zoom_px(x), zoom_px(y), zoom_span(x, w), zoom_span(y, h), zoom_px(offset))
+}

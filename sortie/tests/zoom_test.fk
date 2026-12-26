@@ -1,0 +1,63 @@
+use std::test::{test_assert, test_assert_int}
+use self::zoom::{zoom_set, zoom_step, zoom_percent, zoom_px, zoom_units, zoom_units_up, zoom_span, zoom_text_width}
+
+-- steps up and down, stopping at both ends
+task t1() -> void {
+    test_assert_int("starts at 100%", 100, zoom_percent())
+    zoom_step(true)
+    test_assert_int("one up", 113, zoom_percent())
+    repeat 20 times { zoom_step(true) }
+    test_assert_int("the top", 200, zoom_percent())
+    repeat 20 times { zoom_step(false) }
+    test_assert_int("the bottom", 88, zoom_percent())
+}
+
+-- a percentage picks the nearest step, and reads back the same
+task t2() -> void {
+    pilot shown = [88, 100, 113, 125, 138, 150, 175, 200]
+    for each i in 0..shown.length() {
+        zoom_set(shown[i])
+        test_assert_int("a shown percentage sets the same step", shown[i], zoom_percent())
+    }
+    zoom_set(160)
+    test_assert_int("nearest", 150, zoom_percent())
+    zoom_set(900)
+    test_assert_int("too much", 200, zoom_percent())
+}
+
+-- touching boxes touch at every step, thin lines stay, and a click on a
+-- drawn pixel lands on what was drawn there
+task t3() -> void {
+    pilot shown = [88, 100, 113, 125, 138, 150, 175, 200]
+    for each i in 0..shown.length() {
+        zoom_set(shown[i])
+        pilot mut gaps = 0
+        pilot mut thin = 0
+        pilot mut lost = 0
+        for each v in 0 - 40..200 {
+            if zoom_px(v) + zoom_span(v, 7) != zoom_px(v + 7) { gaps += 1 }
+            if zoom_span(v, 1) < 1 { thin += 1 }
+            if v >= 0 {
+                pilot back = zoom_units(zoom_px(v)) - v
+                if back < 0 - 1 or back > 0 { lost += 1 }
+            }
+        }
+        test_assert_int("no gaps", 0, gaps)
+        test_assert_int("no line lost", 0, thin)
+        test_assert_int("the mouse lands within one unit", 0, lost)
+        -- the code font: a hundred letters are a hundred 8-unit cells
+        test_assert_int("cells stay 8 units wide", zoom_px(8), zoom_px(808) - zoom_px(800))
+    }
+    zoom_set(100)
+    test_assert_int("100% is pixels", 0 - 13, zoom_px(0 - 13))
+    zoom_set(125)
+    test_assert_int("left of the window", 0 - 10, zoom_px(0 - 8))
+    test_assert_int("a size rounds up", 801, zoom_units_up(1001))
+    test_assert("text has a width in units", zoom_text_width("Sortie", 13, 0) > 20 and zoom_text_width("Sortie", 13, 0) < 60)
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}

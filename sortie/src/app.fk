@@ -4,7 +4,7 @@
 
 use cockpit::{Cockpit, cockpit_theme_dark}
 use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over, sumi_over_picture, sumi_land, sumi_window, sumi_redraw, sumi_event_count, sumi_event_field}
-use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
+use sumi::{sumi_rect, sumi_glyph_advance, sumi_unclip, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_type, sh_pairs, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets, iro_place}
 use self::hq::{hq_push_line, hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_urls, hq_cwd_of, hq_absolute, hq_under}
@@ -23,6 +23,7 @@ use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, 
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
 use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
+use self::zoom::{zoom_set, zoom_step, zoom_percent, zoom_px, zoom_units, zoom_units_up, zoom_rect, zoom_stroke, zoom_line_fine, zoom_arc_fine, zoom_text, zoom_text_width, zoom_clip, zoom_scroll_layer}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
 -- ── layout ──────────────────────────────────────────────────────────────
@@ -180,6 +181,9 @@ fixed pilot K_PAGE_UP = 64
 fixed pilot K_PAGE_DOWN = 65
 -- the / key (Sortie's backends: patch 0002 on Windows, ui_x11.c on Linux)
 fixed pilot K_SLASH = 66
+-- the = / + key and the - key (also the keypad's), for zooming
+fixed pilot K_PLUS = 67
+fixed pilot K_MINUS = 68
 
 -- ── geometry ────────────────────────────────────────────────────────────
 
@@ -637,11 +641,6 @@ task sortie_clip_outbox() -> word {
     give back ap_w[2]
 }
 
--- True after Ctrl+V while the host owns the clipboard.
-task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
-
--- Ctrl+V: pastes now, or asks the host and remembers where the text goes
--- (the editor tab, or this opening of the command bar), since a system
 -- ── opening things in other programs ─────────────────────────────────────
 
 -- The host opens files and web pages itself from now on (Windows, where a
@@ -661,6 +660,11 @@ task sortie_open_failed(what: word, code: int) -> void {
     status("Couldn't open " + what + ": " + why + ".")
 }
 
+-- True after Ctrl+V while the host owns the clipboard.
+task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
+
+-- Ctrl+V: pastes now, or asks the host and remembers where the text goes
+-- (the editor tab, or this opening of the command bar), since a system
 -- clipboard answer can arrive frames later. Another Ctrl+V while it waits
 -- pastes once more in the same place, or, somewhere else, drops the
 -- waiting answer and asks again for the new place.
@@ -1428,6 +1432,11 @@ task wheel(dy: int) -> void {
         menu_scroll(0 - dy * MI_H)
         give back
     }
+    -- over an image Ctrl+wheel zooms the image
+    if ctrl() and not (tab_is_image() and df[0] == 0 and ap[20] >= ed_x() and not (ap[30] == 1 and ap[21] >= panel_y())) {
+        if dy != 0 { zoom_window(dy > 0) }
+        give back
+    }
     if ap[30] == 1 and ap[20] >= ed_x() and ap[21] >= panel_y() {
         ap[33] = ap[33] - dy * 3
         ap[34] = 0
@@ -1458,15 +1467,22 @@ pilot mut key_eat: List<int> = [0]
 pilot mut tree_cost: List<int> = [0]
 fixed pilot TREE_SLOW_MS = 250
 
+-- sumi_event_field, with the pointer (fields 5 and 6) in the window's units.
+task zoom_event(i: int, field: int) -> int {
+    pilot v = sumi_event_field(i, field)
+    if field == 5 or field == 6 { give back zoom_units(v) }
+    give back v
+}
+
 task handle_events() -> void {
     for each i in 0..sumi_event_count() {
-        pilot kind = sumi_event_field(i, 0)
-        pilot key = sumi_event_field(i, 1)
-        pilot ch = sumi_event_field(i, 2)
-        pilot button = sumi_event_field(i, 3)
-        pilot pressed = sumi_event_field(i, 4)
-        pilot x = sumi_event_field(i, 5)
-        pilot y = sumi_event_field(i, 6)
+        pilot kind = zoom_event(i, 0)
+        pilot key = zoom_event(i, 1)
+        pilot ch = zoom_event(i, 2)
+        pilot button = zoom_event(i, 3)
+        pilot pressed = zoom_event(i, 4)
+        pilot x = zoom_event(i, 5)
+        pilot y = zoom_event(i, 6)
         if ap[29] == 1 { say "event kind {kind} key {key} char {ch} button {button} pressed {pressed} at {x},{y}" }
         if kind == 2 {
             -- a new key press: the character of a bound key came already or
@@ -1541,7 +1557,7 @@ task handle_events() -> void {
                 hover_menu(x, y)
             }
         } else if kind == 5 {
-            wheel(sumi_event_field(i, 7))
+            wheel(zoom_event(i, 7))
         } else if kind == 7 and pressed != 0 {
             -- back from another app: files may have changed
             -- (on a folder slow to list, only Refresh Explorer lists it)
@@ -1593,27 +1609,27 @@ task settle_scroll() -> void {
 
 -- A line between pixel centres, width in 1/16 px (sumi_line_fine units).
 task ln(x1: int, y1: int, x2: int, y2: int, w16: int, color: int) -> void {
-    sumi_line_fine(x1 * 16 + 8, y1 * 16 + 8, x2 * 16 + 8, y2 * 16 + 8, w16, color, 255)
+    zoom_line_fine(x1 * 16 + 8, y1 * 16 + 8, x2 * 16 + 8, y2 * 16 + 8, w16, color, 255)
 }
 
 task paint_activity() -> void {
     pilot o = MB_H
     pilot h = ap[25] - STATUS_H - o
-    sumi_rect(0, o, ACT_W, h, 0, C_ACT, 255)
-    sumi_rect(ACT_W - 1, o, 1, h, 0, C_BORDER, 255)
+    zoom_rect(0, o, ACT_W, h, 0, C_ACT, 255)
+    zoom_rect(ACT_W - 1, o, 1, h, 0, C_BORDER, 255)
     -- Sortie mark: a diamond flight marker
     ln(24, o + 10, 34, o + 20, 26, C_ACCENT)
     ln(34, o + 20, 24, o + 30, 26, C_ACCENT)
     ln(24, o + 30, 14, o + 20, 26, C_ACCENT)
     ln(14, o + 20, 24, o + 10, 26, C_ACCENT)
-    sumi_rect(22, o + 18, 5, 5, 1, C_ACCENT, 255)
+    zoom_rect(22, o + 18, 5, 5, 1, C_ACCENT, 255)
     -- explorer
     pilot ec = act_color(ACT_EXPLORER)
-    sumi_stroke(14, o + 59, 14, 18, 2, 2, ec, 255)
-    sumi_stroke(19, o + 63, 14, 18, 2, 2, ec, 255)
+    zoom_stroke(14, o + 59, 14, 18, 2, 2, ec, 255)
+    zoom_stroke(19, o + 63, 14, 18, 2, 2, ec, 255)
     -- search: quick open
     pilot sc = act_color(ACT_SEARCH)
-    sumi_arc_fine(22 * 16, (o + 113) * 16, 6 * 16, 0, 360, 26, sc, 255)
+    zoom_arc_fine(22 * 16, (o + 113) * 16, 6 * 16, 0, 360, 26, sc, 255)
     ln(26, o + 117, 31, o + 122, 26, sc)
     -- BETA radar: problems
     pilot pc = act_color(ACT_PROBLEMS)
@@ -1624,24 +1640,24 @@ task paint_activity() -> void {
     if np > 0 {
         pilot mut badge = word_from_int(np)
         if np > 99 { badge = "99+" }
-        pilot bw = sumi_text_width(badge, 10, 0) + 8
-        sumi_rect(36 - bw / 2, o + 164, bw, 15, 7, C_ERR, 255)
-        sumi_text_snapped(40 - bw / 2, o + 175, badge, 10, 0, C_ACT, 255)
+        pilot bw = zoom_text_width(badge, 10, 0) + 8
+        zoom_rect(36 - bw / 2, o + 164, bw, 15, 7, C_ERR, 255)
+        zoom_text(40 - bw / 2, o + 175, badge, 10, 0, C_ACT, 255)
     }
     -- source control: a branch (two dots on a line, one forking off)
     pilot gc = act_color(ACT_GIT)
     ln(18, o + 200, 18, o + 220, 26, gc)
-    sumi_arc_fine(18 * 16, (o + 199) * 16, 3 * 16, 0, 360, 24, gc, 255)
-    sumi_arc_fine(18 * 16, (o + 222) * 16, 3 * 16, 0, 360, 24, gc, 255)
-    sumi_arc_fine(30 * 16, (o + 204) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    zoom_arc_fine(18 * 16, (o + 199) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    zoom_arc_fine(18 * 16, (o + 222) * 16, 3 * 16, 0, 360, 24, gc, 255)
+    zoom_arc_fine(30 * 16, (o + 204) * 16, 3 * 16, 0, 360, 24, gc, 255)
     ln(30, o + 207, 19, o + 216, 26, gc)
     pilot nc = git_file_count()
     if nc > 0 and git_ready() {
         pilot mut badge2 = word_from_int(nc)
         if nc > 99 { badge2 = "99+" }
-        pilot bw2 = sumi_text_width(badge2, 10, 0) + 8
-        sumi_rect(36 - bw2 / 2, o + 212, bw2, 15, 7, C_CHANGED, 255)
-        sumi_text_snapped(40 - bw2 / 2, o + 223, badge2, 10, 0, C_ACT, 255)
+        pilot bw2 = zoom_text_width(badge2, 10, 0) + 8
+        zoom_rect(36 - bw2 / 2, o + 212, bw2, 15, 7, C_CHANGED, 255)
+        zoom_text(40 - bw2 / 2, o + 223, badge2, 10, 0, C_ACT, 255)
     }
     -- testing: a flask
     pilot tc = act_color(ACT_TESTS)
@@ -1655,13 +1671,13 @@ task paint_activity() -> void {
     if nf > 0 {
         pilot mut badge3 = word_from_int(nf)
         if nf > 99 { badge3 = "99+" }
-        pilot bw3 = sumi_text_width(badge3, 10, 0) + 8
-        sumi_rect(36 - bw3 / 2, o + 260, bw3, 15, 7, C_ERR, 255)
-        sumi_text_snapped(40 - bw3 / 2, o + 271, badge3, 10, 0, C_ACT, 255)
+        pilot bw3 = zoom_text_width(badge3, 10, 0) + 8
+        zoom_rect(36 - bw3 / 2, o + 260, bw3, 15, 7, C_ERR, 255)
+        zoom_text(40 - bw3 / 2, o + 271, badge3, 10, 0, C_ACT, 255)
     }
     -- hangar: a crate with its lid
     pilot hc = act_color(ACT_HANGAR)
-    sumi_stroke(14, o + 302, 20, 18, 2, 2, hc, 255)
+    zoom_stroke(14, o + 302, 20, 18, 2, 2, hc, 255)
     ln(14, o + 308, 33, o + 308, 22, hc)
     ln(22, o + 312, 26, o + 312, 22, hc)
 }
@@ -1697,7 +1713,7 @@ task act_on(slot: int) -> bool {
 -- mouse brightens too
 task act_color(slot: int) -> int {
     if act_on(slot) {
-        sumi_rect(0, MB_H + slot * 48 + 6, 2, 36, 0, C_ACCENT, 255)
+        zoom_rect(0, MB_H + slot * 48 + 6, 2, 36, 0, C_ACCENT, 255)
         give back C_TEXT
     }
     if ap[20] < ACT_W and act_slot(ap[21]) == slot { give back C_TEXT }
@@ -1752,11 +1768,11 @@ task paint_act_tip() -> void {
     if ap[20] >= ACT_W or ap[19] == 1 or now() - ap[40] < HOVER_MS { give back }
     pilot tip = act_tip(act_slot(ap[21]))
     if tip == "" { give back }
-    pilot w = sumi_text_width(tip, 12, 0) + 20
+    pilot w = zoom_text_width(tip, 12, 0) + 20
     pilot y = MB_H + act_slot(ap[21]) * 48 + 11
-    sumi_rect(ACT_W + 3, y - 1, w + 2, 28, 6, C_BORDER, 255)
-    sumi_rect(ACT_W + 4, y, w, 26, 6, C_SIDE, 255)
-    sumi_text_snapped(ACT_W + 14, y + 18, tip, 12, 0, C_TEXT, 255)
+    zoom_rect(ACT_W + 3, y - 1, w + 2, 28, 6, C_BORDER, 255)
+    zoom_rect(ACT_W + 4, y, w, 26, 6, C_SIDE, 255)
+    zoom_text(ACT_W + 14, y + 18, tip, 12, 0, C_TEXT, 255)
 }
 
 -- ── git ─────────────────────────────────────────────────────────────────
@@ -1932,10 +1948,10 @@ task cm_marks_ready() -> bool { give back ap[1] >= 0 and cm[0] == tb_id[ap[1]] }
 -- a bar in the gutter's left edge: green added, blue changed, a red
 -- wedge where lines were deleted
 task paint_change_mark(kind: int, x: int, y: int) -> void {
-    if kind == 1 { sumi_rect(x + 1, y, 3, LH, 0, C_ADDED, 255) }
-    else if kind == 2 { sumi_rect(x + 1, y, 3, LH, 0, C_CHANGED, 255) }
-    else if kind == 3 { sumi_rect(x + 1, y - 2, 6, 4, 1, C_ERR, 255) }
-    else if kind == 4 { sumi_rect(x + 1, y + LH - 2, 6, 4, 1, C_ERR, 255) }
+    if kind == 1 { zoom_rect(x + 1, y, 3, LH, 0, C_ADDED, 255) }
+    else if kind == 2 { zoom_rect(x + 1, y, 3, LH, 0, C_CHANGED, 255) }
+    else if kind == 3 { zoom_rect(x + 1, y - 2, 6, 4, 1, C_ERR, 255) }
+    else if kind == 4 { zoom_rect(x + 1, y + LH - 2, 6, 4, 1, C_ERR, 255) }
 }
 
 task hunk_count() -> int {
@@ -2112,11 +2128,11 @@ task paint_peek() -> void {
     pilot bh = 30 + n * LH + 8
     if y + bh > ed_y() + ed_h() { y = ed_y() + ed_h() - bh }
     if y < ed_y() { y = ed_y() }
-    sumi_rect(x - 1, y - 1, w + 2, bh + 2, 4, C_BORDER, 255)
-    sumi_rect(x, y, w, bh, 4, C_SIDE, 255)
+    zoom_rect(x - 1, y - 1, w + 2, bh + 2, 4, C_BORDER, 255)
+    zoom_rect(x, y, w, bh, 4, C_SIDE, 255)
     pilot title = "Change " + word_from_int(h + 1) + " of " + word_from_int(hunk_count())
-    sumi_text_snapped(x + 12, y + 20, title, 12, 1, C_TEXT, 255)
-    pilot mut bx = x + 24 + sumi_text_width(title, 12, 1)
+    zoom_text(x + 12, y + 20, title, 12, 1, C_TEXT, 255)
+    pilot mut bx = x + 24 + zoom_text_width(title, 12, 1)
     button(bx, y + 4, 44, 22, "Stage", "hunk_stage", false)
     bx += 56
     button(bx, y + 4, 52, 22, "Revert", "hunk_revert", false)
@@ -2134,11 +2150,11 @@ task paint_peek() -> void {
             bg = C_ADDED_BG
             sign = "+"
         }
-        sumi_rect(x + 4, ry, w - 8, LH, 0, bg, 255)
-        sumi_text_snapped(x + 10, ry + 15, sign, FS, MONO, C_DIM, 255)
+        zoom_rect(x + 4, ry, w - 8, LH, 0, bg, 255)
+        zoom_text(x + 10, ry + 15, sign, FS, MONO, C_DIM, 255)
         if rows[i] != "" { paint_code_line(rows[i], x + 10 + 2 * cw, ry + 15, tab_is_freak()) }
     }
-    if shown > n { sumi_text_snapped(x + w - 140, y + 20, "+" + word_from_int(shown - n) + " more lines", 12, 0, C_DIM, 255) }
+    if shown > n { zoom_text(x + w - 140, y + 20, "+" + word_from_int(shown - n) + " more lines", 12, 0, C_DIM, 255) }
 }
 
 -- ── merge conflicts ─────────────────────────────────────────────────────
@@ -2287,7 +2303,7 @@ task paint_conflict_actions(k: int, x: int, y: int) -> void {
     pilot labels: List<word> = ["Accept Current", "Accept Incoming", "Accept Both"]
     pilot acts: List<word> = ["cfcur:", "cfinc:", "cfboth:"]
     for each i in 0..3 {
-        pilot lw = sumi_text_width(labels[i], 12, 0)
+        pilot lw = zoom_text_width(labels[i], 12, 0)
         button(bx, y, lw, LH, labels[i], acts[i] + word_from_int(k), false)
         bx += lw + 16
     }
@@ -2667,35 +2683,35 @@ task diff_text(left: bool, line: int) -> word {
 
 task paint_diff(x0: int, y0: int, w: int, h: int) -> void {
     -- the header: what is compared, and the buttons
-    sumi_rect(x0, y0, w, DF_HEAD_H, 0, C_SIDE, 255)
-    sumi_rect(x0, y0 + DF_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
-    sumi_text_snapped(x0 + 14, y0 + 21, df_w[0], 13, 1, C_TEXT, 255)
+    zoom_rect(x0, y0, w, DF_HEAD_H, 0, C_SIDE, 255)
+    zoom_rect(x0, y0 + DF_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
+    zoom_text(x0 + 14, y0 + 21, df_w[0], 13, 1, C_TEXT, 255)
     pilot mut bx = x0 + w - 60
     button(bx, y0 + 4, 44, 24, "Close", "diff_close", false)
     pilot mut mode_label = "Inline"
     if df[0] == 2 { mode_label = "Side by Side" }
-    pilot mw = sumi_text_width(mode_label, 13, 0)
+    pilot mw = zoom_text_width(mode_label, 13, 0)
     bx = bx - mw - 18
     button(bx, y0 + 4, mw, 24, mode_label, "diff_mode", false)
     if df_w[3] != "" {
-        pilot ow = sumi_text_width("Open File", 13, 0)
+        pilot ow = zoom_text_width("Open File", 13, 0)
         bx = bx - ow - 18
         button(bx, y0 + 4, ow, 24, "Open File", "diff_open_file", false)
     }
-    pilot nw = sumi_text_width("Next", 13, 0)
+    pilot nw = zoom_text_width("Next", 13, 0)
     bx = bx - nw - 18
     button(bx, y0 + 4, nw, 24, "Next", "diff_next", false)
-    pilot pw = sumi_text_width("Previous", 13, 0)
+    pilot pw = zoom_text_width("Previous", 13, 0)
     bx = bx - pw - 18
     button(bx, y0 + 4, pw, 24, "Previous", "diff_prev", false)
     pilot by = y0 + DF_HEAD_H
     pilot bh = h - DF_HEAD_H
     if df[1] > 0 {
-        sumi_text_snapped(x0 + 16, by + 24, "Reading both sides from git...", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, by + 24, "Reading both sides from git...", 13, 0, C_DIM, 255)
         give back
     }
     if df_hrow.length() == 0 {
-        sumi_text_snapped(x0 + 16, by + 24, "No differences: " + df_w[1] + " and " + df_w[2] + " are the same.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, by + 24, "No differences: " + df_w[1] + " and " + df_w[2] + " are the same.", 13, 0, C_DIM, 255)
         give back
     }
     diff_clamp()
@@ -2716,27 +2732,27 @@ task paint_diff(x0: int, y0: int, w: int, h: int) -> void {
         if side {
             -- left half: the old side
             if changed {
-                if l >= 0 { sumi_rect(x0, y, half - 1, LH, 0, C_REMOVED_BG, 255) }
-                else { sumi_rect(x0, y, half - 1, LH, 0, C_LINE, 255) }
-                if rr >= 0 { sumi_rect(x0 + half, y, w - half, LH, 0, C_ADDED_BG, 255) }
-                else { sumi_rect(x0 + half, y, w - half, LH, 0, C_LINE, 255) }
+                if l >= 0 { zoom_rect(x0, y, half - 1, LH, 0, C_REMOVED_BG, 255) }
+                else { zoom_rect(x0, y, half - 1, LH, 0, C_LINE, 255) }
+                if rr >= 0 { zoom_rect(x0 + half, y, w - half, LH, 0, C_ADDED_BG, 255) }
+                else { zoom_rect(x0 + half, y, w - half, LH, 0, C_LINE, 255) }
             }
             if l >= 0 {
                 pilot num = word_from_int(l + 1)
-                sumi_text_snapped(x0 + nums - 10 - num.length() * cw, y + 15, num, FS, MONO, C_FAINT, 255)
+                zoom_text(x0 + nums - 10 - num.length() * cw, y + 15, num, FS, MONO, C_FAINT, 255)
                 pilot t = df_left[l]
                 if t != "" {
-                    sumi_clip(x0 + nums, y, half - nums - 4, LH)
+                    zoom_clip(x0 + nums, y, half - nums - 4, LH)
                     paint_code_line(t, x0 + nums, y + 15, freak)
                     sumi_unclip()
                 }
             }
             if rr >= 0 {
                 pilot num2 = word_from_int(rr + 1)
-                sumi_text_snapped(x0 + half + nums - 10 - num2.length() * cw, y + 15, num2, FS, MONO, C_FAINT, 255)
+                zoom_text(x0 + half + nums - 10 - num2.length() * cw, y + 15, num2, FS, MONO, C_FAINT, 255)
                 pilot t2 = df_right[rr]
                 if t2 != "" {
-                    sumi_clip(x0 + half + nums, y, w - half - nums - 14, LH)
+                    zoom_clip(x0 + half + nums, y, w - half - nums - 14, LH)
                     paint_code_line(t2, x0 + half + nums, y + 15, freak)
                     sumi_unclip()
                 }
@@ -2746,40 +2762,40 @@ task paint_diff(x0: int, y0: int, w: int, h: int) -> void {
             if changed {
                 pilot mut bg = C_ADDED_BG
                 if l >= 0 { bg = C_REMOVED_BG }
-                sumi_rect(x0, y, w, LH, 0, bg, 255)
+                zoom_rect(x0, y, w, LH, 0, bg, 255)
             }
             if l >= 0 {
                 pilot n1 = word_from_int(l + 1)
-                sumi_text_snapped(x0 + nums - 10 - n1.length() * cw, y + 15, n1, FS, MONO, C_FAINT, 255)
+                zoom_text(x0 + nums - 10 - n1.length() * cw, y + 15, n1, FS, MONO, C_FAINT, 255)
             }
             if rr >= 0 {
                 pilot n2 = word_from_int(rr + 1)
-                sumi_text_snapped(x0 + 2 * nums - 10 - n2.length() * cw, y + 15, n2, FS, MONO, C_FAINT, 255)
+                zoom_text(x0 + 2 * nums - 10 - n2.length() * cw, y + 15, n2, FS, MONO, C_FAINT, 255)
             }
             pilot mut sign = " "
             if changed and l >= 0 { sign = "-" }
             if changed and rr >= 0 { sign = "+" }
-            sumi_text_snapped(x0 + 2 * nums, y + 15, sign, FS, MONO, C_DIM, 255)
+            zoom_text(x0 + 2 * nums, y + 15, sign, FS, MONO, C_DIM, 255)
             pilot mut t3 = diff_text(false, rr)
             if rr < 0 { t3 = diff_text(true, l) }
             if t3 != "" {
-                sumi_clip(x0 + 2 * nums + 2 * cw, y, w - 2 * nums - 2 * cw - 14, LH)
+                zoom_clip(x0 + 2 * nums + 2 * cw, y, w - 2 * nums - 2 * cw - 14, LH)
                 paint_code_line(t3, x0 + 2 * nums + 2 * cw, y + 15, freak)
                 sumi_unclip()
             }
         }
     }
-    if side { sumi_rect(x0 + half - 1, by, 1, bh, 0, C_BORDER, 255) }
+    if side { zoom_rect(x0 + half - 1, by, 1, bh, 0, C_BORDER, 255) }
     -- where the changes are, down the right edge
     pilot total = df_rl.length()
     if total > 0 {
         for each h2 in 0..df_hrow.length() {
             pilot my = by + df_hrow[h2] * bh / total
-            sumi_rect(x0 + w - 8, my, 6, 3, 0, C_CHANGED, 255)
+            zoom_rect(x0 + w - 8, my, 6, 3, 0, C_CHANGED, 255)
         }
         pilot vh = bh * bh / (total * LH + bh)
         pilot vy = by + df[2] * bh / (total * LH + bh)
-        sumi_rect(x0 + w - 10, vy, 2, vh + 4, 0, C_DIM, 255)
+        zoom_rect(x0 + w - 10, vy, 2, vh + 4, 0, C_DIM, 255)
     }
 }
 
@@ -3086,28 +3102,28 @@ task paint_scm() -> void {
     pilot sw = side_w()
     pilot x0 = ACT_W
     pilot h = ap[25] - STATUS_H
-    sumi_text_snapped(x0 + 16, MB_H + 23, "SOURCE CONTROL", 11, 2, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 23, "SOURCE CONTROL", 11, 2, C_DIM, 255)
     if not folder_open() {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a folder to see its git changes.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "Open a folder to see its git changes.", 13, 0, C_DIM, 255)
         give back
     }
     pilot st = git_state()
     if st == 0 {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "Looking for a git repository...", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "Looking for a git repository...", 13, 0, C_DIM, 255)
         give back
     }
     if st == 4 {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "git didn't answer in time; asking again...", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "git didn't answer in time; asking again...", 13, 0, C_DIM, 255)
         give back
     }
     if st == 3 {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "git isn't installed (or isn't on PATH).", 13, 0, C_TEXT, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 80, "Install it from git-scm.com, or point", 12, 0, C_DIM, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 98, "SORTIE_GIT at git, then reopen the folder.", 12, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "git isn't installed (or isn't on PATH).", 13, 0, C_TEXT, 255)
+        zoom_text(x0 + 16, MB_H + 80, "Install it from git-scm.com, or point", 12, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 98, "SORTIE_GIT at git, then reopen the folder.", 12, 0, C_DIM, 255)
         give back
     }
     if st == 2 {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "This folder isn't in a git repository.", 13, 0, C_TEXT, 255)
+        zoom_text(x0 + 16, MB_H + 56, "This folder isn't in a git repository.", 13, 0, C_TEXT, 255)
         pilot mut bw = sw - 32
         if bw > 240 { bw = 240 }
         button(x0 + 16, MB_H + 74, bw, 30, "Initialize Repository", "git_init", true)
@@ -3129,9 +3145,9 @@ task paint_scm() -> void {
     }
     pilot by = MB_H + 30
     pilot over_branch = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= by and ap[21] < by + 24
-    if over_branch { sumi_rect(x0 + 8, by, sw - 16, 24, 4, C_HOVER, 255) }
-    sumi_text_snapped(x0 + 16, by + 17, br, 13, 1, C_ACCENT, 255)
-    sumi_text_snapped(x0 + 26 + sumi_text_width(br, 13, 1), by + 17, info, 12, 0, C_DIM, 255)
+    if over_branch { zoom_rect(x0 + 8, by, sw - 16, 24, 4, C_HOVER, 255) }
+    zoom_text(x0 + 16, by + 17, br, 13, 1, C_ACCENT, 255)
+    zoom_text(x0 + 26 + zoom_text_width(br, 13, 1), by + 17, info, 12, 0, C_DIM, 255)
     bt_box.push(x0 + 8)
     bt_box.push(by)
     bt_box.push(sw - 16)
@@ -3151,18 +3167,18 @@ task paint_scm() -> void {
     pilot mut push_label = "Push"
     if git_ahead() > 0 { push_label = "Push " + word_from_int(git_ahead()) }
     if git_upstream() == "" and not git_unborn() and not git_detached() { push_label = "Publish" }
-    pilot pw = sumi_text_width(push_label, 13, 0)
+    pilot pw = zoom_text_width(push_label, 13, 0)
     if bx + pw < x0 + sw - 8 { button(bx, ry, pw, 28, push_label, "git_push", false) }
     bx += pw + 14
     pilot mut pull_label = "Pull"
     if git_behind() > 0 { pull_label = "Pull " + word_from_int(git_behind()) }
-    pilot qw = sumi_text_width(pull_label, 13, 0)
+    pilot qw = zoom_text_width(pull_label, 13, 0)
     if bx + qw < x0 + sw - 8 { button(bx, ry, qw, 28, pull_label, "git_pull", false) }
     bx += qw + 14
-    pilot fw = sumi_text_width("Fetch", 13, 0)
+    pilot fw = zoom_text_width("Fetch", 13, 0)
     if bx + fw < x0 + sw - 8 { button(bx, ry, fw, 28, "Fetch", "git_fetch", false) }
     bx += fw + 14
-    pilot stw = sumi_text_width("Stash", 13, 0)
+    pilot stw = zoom_text_width("Stash", 13, 0)
     if bx + stw < x0 + sw - 8 { button(bx, ry, stw, 28, "Stash", "git_stash", false) }
     -- what is going on
     pilot rows = scm_rows()
@@ -3179,8 +3195,8 @@ task paint_scm() -> void {
         summary = "Out of date: " + git_status_problem()
         summary_color = C_WARN
     }
-    sumi_text_snapped(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, summary_color, 255)
-    sumi_clip(x0, SC_LIST_Y, sw - 1, h - SC_LIST_Y)
+    zoom_text(x0 + 16, SC_LIST_Y - 10, summary, 12, 0, summary_color, 255)
+    zoom_clip(x0, SC_LIST_Y, sw - 1, h - SC_LIST_Y)
     -- scrolled no further than the list (it may have shrunk since)
     pilot mut most = rows.length() * ROW_H - (h - SC_LIST_Y)
     if most < 0 { most = 0 }
@@ -3192,28 +3208,28 @@ task paint_scm() -> void {
         if y > h { break }
         pilot r = rows[row]
         pilot hover = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= SC_LIST_Y
-        if hover { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+        if hover { zoom_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
         if r < 0 {
             pilot mut title = "MERGE CHANGES"
             if r == 0 - 2 { title = "STAGED CHANGES" }
             if r == 0 - 3 { title = "CHANGES" }
-            sumi_text_snapped(x0 + 16, y + 16, title, 11, 2, C_DIM, 255)
+            zoom_text(x0 + 16, y + 16, title, 11, 2, C_DIM, 255)
             pilot count = word_from_int(scm_group_size(rows, row))
-            pilot cw3 = sumi_text_width(count, 11, 0) + 10
-            sumi_rect(x0 + sw - 14 - cw3, y + 5, cw3, 15, 7, C_BORDER, 255)
-            sumi_text_snapped(x0 + sw - 9 - cw3, y + 16, count, 11, 0, C_TEXT, 255)
+            pilot cw3 = zoom_text_width(count, 11, 0) + 10
+            zoom_rect(x0 + sw - 14 - cw3, y + 5, cw3, 15, 7, C_BORDER, 255)
+            zoom_text(x0 + sw - 9 - cw3, y + 16, count, 11, 0, C_TEXT, 255)
             if hover {
                 pilot ax = x0 + sw - 24 - cw3
                 if r == 0 - 2 {
-                    pilot uw = sumi_text_width("Unstage All", 12, 0)
+                    pilot uw = zoom_text_width("Unstage All", 12, 0)
                     button(ax - uw, y, uw, ROW_H, "Unstage All", "git_unstage_all", false)
                 } else if r == 0 - 3 {
-                    pilot sw2 = sumi_text_width("Stage All", 12, 0)
+                    pilot sw2 = zoom_text_width("Stage All", 12, 0)
                     button(ax - sw2, y, sw2, ROW_H, "Stage All", "git_stage_all", false)
-                    pilot dw = sumi_text_width("Discard All", 12, 0)
+                    pilot dw = zoom_text_width("Discard All", 12, 0)
                     button(ax - sw2 - 12 - dw, y, dw, ROW_H, "Discard All", "git_discard_all", false)
                 } else {
-                    pilot sw3 = sumi_text_width("Stage All", 12, 0)
+                    pilot sw3 = zoom_text_width("Stage All", 12, 0)
                     button(ax - sw3, y, sw3, ROW_H, "Stage All", "git_stage_all", false)
                 }
             }
@@ -3229,30 +3245,30 @@ task paint_scm() -> void {
             pilot name = tree_base(rel)
             pilot mut where_at = dir_of(rel)
             if where_at == "." { where_at = "" }
-            sumi_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
+            zoom_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
             pilot lc = git_color(letter)
             pilot mut nc2 = C_TEXT
             if lc != 0 { nc2 = lc }
             if letter == "D" { nc2 = C_DIM }
-            sumi_text_snapped(x0 + 30, y + 16, name, 13, 0, nc2, 255)
-            sumi_text_snapped(x0 + 38 + sumi_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
+            zoom_text(x0 + 30, y + 16, name, 13, 0, nc2, 255)
+            zoom_text(x0 + 38 + zoom_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
             if hover {
                 -- actions instead of the letter while the mouse is on the row
                 pilot right = x0 + sw - 14
                 if g == 1 {
-                    pilot uw2 = sumi_text_width("Unstage", 12, 0)
-                    sumi_rect(right - uw2 - 6, y + 2, uw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
+                    pilot uw2 = zoom_text_width("Unstage", 12, 0)
+                    zoom_rect(right - uw2 - 6, y + 2, uw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
                     button(right - uw2, y, uw2, ROW_H, "Unstage", "gunstage:" + git_entry_rel(e), false)
                 } else {
-                    pilot sw4 = sumi_text_width("Stage", 12, 0)
+                    pilot sw4 = zoom_text_width("Stage", 12, 0)
                     pilot mut dw2 = 0
-                    if g == 2 { dw2 = sumi_text_width("Discard", 12, 0) + 12 }
-                    sumi_rect(right - sw4 - dw2 - 6, y + 2, sw4 + dw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
+                    if g == 2 { dw2 = zoom_text_width("Discard", 12, 0) + 12 }
+                    zoom_rect(right - sw4 - dw2 - 6, y + 2, sw4 + dw2 + 8, ROW_H - 4, 0, C_HOVER, 255)
                     button(right - sw4, y, sw4, ROW_H, "Stage", "gstage:" + git_entry_rel(e), false)
                     if g == 2 { button(right - sw4 - dw2, y, dw2 - 12, ROW_H, "Discard", "gdiscard:" + git_entry_rel(e), false) }
                 }
             } else if letter != "" {
-                sumi_text_snapped(x0 + sw - 22, y + 16, letter, 12, 0, lc, 255)
+                zoom_text(x0 + sw - 22, y + 16, letter, 12, 0, lc, 255)
             }
         }
         row += 1
@@ -3317,8 +3333,8 @@ task paint_sidebar() -> void {
     if sw == 0 { give back }
     pilot x0 = ACT_W
     pilot h = ap[25] - STATUS_H
-    sumi_rect(x0, 0, sw, h, 0, C_SIDE, 255)
-    sumi_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
+    zoom_rect(x0, 0, sw, h, 0, C_SIDE, 255)
+    zoom_rect(x0 + sw - 1, 0, 1, h, 0, C_BORDER, 255)
     if ap[63] == 1 {
         paint_search()
         give back
@@ -3335,17 +3351,17 @@ task paint_sidebar() -> void {
         paint_hangar()
         give back
     }
-    sumi_text_snapped(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 23, "EXPLORER", 11, 2, C_DIM, 255)
     if not folder_open() {
-        sumi_text_snapped(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 84, "You haven't opened a folder yet.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 51, "NO FOLDER OPENED", 12, 1, C_TEXT, 255)
+        zoom_text(x0 + 16, MB_H + 84, "You haven't opened a folder yet.", 13, 0, C_DIM, 255)
         pilot mut bw = sw - 32
         if bw > 240 { bw = 240 }
         button(x0 + 16, MB_H + 100, bw, 30, "Open Folder", "open_folder", true)
         give back
     }
-    sumi_text_snapped(x0 + 16, MB_H + 51, tree_root_name().to_upper(), 12, 1, C_TEXT, 255)
-    sumi_clip(x0, TREE_Y, sw - 1, h - TREE_Y)
+    zoom_text(x0 + 16, MB_H + 51, tree_root_name().to_upper(), 12, 1, C_TEXT, 255)
+    zoom_clip(x0, TREE_Y, sw - 1, h - TREE_Y)
     pilot mut row = ap[3] / ROW_H
     repeat while row < tree_count() {
         pilot y = TREE_Y + row * ROW_H - ap[3]
@@ -3354,12 +3370,12 @@ task paint_sidebar() -> void {
         if row == ap[10] {
             pilot mut pick = C_PICK
             if ap[12] != 1 { pick = C_HOVER }
-            sumi_rect(x0, y, sw - 1, ROW_H, 0, pick, 255)
+            zoom_rect(x0, y, sw - 1, ROW_H, 0, pick, 255)
         } else if active or (ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= TREE_Y) {
-            sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
+            zoom_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
         }
         -- the file in the editor gets an accent edge
-        if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
+        if active { zoom_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
         pilot ix = x0 + 14 + tree_depth(row) * 14
         pilot cy = y + ROW_H / 2
         pilot name = tree_name(row)
@@ -3376,19 +3392,19 @@ task paint_sidebar() -> void {
             pilot dl = git_letter_of(tree_path(row))
             if dl != "" {
                 dc = git_color(dl)
-                sumi_rect(x0 + sw - 20, cy - 3, 6, 6, 3, dc, 255)
+                zoom_rect(x0 + sw - 20, cy - 3, 6, 6, 3, dc, 255)
             }
-            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, dc, 255)
+            zoom_text(ix + 16, y + 16, name, 13, 0, dc, 255)
         } else {
-            sumi_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
+            zoom_rect(ix + 3, cy - 3, 6, 6, 2, file_color(name), 255)
             pilot mut tc = 0xBFC3D9
             if active { tc = 0xFFFFFF }
             pilot gl = git_letter_of(tree_path(row))
             if gl != "" {
                 tc = git_color(gl)
-                sumi_text_snapped(x0 + sw - 22, y + 16, gl, 12, 0, tc, 255)
+                zoom_text(x0 + sw - 22, y + 16, gl, 12, 0, tc, 255)
             }
-            sumi_text_snapped(ix + 16, y + 16, name, 13, 0, tc, 255)
+            zoom_text(ix + 16, y + 16, name, 13, 0, tc, 255)
         }
         row += 1
     }
@@ -3398,36 +3414,36 @@ task paint_sidebar() -> void {
 task paint_tabs() -> void {
     pilot x0 = ed_x()
     pilot w = ed_w()
-    sumi_rect(x0, MB_H, w, TAB_H, 0, C_SIDE, 255)
-    sumi_rect(x0, MB_H + TAB_H - 1, w, 1, 0, C_BORDER, 255)
+    zoom_rect(x0, MB_H, w, TAB_H, 0, C_SIDE, 255)
+    zoom_rect(x0, MB_H + TAB_H - 1, w, 1, 0, C_BORDER, 255)
     tb_x.clear()
     pilot mut x = x0
     for each i in 0..tb_path.length() {
         pilot name: word = tb_name[i]
-        pilot tw = sumi_text_width(name, 13, 0) + 56
+        pilot tw = zoom_text_width(name, 13, 0) + 56
         pilot active = i == ap[1]
         pilot mut dirty = tb_dirty[i] == 1
         if active { dirty = sh_dirty() }
         if active {
-            sumi_rect(x, MB_H, tw, TAB_H, 0, C_EDITOR, 255)
-            sumi_rect(x, MB_H, tw, 2, 0, C_ACCENT, 255)
+            zoom_rect(x, MB_H, tw, TAB_H, 0, C_EDITOR, 255)
+            zoom_rect(x, MB_H, tw, 2, 0, C_ACCENT, 255)
         }
-        sumi_rect(x + 14, MB_H + 15, 6, 6, 2, file_color(name), 255)
+        zoom_rect(x + 14, MB_H + 15, 6, 6, 2, file_color(name), 255)
         pilot mut tc = C_DIM
         if active { tc = C_TEXT }
         pilot gc = git_color(git_letter_of(tb_canon[i]))
         if gc != 0 { tc = gc }
-        sumi_text_snapped(x + 26, MB_H + 23, name, 13, 0, tc, 255)
+        zoom_text(x + 26, MB_H + 23, name, 13, 0, tc, 255)
         -- close mark, or a dot for unsaved changes
         pilot cx = x + tw - 18
         pilot hover = ap[20] >= x + tw - 26 and ap[20] < x + tw and ap[21] >= MB_H and ap[21] < MB_H + TAB_H
         if dirty and not hover {
-            sumi_rect(cx - 4, MB_H + 14, 8, 8, 4, C_TEXT, 220)
+            zoom_rect(cx - 4, MB_H + 14, 8, 8, 4, C_TEXT, 220)
         } else if active or hover {
             ln(cx - 4, MB_H + 14, cx + 4, MB_H + 22, 20, C_DIM)
             ln(cx + 4, MB_H + 14, cx - 4, MB_H + 22, 20, C_DIM)
         }
-        sumi_rect(x + tw - 1, MB_H + 8, 1, TAB_H - 16, 0, C_BORDER, 255)
+        zoom_rect(x + tw - 1, MB_H + 8, 1, TAB_H - 16, 0, C_BORDER, 255)
         tb_x.push(x)
         tb_x.push(x + tw)
         x += tw
@@ -3536,8 +3552,8 @@ task find_bracket_match(freak: bool) -> void {
 task paint_bracket_box(i: int, line: word, tx: int, y: int) -> void {
     if bm[4] < 0 { give back }
     pilot cw = cell_w()
-    if i == bm[4] { sumi_rect(tx + sh_cells(line, bm[5]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
-    if i == bm[6] { sumi_rect(tx + sh_cells(line, bm[7]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+    if i == bm[4] { zoom_rect(tx + sh_cells(line, bm[5]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
+    if i == bm[6] { zoom_rect(tx + sh_cells(line, bm[7]) * cw, y + 2, cw, LH - 4, 2, C_MATCH, 255) }
 }
 
 -- ── occurrences of the word under the cursor ───────────────────────────
@@ -3572,7 +3588,7 @@ task paint_word_boxes(line: word, w: word, tx: int, y: int) -> void {
         if hit and i + n < line.length() and ident_byte(line.byte_at(i + n)) { hit = false }
         if hit { hit = line.substring(i, n) == w }
         if hit {
-            sumi_rect(tx + sh_cells(line, i) * cw, y + 2, n * cw, LH - 4, 3, C_WORD, 255)
+            zoom_rect(tx + sh_cells(line, i) * cw, y + 2, n * cw, LH - 4, 3, C_WORD, 255)
             i += n
         } else {
             i += 1
@@ -3587,13 +3603,13 @@ task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
     pilot lead = sh_cells(line, sh_leading_ws(line).length())
     pilot mut g = 4
     repeat while g < lead {
-        sumi_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
+        zoom_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
         g += 4
     }
     if not freak {
         pilot mut plain = line
         if plain.contains("\t") { plain = plain.replace("\t", "    ") }
-        sumi_text_snapped(x, baseline, plain, FS, MONO, C_TEXT, 255)
+        zoom_text(x, baseline, plain, FS, MONO, C_TEXT, 255)
         give back
     }
     pilot toks = iro_tokens(line)
@@ -3607,7 +3623,7 @@ task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
         if piece.contains("\t") { piece = piece.replace("\t", "    ") }
         pilot mut weight = MONO
         if kind == 1 { weight = 4 }
-        sumi_text_snapped(x + cells * cw, baseline, piece, FS, weight, iro_color(kind), 255)
+        zoom_text(x + cells * cw, baseline, piece, FS, weight, iro_color(kind), 255)
         k += 3
     }
 }
@@ -3813,19 +3829,19 @@ task iv_scaled(side: int, z: int) -> int {
 -- ready: the active tab's own image is decoded (until then iv_img may
 -- still hold the previous tab's, which must not show).
 task iv_header(x0: int, y0: int, w: int, ready: bool) -> void {
-    sumi_rect(x0, y0, w, IV_HEAD_H, 0, C_SIDE, 255)
-    sumi_rect(x0, y0 + IV_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
+    zoom_rect(x0, y0, w, IV_HEAD_H, 0, C_SIDE, 255)
+    zoom_rect(x0, y0 + IV_HEAD_H - 1, w, 1, 0, C_BORDER, 255)
     pilot name: word = tb_name[ap[1]]
-    sumi_text_snapped(x0 + 14, y0 + 22, name, 13, 1, C_TEXT, 255)
+    zoom_text(x0 + 14, y0 + 22, name, 13, 1, C_TEXT, 255)
     pilot mut info = ""
     if ready and iv_img.length() > 0 {
         pilot img = iv_img[0]
         info = word_from_int(width_of(img)) + " x " + word_from_int(height_of(img)) + "   " + format_of(img) + "   " + word_from_int(iv_shown_zoom[0]) + "%"
         if iv[0] == 0 { info = info + " (fit)" }
     }
-    sumi_text_snapped(x0 + 28 + sumi_text_width(name, 13, 1), y0 + 22, info, 12, 0, C_DIM, 255)
+    zoom_text(x0 + 28 + zoom_text_width(name, 13, 1), y0 + 22, info, 12, 0, C_DIM, 255)
     pilot hint = "Click: fit / 100%   Ctrl+wheel: zoom"
-    sumi_text_snapped(x0 + w - 14 - sumi_text_width(hint, 12, 0), y0 + 22, hint, 12, 0, C_FAINT, 255)
+    zoom_text(x0 + w - 14 - zoom_text_width(hint, 12, 0), y0 + 22, hint, 12, 0, C_FAINT, 255)
 }
 
 -- Paints the image tab and works out where the picture goes (iv[6..13]);
@@ -3837,12 +3853,12 @@ task paint_image(x0: int, y0: int, w: int, h: int) -> void {
     iv_header(x0, y0, w, ready)
     pilot by = y0 + IV_HEAD_H
     if not ready {
-        sumi_text_snapped(x0 + IV_PAD, by + 30, "Opening " + tb_name[ap[1]] + "...", 13, 0, C_DIM, 255)
+        zoom_text(x0 + IV_PAD, by + 30, "Opening " + tb_name[ap[1]] + "...", 13, 0, C_DIM, 255)
         give back
     }
     if iv_img.length() == 0 {
-        sumi_text_snapped(x0 + IV_PAD, by + 30, "Sortie can't show this image.", 13, 0, C_TEXT, 255)
-        sumi_text_snapped(x0 + IV_PAD, by + 54, iv_src[1], 12, 0, C_DIM, 255)
+        zoom_text(x0 + IV_PAD, by + 30, "Sortie can't show this image.", 13, 0, C_TEXT, 255)
+        zoom_text(x0 + IV_PAD, by + 54, iv_src[1], 12, 0, C_DIM, 255)
         give back
     }
     -- under the picture: the same checkerboard colour, so a frame painted
@@ -3851,10 +3867,11 @@ task paint_image(x0: int, y0: int, w: int, h: int) -> void {
 }
 
 task iv_make_ready(x0: int, y0: int, w: int, h: int) -> void {
-    pilot vx = x0 + IV_PAD
-    pilot vy = y0 + IV_HEAD_H + IV_PAD
-    pilot vw = w - 2 * IV_PAD
-    pilot vh = h - IV_HEAD_H - 2 * IV_PAD
+    -- the picture is real pixels, whatever the window's zoom
+    pilot vx = zoom_px(x0 + IV_PAD)
+    pilot vy = zoom_px(y0 + IV_HEAD_H + IV_PAD)
+    pilot vw = zoom_px(w - 2 * IV_PAD)
+    pilot vh = zoom_px(h - IV_HEAD_H - 2 * IV_PAD)
     if vw < 8 or vh < 8 { give back }
     pilot z = iv_zoom(vw, vh)
     pilot sw = iv_scaled(width_of(iv_img[0]), z)
@@ -3896,7 +3913,7 @@ task iv_showing() -> bool {
     if ap[49] != 0 or ap[35] > 0 { give back false }
     -- an activity bar tip reaching past the sidebar
     if ap[20] < ACT_W and ap[19] != 1 and now() - ap[40] >= HOVER_MS and act_tip(act_slot(ap[21])) != "" {
-        pilot tip_w = sumi_text_width(act_tip(act_slot(ap[21])), 12, 0) + 26
+        pilot tip_w = zoom_text_width(act_tip(act_slot(ap[21])), 12, 0) + 26
         if ACT_W + tip_w >= ed_x() { give back false }
     }
     give back true
@@ -4051,7 +4068,7 @@ task pv_trim_end(t: word) -> word {
 -- link underline or strike line its style asks for.
 task pv_piece(x: int, top: int, lh: int, size: int, style: int, piece: word, color: int, weight: int, fsize: int) -> void {
     if piece == "" { give back }
-    pilot w = sumi_text_width(piece, fsize, weight)
+    pilot w = zoom_text_width(piece, fsize, weight)
     pilot base = top + (lh + size) / 2 - 1
     if md_has(style, MS_CODE) { pv_box(x - 3, top + 2, w + 6, lh - 4, 3, C_PV_CODE_BG) }
     pv_text(x, base, fsize, weight, color, piece)
@@ -4106,10 +4123,10 @@ task pv_flow(text: word, x0: int, x1: int, y: int, size: int, bold: bool, color:
                 -- no spaces at the start of a wrapped line
                 if x == x0 and piece == "" { continue }
                 piece = piece + tok
-                x += sumi_text_width(tok, fsize, weight)
+                x += zoom_text_width(tok, fsize, weight)
                 continue
             }
-            pilot tw = sumi_text_width(tok, fsize, weight)
+            pilot tw = zoom_text_width(tok, fsize, weight)
             if x + tw > x1 and x > x0 {
                 pv_piece(px, top, lh, size, style, pv_trim_end(piece), c, weight, fsize)
                 piece = ""
@@ -4190,7 +4207,7 @@ task pv_build(width: int) -> void {
                 pv_box(indent + 5, y + lh / 2 - 2, 5, 5, 2, C_DIM)
             } else {
                 pilot label = md_num(b) + "."
-                pv_text(indent + 16 - sumi_text_width(label, 14, 0), y + (lh + 14) / 2 - 1, 14, 0, C_DIM, label)
+                pv_text(indent + 16 - zoom_text_width(label, 14, 0), y + (lh + 14) / 2 - 1, 14, 0, C_DIM, label)
             }
             y = pv_flow(text, indent + 22, right, y, 14, false, C_TEXT) + 2
             if next != MD_BULLET and next != MD_NUMBER { y += 8 }
@@ -4245,8 +4262,8 @@ task paint_preview(x0: int, y0: int, w: int, h: int) -> void {
         pv_key[2] = sh_fills()
         pv_key[3] = w
     }
-    sumi_rect(x0, y0, w, h, 0, C_SIDE, 255)
-    sumi_rect(x0, y0, 1, h, 0, C_BORDER, 255)
+    zoom_rect(x0, y0, w, h, 0, C_SIDE, 255)
+    zoom_rect(x0, y0, 1, h, 0, C_BORDER, 255)
     -- the page follows the editor: its top shows the editor's top line
     -- (the wheel over the preview scrolls the editor)
     pilot top_line = fold_line_at(ap[4] / LH)
@@ -4254,17 +4271,17 @@ task paint_preview(x0: int, y0: int, w: int, h: int) -> void {
     pilot most = pv_key[4] - h
     if sy > most { sy = most }
     if sy < 0 { sy = 0 }
-    sumi_clip(x0 + 1, y0, w - 1, h)
+    zoom_clip(x0 + 1, y0, w - 1, h)
     for each i in 0..pv_bx.length() {
         pilot by = y0 + pv_by[i] - sy
-        if by + pv_bh[i] >= y0 and by < y0 + h { sumi_rect(x0 + pv_bx[i], by, pv_bw[i], pv_bh[i], pv_br[i], pv_bc[i], 255) }
+        if by + pv_bh[i] >= y0 and by < y0 + h { zoom_rect(x0 + pv_bx[i], by, pv_bw[i], pv_bh[i], pv_br[i], pv_bc[i], 255) }
     }
     for each i in 0..pv_tx.length() {
         pilot ty = y0 + pv_ty[i] - sy
-        if ty + 12 >= y0 and ty - pv_ts[i] - 12 < y0 + h { sumi_text_snapped(x0 + pv_tx[i], ty, pv_tt[i], pv_ts[i], pv_tw[i], pv_tc[i], 255) }
+        if ty + 12 >= y0 and ty - pv_ts[i] - 12 < y0 + h { zoom_text(x0 + pv_tx[i], ty, pv_tt[i], pv_ts[i], pv_tw[i], pv_tc[i], 255) }
     }
     if pv_tx.length() == 0 and pv_bx.length() == 0 {
-        sumi_text_snapped(x0 + PV_PAD, y0 + 32, "Nothing to preview yet.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + PV_PAD, y0 + 32, "Nothing to preview yet.", 13, 0, C_DIM, 255)
     }
     sumi_unclip()
 }
@@ -4274,7 +4291,7 @@ task paint_editor() -> void {
     pilot y0 = ed_y()
     pilot full = ed_w()
     pilot h = ed_h()
-    sumi_rect(x0, y0, full, h, 0, C_EDITOR, 255)
+    zoom_rect(x0, y0, full, h, 0, C_EDITOR, 255)
     if df[0] > 0 {
         paint_diff(x0, y0, full, h)
         give back
@@ -4289,8 +4306,8 @@ task paint_editor() -> void {
     }
     pilot w = pane_w()
     if preview_w() > 0 { paint_preview(x0 + w, y0, full - w, h) }
-    sumi_scroll_layer(x0, y0, w, h, ap[4])
-    sumi_clip(x0, y0, w, h)
+    zoom_scroll_layer(x0, y0, w, h, ap[4])
+    zoom_clip(x0, y0, w, h)
     pilot cw = cell_w()
     pilot gw = gutter_w()
     pilot tx = x0 + gw - ap[5]
@@ -4337,19 +4354,19 @@ task paint_editor() -> void {
         pilot mut row_bg = C_EDITOR
         if i == cl and not has_sel {
             row_bg = C_LINE
-            sumi_rect(x0, y, w, LH, 0, C_LINE, 255)
+            zoom_rect(x0, y, w, LH, 0, C_LINE, 255)
         }
         pilot role = cf_role_at(i)
         if role > 0 and cf_bg(role) != 0 {
             row_bg = cf_bg(role)
-            sumi_rect(x0, y, w, LH, 0, row_bg, 255)
+            zoom_rect(x0, y, w, LH, 0, row_bg, 255)
         }
         if has_sel and i >= sel[0] and i <= sel[2] {
             pilot mut a = 0
             if i == sel[0] { a = sh_cells(line, sel[1]) }
             pilot mut b = sh_cells(line, line.length()) + 1
             if i == sel[2] { b = sh_cells(line, sel[3]) }
-            if b > a { sumi_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
+            if b > a { zoom_rect(tx + a * cw, y, (b - a) * cw, LH, 2, C_SEL, 255) }
         }
         pilot mut ms = 0
         repeat while ms < more_sel.length() {
@@ -4358,7 +4375,7 @@ task paint_editor() -> void {
                 if i == more_sel[ms] { a2 = sh_cells(line, more_sel[ms + 1]) }
                 pilot mut b2 = sh_cells(line, line.length()) + 1
                 if i == more_sel[ms + 2] { b2 = sh_cells(line, more_sel[ms + 3]) }
-                if b2 > a2 { sumi_rect(tx + a2 * cw, y, (b2 - a2) * cw, LH, 2, C_SEL, 255) }
+                if b2 > a2 { zoom_rect(tx + a2 * cw, y, (b2 - a2) * cw, LH, 2, C_SEL, 255) }
             }
             ms += 4
         }
@@ -4372,13 +4389,13 @@ task paint_editor() -> void {
         }
         if i == cl and lb[0] == 1 and role == 0 {
             pilot note = blame_note(i)
-            if note != "" { sumi_text_snapped(tx + (sh_cells(line, line.length()) + 4) * cw, y + 15, note, 12, 0, C_FAINT, 255) }
+            if note != "" { zoom_text(tx + (sh_cells(line, line.length()) + 4) * cw, y + 15, note, 12, 0, C_FAINT, 255) }
         }
         -- a folded block: a box where its lines are, then its closing line
         if fold_is_folded(tab_id, i) {
             pilot fx = tx + (sh_cells(line, line.length()) + 1) * cw
-            sumi_rect(fx, y + 3, 3 * cw + 6, LH - 6, 3, C_BORDER, 255)
-            sumi_text_snapped(fx + 3, y + 15, "...", FS, MONO, C_DIM, 255)
+            zoom_rect(fx, y + 3, 3 * cw + 6, LH - 6, 3, C_BORDER, 255)
+            zoom_text(fx + 3, y + 15, "...", FS, MONO, C_DIM, 255)
             pilot close = sh_line(fold_end(i)).trim()
             if close != "" { paint_code_line(close, fx + 3 * cw + 12, y + 15, freak) }
         }
@@ -4391,17 +4408,17 @@ task paint_editor() -> void {
             if cells <= lead { cells = lead + 2 }
             squiggle(tx + lead * cw, tx + cells * cw, y + LH - 4, sc)
         }
-        if ap[5] > 0 { sumi_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
+        if ap[5] > 0 { zoom_rect(x0, y, gw - 8, LH, 0, row_bg, 255) }
         if i < cm_marks.length() and cm_marks[i] > 0 { paint_change_mark(cm_marks[i], x0, y) }
-        if sev == 1 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
-        if sev == 2 { sumi_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
+        if sev == 1 { zoom_rect(x0 + 8, y + 7, 7, 7, 3, C_ERR, 255) }
+        if sev == 2 { zoom_rect(x0 + 8, y + 7, 7, 7, 3, C_WARN, 255) }
         if test_arrow_on(i, sev) { paint_run_arrow(x0 + 8, y + 4, test_color(tx_state[tg[3]])) }
         -- line number
         pilot num = word_from_int(i + 1)
         pilot nx = x0 + gw - 20 - num.length() * cw
         pilot mut nc = C_FAINT
         if i == cl { nc = C_TEXT }
-        sumi_text_snapped(nx, y + 15, num, FS, MONO, nc, 255)
+        zoom_text(nx, y + 15, num, FS, MONO, nc, 255)
         paint_fold_mark(tab_id, i, x0 + gw - 16, y)
         row += 1
     }
@@ -4410,12 +4427,12 @@ task paint_editor() -> void {
     if blink and ap[12] == 0 {
         pilot cx = tx + sh_cells(sh_line(cl), sh_cursor_col()) * cw
         pilot cy = y0 + fold_row_of(cl) * LH - ap[4]
-        if cx >= x0 + gw - 1 { sumi_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
+        if cx >= x0 + gw - 1 { zoom_rect(cx, cy + 1, 2, LH - 2, 0, C_ACCENT, 255) }
         for each k in 1..sh_caret_count() {
             pilot c = sh_caret(k)
             pilot kx = tx + sh_cells(sh_line(c[0]), c[1]) * cw
             pilot ky = y0 + fold_row_of(c[0]) * LH - ap[4]
-            if kx >= x0 + gw - 1 and ky + LH >= y0 and ky < y0 + h { sumi_rect(kx, ky + 1, 2, LH - 2, 0, C_ACCENT, 255) }
+            if kx >= x0 + gw - 1 and ky + LH >= y0 and ky < y0 + h { zoom_rect(kx, ky + 1, 2, LH - 2, 0, C_ACCENT, 255) }
         }
     }
     sumi_unclip()
@@ -4424,7 +4441,7 @@ task paint_editor() -> void {
     if total > h {
         pilot th = h * h / total + 16
         pilot ty = y0 + (h - th) * ap[4] / (total - h)
-        sumi_rect(x0 + w - 10, ty, 6, th, 3, 0x2C2E45, 255)
+        zoom_rect(x0 + w - 10, ty, 6, th, 3, 0x2C2E45, 255)
     }
 }
 
@@ -4438,17 +4455,17 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot cx = x0 + w / 2
     pilot cy = y0 + h / 2 - 60
     pilot title = "SORTIE"
-    sumi_text_snapped(cx - sumi_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
+    zoom_text(cx - zoom_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
     pilot sub = "FREAK IDE  -  " + sortie_version() + " developer preview"
-    sumi_text_snapped(cx - sumi_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
+    zoom_text(cx - zoom_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
     pilot mut y = cy + 72
     pilot rows: List<word> = ["Open a file", "click it in the explorer", "Save", "Ctrl+S", "Close tab", "Ctrl+W", "Next tab", "Ctrl+Tab", "Toggle explorer", "Ctrl+B", "Undo / redo", "Ctrl+Z / Ctrl+Y", "New file", "Ctrl+N", "Open file", "Ctrl+O", "Open folder", "Ctrl+K Ctrl+O", "Go to file", "Ctrl+P", "Find", "Ctrl+F", "Run", "F5", "Build", "Ctrl+Shift+B", "Output panel", "Ctrl+J"]
     pilot mut i = 0
     repeat while i < rows.length() {
         pilot label: word = rows[i]
         pilot keys: word = rows[i + 1]
-        sumi_text_snapped(cx - 12 - sumi_text_width(label, 13, 0), y, label, 13, 0, C_DIM, 255)
-        sumi_text_snapped(cx + 12, y, keys, 13, MONO, C_TEXT, 255)
+        zoom_text(cx - 12 - zoom_text_width(label, 13, 0), y, label, 13, 0, C_DIM, 255)
+        zoom_text(cx + 12, y, keys, 13, MONO, C_TEXT, 255)
         y += 24
         i += 2
     }
@@ -4457,10 +4474,10 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
 task paint_status() -> void {
     pilot w = ap[24]
     pilot y = ap[25] - STATUS_H
-    sumi_rect(0, y, w, STATUS_H, 0, C_ACT, 255)
-    sumi_rect(0, y, w, 1, 0, C_BORDER, 255)
-    sumi_rect(0, y, 78, STATUS_H, 0, C_ACCENT, 255)
-    sumi_text_snapped(14, y + 16, "SORTIE", 11, 1, 0x15161E, 255)
+    zoom_rect(0, y, w, STATUS_H, 0, C_ACT, 255)
+    zoom_rect(0, y, w, 1, 0, C_BORDER, 255)
+    zoom_rect(0, y, 78, STATUS_H, 0, C_ACCENT, 255)
+    zoom_text(14, y + 16, "SORTIE", 11, 1, 0x15161E, 255)
     pilot mut left = ""
     if ap[1] >= 0 {
         left = tb_path[ap[1]]
@@ -4479,11 +4496,11 @@ task paint_status() -> void {
         left = ap_w[1]
         lc = C_DIM
     }
-    sumi_text_snapped(94, y + 16, left, 12, 0, lc, 255)
+    zoom_text(94, y + 16, left, 12, 0, lc, 255)
     if ap[1] < 0 { give back }
     if tab_is_image() {
         pilot iw = "Image (read-only)"
-        sumi_text_snapped(w - 16 - sumi_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
+        zoom_text(w - 16 - zoom_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
         give back
     }
     pilot l = sh_cursor_line() + 1
@@ -4493,7 +4510,7 @@ task paint_status() -> void {
     pilot mut eol = "LF"
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
     right = right + "     Spaces: 4     UTF-8     " + eol + "     " + lang_of(tb_path[ap[1]])
-    sumi_text_snapped(w - 16 - sumi_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
+    zoom_text(w - 16 - zoom_text_width(right, 12, 0), y + 16, right, 12, 0, C_DIM, 255)
 }
 
 -- ── freak jobs and the output panel ─────────────────────────────────────
@@ -5179,20 +5196,20 @@ task paint_tests() -> void {
     pilot sw = side_w()
     pilot x0 = ACT_W
     pilot h = ap[25] - STATUS_H
-    sumi_text_snapped(x0 + 16, MB_H + 23, "TESTING", 11, 2, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 23, "TESTING", 11, 2, C_DIM, 255)
     tests_load(false)
     if tx_dir[0] == "" {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its tests.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 74, "hangar.toml) to see its tests.", 13, 0, C_DIM, 255)
         give back
     }
-    sumi_text_snapped(x0 + 16, MB_H + 51, tree_base(tx_dir[0]).to_upper(), 12, 1, C_TEXT, 255)
+    zoom_text(x0 + 16, MB_H + 51, tree_base(tx_dir[0]).to_upper(), 12, 1, C_TEXT, 255)
     if tx_name.length() == 0 {
-        sumi_text_snapped(x0 + 16, MB_H + 84, "No tests yet. List them in hangar.toml:", 13, 0, C_DIM, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 106, "[tests]", FS, MONO, C_TEXT, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 126, "math = \"tests/math_test.fk\"", FS, MONO, C_TEXT, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 152, "A test passes when its main() ends", 12, 0, C_DIM, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 170, "with exit code 0.", 12, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 84, "No tests yet. List them in hangar.toml:", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 106, "[tests]", FS, MONO, C_TEXT, 255)
+        zoom_text(x0 + 16, MB_H + 126, "math = \"tests/math_test.fk\"", FS, MONO, C_TEXT, 255)
+        zoom_text(x0 + 16, MB_H + 152, "A test passes when its main() ends", 12, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 170, "with exit code 0.", 12, 0, C_DIM, 255)
         give back
     }
     pilot mut bw = 96
@@ -5213,35 +5230,35 @@ task paint_tests() -> void {
     pilot mut sc = C_DIM
     if np + nf > 0 { sum = word_from_int(np) + " passed, " + word_from_int(nf) + " failed of " + word_from_int(tx_name.length()) }
     if nf > 0 { sc = C_ERR } else if np == tx_name.length() { sc = C_OK }
-    sumi_text_snapped(x0 + 16, MB_H + 116, sum, 12, 0, sc, 255)
+    zoom_text(x0 + 16, MB_H + 116, sum, 12, 0, sc, 255)
     pilot top = MB_H + 128
     pilot mut most = tx_name.length() * ROW_H - (h - top)
     if most < 0 { most = 0 }
     if ap[75] > most { ap[75] = most }
     if ap[75] < 0 { ap[75] = 0 }
-    sumi_clip(x0, top, sw - 1, h - top)
+    zoom_clip(x0, top, sw - 1, h - top)
     for each i in 0..tx_name.length() {
         pilot y = top + i * ROW_H - ap[75]
         if y + ROW_H >= top and y < h {
             pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
             pilot active = ap[1] >= 0 and rel_in(tb_canon[ap[1]], tx_dir[0]) == tx_path[i]
-            if over or active { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
-            if active { sumi_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
+            if over or active { zoom_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            if active { zoom_rect(x0, y, 2, ROW_H, 0, C_ACCENT, 255) }
             pilot st = tx_state[i]
             pilot cy = y + ROW_H / 2
-            if st == TS_NONE { sumi_stroke(x0 + 16, cy - 5, 10, 10, 5, 2, C_DIM, 255) }
-            else { sumi_rect(x0 + 16, cy - 5, 10, 10, 5, test_color(st), 255) }
-            sumi_text_snapped(x0 + 34, y + 16, tx_name[i], 13, 0, C_TEXT, 255)
-            pilot nw = sumi_text_width(tx_name[i], 13, 0)
+            if st == TS_NONE { zoom_stroke(x0 + 16, cy - 5, 10, 10, 5, 2, C_DIM, 255) }
+            else { zoom_rect(x0 + 16, cy - 5, 10, 10, 5, test_color(st), 255) }
+            zoom_text(x0 + 34, y + 16, tx_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = zoom_text_width(tx_name[i], 13, 0)
             pilot mut note = tx_path[i]
             if st != TS_NONE { note = test_state_word(st) }
-            sumi_text_snapped(x0 + 44 + nw, y + 16, note, 12, 0, C_DIM, 255)
+            zoom_text(x0 + 44 + nw, y + 16, note, 12, 0, C_DIM, 255)
             -- the run arrow at the right edge
             pilot ax = x0 + sw - 28
             pilot mut ac = C_DIM
             if over and ap[20] >= ax - 6 { ac = C_OK }
-            sumi_rect(ax - 6, y, 28, ROW_H, 0, C_SIDE, 255)
-            if over or active { sumi_rect(ax - 6, y, 28, ROW_H, 0, C_HOVER, 255) }
+            zoom_rect(ax - 6, y, 28, ROW_H, 0, C_SIDE, 255)
+            if over or active { zoom_rect(ax - 6, y, 28, ROW_H, 0, C_HOVER, 255) }
             paint_run_arrow(ax, y + 6, ac)
         }
     }
@@ -5337,17 +5354,17 @@ task paint_hangar() -> void {
     pilot sw = side_w()
     pilot x0 = ACT_W
     pilot h = ap[25] - STATUS_H
-    sumi_text_snapped(x0 + 16, MB_H + 23, "HANGAR PACKAGES", 11, 2, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 23, "HANGAR PACKAGES", 11, 2, C_DIM, 255)
     hangar_load(false)
     if hg_dir[0] == "" {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
-        sumi_text_snapped(x0 + 16, MB_H + 74, "hangar.toml) to see its packages.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "Open a project (a folder with a", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 74, "hangar.toml) to see its packages.", 13, 0, C_DIM, 255)
         give back
     }
     pilot mut title = hg_dir[1]
     if title == "" { title = tree_base(hg_dir[0]) }
-    sumi_text_snapped(x0 + 16, MB_H + 51, title.to_upper(), 12, 1, C_TEXT, 255)
-    if hg_dir[2] != "" { sumi_text_snapped(x0 + 24 + sumi_text_width(title.to_upper(), 12, 1), MB_H + 51, hg_dir[2], 12, 0, C_DIM, 255) }
+    zoom_text(x0 + 16, MB_H + 51, title.to_upper(), 12, 1, C_TEXT, 255)
+    if hg_dir[2] != "" { zoom_text(x0 + 24 + zoom_text_width(title.to_upper(), 12, 1), MB_H + 51, hg_dir[2], 12, 0, C_DIM, 255) }
     pilot busy = hq_busy(0) and hq_kind_of(0) == 8
     if busy { button(x0 + 16, MB_H + 66, 120, 26, "Stop", "stop", true) }
     else { button(x0 + 16, MB_H + 66, 120, 26, "Add Package", "hg_add", true) }
@@ -5362,28 +5379,28 @@ task paint_hangar() -> void {
     pilot mut sum = word_from_int(hg_name.length()) + " dependencies"
     if hg_name.length() == 1 { sum = "1 dependency" }
     if hg_name.length() == 0 { sum = "No dependencies yet." }
-    sumi_text_snapped(x0 + 16, MB_H + 140, sum, 12, 0, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 140, sum, 12, 0, C_DIM, 255)
     button(x0 + sw - 96, MB_H + 126, 80, 20, "hangar.toml", "hg_manifest", false)
     pilot top = MB_H + 152
     pilot mut most = hg_name.length() * ROW_H - (h - top)
     if most < 0 { most = 0 }
     if ap[75] > most { ap[75] = most }
     if ap[75] < 0 { ap[75] = 0 }
-    sumi_clip(x0, top, sw - 1, h - top)
+    zoom_clip(x0, top, sw - 1, h - top)
     for each i in 0..hg_name.length() {
         pilot y = top + i * ROW_H - ap[75]
         if y + ROW_H >= top and y < h {
             pilot over = ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= top
-            if over { sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
-            sumi_rect(x0 + 18, y + ROW_H / 2 - 3, 6, 6, 2, 0xF9C97C, 255)
-            sumi_text_snapped(x0 + 32, y + 16, hg_name[i], 13, 0, C_TEXT, 255)
-            pilot nw = sumi_text_width(hg_name[i], 13, 0)
-            sumi_text_snapped(x0 + 42 + nw, y + 16, hg_spec[i], 12, 0, C_DIM, 255)
+            if over { zoom_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255) }
+            zoom_rect(x0 + 18, y + ROW_H / 2 - 3, 6, 6, 2, 0xF9C97C, 255)
+            zoom_text(x0 + 32, y + 16, hg_name[i], 13, 0, C_TEXT, 255)
+            pilot nw = zoom_text_width(hg_name[i], 13, 0)
+            zoom_text(x0 + 42 + nw, y + 16, hg_spec[i], 12, 0, C_DIM, 255)
             if over and not busy {
                 -- update and remove, at the right edge
                 pilot rx = x0 + sw - 74
-                sumi_rect(rx - 6, y, 80, ROW_H, 0, C_HOVER, 255)
-                sumi_text_snapped(rx, y + 16, "update", 12, 0, 0x82AAFF, 255)
+                zoom_rect(rx - 6, y, 80, ROW_H, 0, C_HOVER, 255)
+                zoom_text(rx, y + 16, "update", 12, 0, 0x82AAFF, 255)
                 ln(rx + 54, y + 8, rx + 62, y + 16, 18, C_ERR)
                 ln(rx + 62, y + 8, rx + 54, y + 16, 18, C_ERR)
             }
@@ -5615,6 +5632,10 @@ task live_check(a: int) -> bool {
 task key_global(key: int) -> bool {
     pilot c = ctrl()
     pilot s = shift()
+    if c and not alt() and (key == K_PLUS or key == K_MINUS) {
+        zoom_window(key == K_PLUS)
+        give back true
+    }
     if c and s and key == 7 {
         open_scm()
         give back true
@@ -5760,13 +5781,13 @@ task problems_label() -> word {
 }
 
 task paint_panel_tab(x: int, y: int, label: word, on: bool) -> int {
-    pilot w = sumi_text_width(label, 11, 1)
+    pilot w = zoom_text_width(label, 11, 1)
     pilot mut color = C_DIM
     if on {
         color = C_TEXT
-        sumi_rect(x, y + PANEL_HEAD - 2, w, 2, 0, C_ACCENT, 255)
+        zoom_rect(x, y + PANEL_HEAD - 2, w, 2, 0, C_ACCENT, 255)
     }
-    sumi_text_snapped(x, y + 19, label, 11, 1, color, 255)
+    zoom_text(x, y + 19, label, 11, 1, color, 255)
     give back w
 }
 
@@ -5808,7 +5829,7 @@ task paint_term_pane(slot: int, x0: int, by: int, w: int, rows: int, first: int)
         pilot mut color = C_TEXT
         if line.starts_with(mark) { color = C_ACCENT }
         else if line.starts_with("(") { color = C_DIM }
-        if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, color, 255) }
+        if line != "" { zoom_text(x0 + 16, y + 14, line, FS, MONO, color, 255) }
         if line != "" and slot == ap[73] { paint_link(line, x0 + 16, y) }
         i += 1
     }
@@ -5822,8 +5843,8 @@ task paint_panel() -> void {
     pilot y0 = panel_y()
     pilot w = ap[24] - x0
     pilot h = panel_h()
-    sumi_rect(x0, y0, w, h, 0, C_SIDE, 255)
-    sumi_rect(x0, y0, w, 1, 0, C_BORDER, 255)
+    zoom_rect(x0, y0, w, h, 0, C_SIDE, 255)
+    zoom_rect(x0, y0, w, 1, 0, C_BORDER, 255)
     pilot n = hq_problem_count()
     pilot w1 = paint_panel_tab(x0 + 16, y0, "OUTPUT", ap[32] == 0)
     pilot w2 = paint_panel_tab(x0 + 40 + w1, y0, problems_label(), ap[32] == 1)
@@ -5838,10 +5859,10 @@ task paint_panel() -> void {
     else if hq_status_of(0) == 2 and hq_exit_of(0) == 0 { rc = C_OK }
     else if hq_kind_of(0) > 0 { rc = C_ERR }
     if hq_busy(1) { right = "checking...     " + right }
-    sumi_text_snapped(x0 + w - 16 - sumi_text_width(right, 12, 0), y0 + 19, right, 12, 0, rc, 255)
-    sumi_rect(x0, y0 + PANEL_HEAD, w, 1, 0, C_BORDER, 255)
+    zoom_text(x0 + w - 16 - zoom_text_width(right, 12, 0), y0 + 19, right, 12, 0, rc, 255)
+    zoom_rect(x0, y0 + PANEL_HEAD, w, 1, 0, C_BORDER, 255)
     pilot by = y0 + PANEL_HEAD + 4
-    sumi_clip(x0, by, w, h - PANEL_HEAD - 4)
+    zoom_clip(x0, by, w, h - PANEL_HEAD - 4)
     pilot rows = panel_rows()
     pilot cw = cell_w()
     if ap[32] == 0 {
@@ -5849,14 +5870,14 @@ task paint_panel() -> void {
         repeat while i < hq_line_count() and i < ap[33] + rows + 1 {
             pilot line = hq_line(i)
             pilot y = by + (i - ap[33]) * OUT_LH
-            if line != "" { sumi_text_snapped(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
+            if line != "" { zoom_text(x0 + 16, y + 14, line, FS, MONO, out_color(line), 255) }
             if line != "" { paint_link(line, x0 + 16, y) }
             i += 1
         }
         if hq_input_open() { paint_input_row(0, x0, by + rows * OUT_LH + 2, w) }
     } else if ap[32] == 2 {
         pilot other = term_partner()
-        if tm_open.length() == 0 { sumi_text_snapped(x0 + 16, by + 14, "No terminals open. The + above (or Terminal > New Terminal) opens one.", 12, 0, C_DIM, 255) }
+        if tm_open.length() == 0 { zoom_text(x0 + 16, by + 14, "No terminals open. The + above (or Terminal > New Terminal) opens one.", 12, 0, C_DIM, 255) }
         else if other < 0 { paint_term_pane(ap[73], x0, by, w, rows, ap[33]) }
         else {
             -- the split keeps its left / right order whichever has focus
@@ -5864,32 +5885,32 @@ task paint_panel() -> void {
             pilot left = tm_pair[0]
             pilot right_slot = tm_pair[1]
             sumi_unclip()
-            sumi_clip(x0, by, half - 1, h - PANEL_HEAD - 4)
+            zoom_clip(x0, by, half - 1, h - PANEL_HEAD - 4)
             paint_term_pane(left, x0, by, half - 1, rows, term_first_row(left, rows))
             sumi_unclip()
-            sumi_clip(x0 + half, by, w - half, h - PANEL_HEAD - 4)
+            zoom_clip(x0 + half, by, w - half, h - PANEL_HEAD - 4)
             paint_term_pane(right_slot, x0 + half, by, w - half, rows, term_first_row(right_slot, rows))
             sumi_unclip()
-            sumi_clip(x0, by, w, h - PANEL_HEAD - 4)
-            sumi_rect(x0 + half - 1, by - 4, 1, h - PANEL_HEAD, 0, C_BORDER, 255)
+            zoom_clip(x0, by, w, h - PANEL_HEAD - 4)
+            zoom_rect(x0 + half - 1, by - 4, 1, h - PANEL_HEAD, 0, C_BORDER, 255)
         }
     } else {
         if n == 0 {
-            sumi_text_snapped(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
+            zoom_text(x0 + 16, by + 16, "No problems in the last check. Saving a .fk file checks it.", 12, 0, C_DIM, 255)
         }
         pilot mut i = ap[33]
         repeat while i < n and i < ap[33] + rows + 1 {
             pilot y = by + (i - ap[33]) * PROB_H
             pilot mut color = C_ERR
             if hq_problem_sev(i) == 2 { color = C_WARN }
-            if ap[21] >= y and ap[21] < y + PROB_H and ap[20] >= x0 and ap[25] > 0 { sumi_rect(x0, y, w, PROB_H, 0, C_HOVER, 255) }
-            sumi_rect(x0 + 18, y + 8, 8, 8, 4, color, 255)
+            if ap[21] >= y and ap[21] < y + PROB_H and ap[20] >= x0 and ap[25] > 0 { zoom_rect(x0, y, w, PROB_H, 0, C_HOVER, 255) }
+            zoom_rect(x0 + 18, y + 8, 8, 8, 4, color, 255)
             pilot path = hq_problem_path(i)
             pilot mut where_at = ""
             if path != "" { where_at = tree_base(path) + ":" + word_from_int(hq_problem_line(i)) }
-            pilot ww = sumi_text_width(where_at, 12, 0)
-            sumi_text_snapped(x0 + 36, y + 16, where_at, 12, 0, C_DIM, 255)
-            sumi_text_snapped(x0 + 48 + ww, y + 16, hq_problem_msg(i), 12, 0, C_TEXT, 255)
+            pilot ww = zoom_text_width(where_at, 12, 0)
+            zoom_text(x0 + 36, y + 16, where_at, 12, 0, C_DIM, 255)
+            zoom_text(x0 + 48 + ww, y + 16, hq_problem_msg(i), 12, 0, C_TEXT, 255)
             i += 1
         }
     }
@@ -6034,12 +6055,18 @@ task link_url_at(line: word, x: int) -> List<int> {
 -- Underlines the location a click on this output line would open, and its
 -- web addresses (Ctrl+click).
 task paint_link(line: word, x: int, y: int) -> void {
+    pilot at = hq_urls(line)
+    for each k in 0..at.length() / 2 {
+        pilot u1 = x + sh_cells(line, at[k * 2]) * cell_w()
+        pilot u2 = x + sh_cells(line, at[k * 2 + 1]) * cell_w()
+        zoom_rect(u1, y + 17, u2 - u1, 1, 0, C_DIM, 255)
+    }
     pilot l = hq_link(line)
     if l.length() == 0 { give back }
     pilot cw = cell_w()
     pilot x1 = x + sh_cells(line, l[0]) * cw
     pilot x2 = x + sh_cells(line, l[3]) * cw
-    sumi_rect(x1, y + 17, x2 - x1, 1, 0, C_DIM, 255)
+    zoom_rect(x1, y + 17, x2 - x1, 1, 0, C_DIM, 255)
 }
 
 task press_panel(x: int, y: int) -> void {
@@ -6050,18 +6077,12 @@ task press_panel(x: int, y: int) -> void {
     }
     if y < y0 + PANEL_HEAD {
         -- tabs sit 24 px apart; a click belongs to the nearest
-        pilot w1 = sumi_text_width("OUTPUT", 11, 1)
-        pilot w2 = sumi_text_width(problems_label(), 11, 1)
+        pilot w1 = zoom_text_width("OUTPUT", 11, 1)
+        pilot w2 = zoom_text_width(problems_label(), 11, 1)
         pilot mut tab = 2
         if x < ed_x() + 52 + w1 + w2 { tab = 1 }
         if x < ed_x() + 28 + w1 { tab = 0 }
         if tab == 2 and ap[32] == 2 and press_term_tabs(x) { give back }
-    pilot at = hq_urls(line)
-    for each k in 0..at.length() / 2 {
-        pilot u1 = x + sh_cells(line, at[k * 2]) * cell_w()
-        pilot u2 = x + sh_cells(line, at[k * 2 + 1]) * cell_w()
-        zoom_rect(u1, y + 17, u2 - u1, 1, 0, C_DIM, 255)
-    }
         if tab == 2 {
             term_open()
             give back
@@ -6183,6 +6204,8 @@ task term_start_in(cwd: word) -> void {
     ap[34] = 1
     if not tm_has(ap[73]) { tm_open.push(ap[73]) }
     drop_input_paste(ap[73])
+    tm_at[ap[73]] = cwd
+    tm_was[ap[73]] = cwd
     pilot started = hq_term_start(ap[73], cwd)
 }
 
@@ -6204,8 +6227,6 @@ task term_show(slot: int) -> void {
     ap[47] = ap_hist.length()
     ap[33] = 0
     ap[34] = 1
-    tm_at[ap[73]] = cwd
-    tm_was[ap[73]] = cwd
     sumi_redraw()
 }
 
@@ -6377,27 +6398,6 @@ task term_send(line: word) -> void {
         if line == "" { give back }
     }
     pilot sent = hq_send_to(ap[73], line, term_mark())
-}
-
--- Shows the terminal tab with its input line focused; the shell starts the
--- first time.
-task term_open() -> void {
-    ap[30] = 1
-    if ap[32] != 2 {
-        ap[32] = 2
-        ap[33] = 0
-    }
-    ap[34] = 1
-    ap[12] = 4
-    if tm_open.length() == 0 {
-        ap[73] = 2
-        hq_term_clear(2)
-    }
-    if tm_open.length() > 0 and not tm_has(ap[73]) { ap[73] = tm_open[0] }
-    if not hq_term_live(ap[73]) and hq_term_line_count(ap[73]) == 0 { term_start() }
-    sumi_redraw()
-}
-
     pilot there: word = tm_at[ap[73]]
     pilot next = tk_cd(there, line, home_dir(), hq_windows())
     if next != there {
@@ -6472,6 +6472,27 @@ task term_tab_tick() -> void {
     ap_w[6] = done_line[0]
     ap[11] = now()
     sumi_redraw()
+}
+
+-- Shows the terminal tab with its input line focused; the shell starts the
+-- first time.
+task term_open() -> void {
+    ap[30] = 1
+    if ap[32] != 2 {
+        ap[32] = 2
+        ap[33] = 0
+    }
+    ap[34] = 1
+    ap[12] = 4
+    if tm_open.length() == 0 {
+        ap[73] = 2
+        hq_term_clear(2)
+    }
+    if tm_open.length() > 0 and not tm_has(ap[73]) { ap[73] = tm_open[0] }
+    if not hq_term_live(ap[73]) and hq_term_line_count(ap[73]) == 0 { term_start() }
+    sumi_redraw()
+}
+
 -- Up/Down walk the terminal's history.
 task term_history(step: int) -> void {
     pilot n = ap_hist.length()
@@ -6542,6 +6563,10 @@ task input_key(key: int) -> bool {
         ap[11] = now()
         give back true
     }
+    if slot >= 2 and key == K_TAB and not ctrl() and not alt() {
+        term_tab(slot)
+        give back true
+    }
     -- app shortcuts (save, close tab, sidebar, next tab) still work; the
     -- editor's own (cut, undo, duplicate line, ...) must not edit the file
     -- behind the input line
@@ -6557,16 +6582,12 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
     pilot at = input_at(slot)
     pilot mut bg = C_SIDE
     if focused { bg = C_HOVER }
-    sumi_rect(x0, y - 2, w, OUT_LH + 2, 0, bg, 255)
+    zoom_rect(x0, y - 2, w, OUT_LH + 2, 0, bg, 255)
     pilot mut mark = C_DIM
     if focused { mark = C_ACCENT }
     pilot mut sign = ">"
     if slot >= 2 { sign = term_mark().trim() }
-    sumi_text_snapped(x0 + 4, y + 14, sign, FS, MONO, mark, 255)
-    if slot >= 2 and key == K_TAB and not ctrl() and not alt() {
-        term_tab(slot)
-        give back true
-    }
+    zoom_text(x0 + 4, y + 14, sign, FS, MONO, mark, 255)
     pilot tx = x0 + 16
     -- the other half of a split keeps its typed line in tm_typed
     pilot mut typed: word = ap_w[at]
@@ -6579,14 +6600,14 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
             if focused and not hq_term_live(slot) { hint = "Enter starts a new shell" }
             else if focused { hint = "Enter runs it; Tab finishes names, Up/Down history, Ctrl+C stops the shell, Ctrl+L clears, Esc back to the editor" }
         }
-        sumi_text_snapped(tx, y + 14, hint, 12, 0, C_DIM, 255)
-        if focused { sumi_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
+        zoom_text(tx, y + 14, hint, 12, 0, C_DIM, 255)
+        if focused { zoom_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
         give back
     }
-    sumi_text_snapped(tx, y + 14, typed, FS, MONO, C_TEXT, 255)
+    zoom_text(tx, y + 14, typed, FS, MONO, C_TEXT, 255)
     if focused {
-        pilot cx = tx + sumi_text_width(typed, FS, MONO)
-        sumi_rect(cx + 1, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255)
+        pilot cx = tx + zoom_text_width(typed, FS, MONO)
+        zoom_rect(cx + 1, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255)
     }
 }
 
@@ -7081,12 +7102,64 @@ task load_prefs() -> void {
         fs::result_release(t)
     }
     prefs_parse(text, all_actions())
+    -- settings.txt only wins over a zoom that is saved already
+    if zoom_unsaved[0] == 0 { apply_zoom() }
     pilot n = prefs_error_count()
     if n > 0 {
         pilot mut msg = "settings.txt " + prefs_error(0)
         if n > 1 { msg = msg + " (and " + word_from_int(n - 1) + " more)" }
         status(msg)
     }
+}
+
+-- ── zoom ────────────────────────────────────────────────────────────────
+-- Ctrl+wheel, Ctrl and + or -, and the View menu make the whole window
+-- bigger or smaller (zoom.fk). settings.txt remembers it: zooming only notes
+-- the time, and the file is written once it has been still for a moment.
+
+-- [when the zoom last changed and isn't saved yet (0 = saved)]
+pilot mut zoom_unsaved: List<int> = [0]
+fixed pilot ZOOM_SAVE_MS = 1000
+fixed pilot ZOOM_LOWEST = 50
+
+task apply_zoom() -> void {
+    pilot want = prefs_get("zoom").replace("%", "").trim().to_int()
+    -- not a number, or far too small to read: as if it wasn't set
+    if want < ZOOM_LOWEST { zoom_set(100) } else { zoom_set(want) }
+    sumi_redraw()
+}
+
+task zoom_changed() -> void {
+    zoom_unsaved[0] = now()
+    status("Zoom " + word_from_int(zoom_percent()) + "%")
+    sumi_redraw()
+}
+
+task zoom_window(up: bool) -> void {
+    zoom_step(up)
+    zoom_changed()
+}
+
+-- Writes the zoom to settings.txt a moment after the last step, or right
+-- away when Sortie closes.
+task zoom_save_tick(closing: bool) -> void {
+    if zoom_unsaved[0] == 0 or (not closing and now() - zoom_unsaved[0] < ZOOM_SAVE_MS) { give back }
+    zoom_unsaved[0] = 0
+    pilot path = settings_path()
+    if path == "" { give back }
+    pilot mut text = prefs_template()
+    pilot t = fs::read_ticket(path)
+    pilot found = fs::result_ok(t)
+    if found { text = fs::result_word(t) }
+    pilot missing = fs::result_missing(t)
+    fs::result_release(t)
+    -- there but unreadable: leave it alone
+    if not found and not missing { give back }
+    if missing { make_config_dir() }
+    pilot w = fs::write_checked(path, prefs_with(text, "zoom", word_from_int(zoom_percent())))
+    if not fs::result_ok(w) { status("The zoom wasn't saved: " + fs::result_error(w)) }
+    fs::result_release(w)
+    if not closing { load_prefs() }
 }
 
 -- Reloads the settings when `path` is settings.txt (true then).
@@ -7099,18 +7172,21 @@ task prefs_saved(path: word) -> bool {
     give back true
 }
 
+task make_config_dir() -> void {
+    pilot dir = config_dir()
+    if tree_kind_of(dir) == 2 { give back }
+    pilot up = dir_of(dir)
+    if tree_kind_of(up) != 2 { fs::make_dir(up) }
+    fs::make_dir(dir)
+}
+
 task open_settings() -> void {
     pilot path = settings_path()
     if path == "" {
         status("No settings folder: neither APPDATA, XDG_CONFIG_HOME nor HOME is set.")
         give back
     }
-    pilot dir = config_dir()
-    if tree_kind_of(dir) != 2 {
-        pilot up = dir_of(dir)
-        if tree_kind_of(up) != 2 { fs::make_dir(up) }
-        fs::make_dir(dir)
-    }
+    make_config_dir()
     if tree_kind_of(path) == 0 {
         pilot t = fs::write_checked(path, prefs_template())
         fs::result_release(t)
@@ -7152,6 +7228,8 @@ task key_name(key: int) -> word {
     if key == K_PAGE_UP { give back "pageup" }
     if key == K_PAGE_DOWN { give back "pagedown" }
     if key == K_SLASH { give back "/" }
+    if key == K_PLUS { give back "=" }
+    if key == K_MINUS { give back "-" }
     give back ""
 }
 
@@ -7534,37 +7612,37 @@ task paint_palette() -> void {
         pilot y = ed_y() + 6
         pilot mut fh = 36
         if ap[62] == 1 { fh = 74 }
-        sumi_rect(x - 1, y - 1, w + 2, fh + 2, 6, C_BORDER, 255)
-        sumi_rect(x, y, w, fh, 6, C_SIDE, 255)
+        zoom_rect(x - 1, y - 1, w + 2, fh + 2, 6, C_BORDER, 255)
+        zoom_rect(x, y, w, fh, 6, C_SIDE, 255)
         if ap[62] == 1 {
             pilot ry = y + 38
-            sumi_rect(x + 8, ry, w - 16, 1, 0, C_BORDER, 255)
+            zoom_rect(x + 8, ry, w - 16, 1, 0, C_BORDER, 255)
             pilot mut rshown = ap_w[10]
             pilot mut rcolor = C_TEXT
             if rshown == "" {
                 rshown = "Replace  (Enter: one, Ctrl+Enter: all)"
                 rcolor = C_FAINT
             }
-            sumi_clip(x + 10, ry, w - 20, 36)
-            sumi_text_snapped(x + 12, ry + 23, rshown, FS, MONO, rcolor, 255)
-            if ap[12] == 5 { sumi_rect(x + 12 + sumi_text_width(ap_w[10], FS, MONO), ry + 9, 2, 18, 0, C_ACCENT, 255) }
+            zoom_clip(x + 10, ry, w - 20, 36)
+            zoom_text(x + 12, ry + 23, rshown, FS, MONO, rcolor, 255)
+            if ap[12] == 5 { zoom_rect(x + 12 + zoom_text_width(ap_w[10], FS, MONO), ry + 9, 2, 18, 0, C_ACCENT, 255) }
             sumi_unclip()
         }
         pilot count = find_count()
-        pilot cw2 = sumi_text_width(count, 12, 0)
+        pilot cw2 = zoom_text_width(count, 12, 0)
         pilot mut shown = pl_text()
         pilot mut color = C_TEXT
         if shown == "" {
             shown = "Find"
             color = C_FAINT
         }
-        sumi_clip(x + 10, y, w - cw2 - 30, 36)
-        sumi_text_snapped(x + 12, y + 23, shown, FS, MONO, color, 255)
-        if pl_text() != "" and ap[12] != 5 { sumi_rect(x + 12 + sumi_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
+        zoom_clip(x + 10, y, w - cw2 - 30, 36)
+        zoom_text(x + 12, y + 23, shown, FS, MONO, color, 255)
+        if pl_text() != "" and ap[12] != 5 { zoom_rect(x + 12 + zoom_text_width(pl_text(), FS, MONO), y + 9, 2, 18, 0, C_ACCENT, 255) }
         sumi_unclip()
         pilot mut cc = C_DIM
         if count == "no results" { cc = C_ERR }
-        sumi_text_snapped(x + w - 12 - cw2, y + 23, count, 12, 0, cc, 255)
+        zoom_text(x + w - 12 - cw2, y + 23, count, 12, 0, cc, 255)
         give back
     }
     pilot mut w = 640
@@ -7600,9 +7678,9 @@ task paint_palette() -> void {
     if mode == PL_ASK { hint = "Enter: yes        Esc: cancel" }
     pilot mut h = 44 + rows * PL_ROW_H + 8
     if hint != "" { h = h + PL_ROW_H }
-    sumi_rect(x - 1, y - 1, w + 2, h + 2, 8, C_BORDER, 255)
-    sumi_rect(x, y, w, h, 8, C_SIDE, 255)
-    sumi_rect(x + 8, y + 8, w - 16, 30, 4, C_EDITOR, 255)
+    zoom_rect(x - 1, y - 1, w + 2, h + 2, 8, C_BORDER, 255)
+    zoom_rect(x, y, w, h, 8, C_SIDE, 255)
+    zoom_rect(x + 8, y + 8, w - 16, 30, 4, C_EDITOR, 255)
     pilot mut prompt = "Go to file"
     if mode == PL_LINE { prompt = "Go to line" }
     if mode == PL_FOLDER { prompt = "Open folder" }
@@ -7621,14 +7699,14 @@ task paint_palette() -> void {
         shown = prompt
         color = C_FAINT
     }
-    sumi_clip(x + 8, y + 8, w - 16, 30)
-    sumi_text_snapped(x + 16, y + 28, shown, FS, MONO, color, 255)
-    if mode != PL_ASK { sumi_rect(x + 16 + sumi_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255) }
+    zoom_clip(x + 8, y + 8, w - 16, 30)
+    zoom_text(x + 16, y + 28, shown, FS, MONO, color, 255)
+    if mode != PL_ASK { zoom_rect(x + 16 + zoom_text_width(pl_text(), FS, MONO), y + 13, 2, 20, 0, C_ACCENT, 255) }
     sumi_unclip()
     pilot mut ry = y + 44
     for each r in 0..rows {
         pilot i = first + r
-        if i == ap[36] { sumi_rect(x + 6, ry, w - 12, PL_ROW_H, 4, C_PICK, 255) }
+        if i == ap[36] { zoom_rect(x + 6, ry, w - 12, PL_ROW_H, 4, C_PICK, 255) }
         pilot mut name = ""
         pilot mut where_at = ""
         if mode == PL_FILES {
@@ -7659,11 +7737,11 @@ task paint_palette() -> void {
             name = tree_base(r)
             where_at = r
         }
-        sumi_text_snapped(x + 18, ry + 18, name, 13, 0, C_TEXT, 255)
-        sumi_text_snapped(x + 30 + sumi_text_width(name, 13, 0), ry + 18, where_at, 12, 0, C_DIM, 255)
+        zoom_text(x + 18, ry + 18, name, 13, 0, C_TEXT, 255)
+        zoom_text(x + 30 + zoom_text_width(name, 13, 0), ry + 18, where_at, 12, 0, C_DIM, 255)
         ry += PL_ROW_H
     }
-    if hint != "" { sumi_text_snapped(x + 18, ry + 18, hint, 12, 0, C_DIM, 255) }
+    if hint != "" { zoom_text(x + 18, ry + 18, hint, 12, 0, C_DIM, 255) }
 }
 
 -- A click while the bar is open: picks a row, focuses find, or closes a
@@ -7708,7 +7786,7 @@ task paint_find_boxes(line: word, tx: int, y: int) -> void {
     for each k in 0..hits.length() {
         pilot a = sh_cells(line, hits[k])
         pilot b = sh_cells(line, hits[k] + q.length())
-        sumi_rect(tx + a * cw, y + 1, (b - a) * cw, LH - 2, 2, C_FOUND, 255)
+        zoom_rect(tx + a * cw, y + 1, (b - a) * cw, LH - 2, 2, C_FOUND, 255)
     }
 }
 
@@ -7724,14 +7802,14 @@ task search_toggle(x: int, label: word, on: bool) -> void {
     pilot y = SR_BOX_Y + 3
     pilot h = SR_BOX_H - 6
     if ap[20] >= x and ap[20] < x + SR_TOGGLE_W and ap[21] >= y and ap[21] < y + h {
-        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_HOVER, 255)
+        zoom_rect(x, y, SR_TOGGLE_W, h, 3, C_HOVER, 255)
     }
     pilot mut ink = C_DIM
     if on {
-        sumi_rect(x, y, SR_TOGGLE_W, h, 3, C_ACCENT, 255)
+        zoom_rect(x, y, SR_TOGGLE_W, h, 3, C_ACCENT, 255)
         ink = C_EDITOR
     }
-    sumi_text_snapped(x + (SR_TOGGLE_W - sumi_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
+    zoom_text(x + (SR_TOGGLE_W - zoom_text_width(label, 12, 0)) / 2, y + 15, label, 12, 0, ink, 255)
 }
 
 task search_has_focus() -> bool {
@@ -7916,12 +7994,12 @@ task search_key(key: int) -> bool {
 task search_box(x: int, y: int, w: int, text: word, hint: word, focused: bool, keep_right: int) -> void {
     pilot mut edge = C_BORDER
     if focused { edge = C_ACCENT }
-    sumi_rect(x - 1, y - 1, w + 2, SR_BOX_H + 2, 4, edge, 255)
-    sumi_rect(x, y, w, SR_BOX_H, 4, C_EDITOR, 255)
-    sumi_clip(x + 4, y, w - 8 - keep_right, SR_BOX_H)
-    if text == "" { sumi_text_snapped(x + 8, y + 19, hint, 13, 0, C_FAINT, 255) }
-    else { sumi_text_snapped(x + 8, y + 19, text, 13, 0, C_TEXT, 255) }
-    if focused { sumi_rect(x + 8 + sumi_text_width(text, 13, 0), y + 6, 2, SR_BOX_H - 12, 0, C_ACCENT, 255) }
+    zoom_rect(x - 1, y - 1, w + 2, SR_BOX_H + 2, 4, edge, 255)
+    zoom_rect(x, y, w, SR_BOX_H, 4, C_EDITOR, 255)
+    zoom_clip(x + 4, y, w - 8 - keep_right, SR_BOX_H)
+    if text == "" { zoom_text(x + 8, y + 19, hint, 13, 0, C_FAINT, 255) }
+    else { zoom_text(x + 8, y + 19, text, 13, 0, C_TEXT, 255) }
+    if focused { zoom_rect(x + 8 + zoom_text_width(text, 13, 0), y + 6, 2, SR_BOX_H - 12, 0, C_ACCENT, 255) }
     sumi_unclip()
 }
 
@@ -7929,9 +8007,9 @@ task paint_search() -> void {
     pilot sw = side_w()
     pilot x0 = ACT_W
     pilot h = ap[25] - STATUS_H
-    sumi_text_snapped(x0 + 16, MB_H + 23, "SEARCH", 11, 2, C_DIM, 255)
+    zoom_text(x0 + 16, MB_H + 23, "SEARCH", 11, 2, C_DIM, 255)
     if not folder_open() {
-        sumi_text_snapped(x0 + 16, MB_H + 56, "Open a folder to search its files.", 13, 0, C_DIM, 255)
+        zoom_text(x0 + 16, MB_H + 56, "Open a folder to search its files.", 13, 0, C_DIM, 255)
         give back
     }
     pilot bw = sw - 32
@@ -7962,22 +8040,22 @@ task paint_search() -> void {
         if ap[20] >= case_x and ap[20] < case_x + SR_TOGGLE_W { summary = "Match Case   Alt+C" }
         if ap[20] >= rx_x and ap[20] < rx_x + SR_TOGGLE_W { summary = "Use Regular Expression   Alt+R" }
     }
-    sumi_text_snapped(x0 + 16, SR_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
-    sumi_clip(x0, SR_LIST_Y, sw - 1, h - SR_LIST_Y)
+    zoom_text(x0 + 16, SR_LIST_Y - 10, summary, 12, 0, C_DIM, 255)
+    zoom_clip(x0, SR_LIST_Y, sw - 1, h - SR_LIST_Y)
     pilot mut row = ap[64] / ROW_H
     repeat while row < sr_row_count() {
         pilot y = SR_LIST_Y + row * ROW_H - ap[64]
         if y > h { break }
         pilot r = sr_row(row)
         if ap[20] >= x0 and ap[20] < x0 + sw and ap[21] >= y and ap[21] < y + ROW_H and ap[21] >= SR_LIST_Y {
-            sumi_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
+            zoom_rect(x0, y, sw - 1, ROW_H, 0, C_HOVER, 255)
         }
         if r < 0 {
             pilot first = 0 - r - 1
             pilot p = sr_hit_path(first)
             pilot name = tree_base(p)
-            sumi_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
-            sumi_text_snapped(x0 + 30, y + 16, name, 13, 0, C_TEXT, 255)
+            zoom_rect(x0 + 17, y + ROW_H / 2 - 3, 6, 6, 2, file_color(name), 255)
+            zoom_text(x0 + 30, y + 16, name, 13, 0, C_TEXT, 255)
             -- the folder from the project root, "" for files at the top
             pilot mut rel = p
             pilot root = tree_root()
@@ -7985,11 +8063,11 @@ task paint_search() -> void {
             repeat while rel.starts_with("/") or rel.starts_with("\\") { rel = rel.substring(1, rel.length() - 1) }
             pilot mut where_at = dir_of(rel)
             if where_at == "." { where_at = "" }
-            sumi_text_snapped(x0 + 38 + sumi_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
+            zoom_text(x0 + 38 + zoom_text_width(name, 13, 0), y + 16, where_at, 12, 0, C_DIM, 255)
             pilot count = word_from_int(sr_hits_in(first))
-            pilot cw = sumi_text_width(count, 11, 0) + 10
-            sumi_rect(x0 + sw - 14 - cw, y + 5, cw, 15, 7, C_BORDER, 255)
-            sumi_text_snapped(x0 + sw - 9 - cw, y + 16, count, 11, 0, C_TEXT, 255)
+            pilot cw = zoom_text_width(count, 11, 0) + 10
+            zoom_rect(x0 + sw - 14 - cw, y + 5, cw, 15, 7, C_BORDER, 255)
+            zoom_text(x0 + sw - 9 - cw, y + 16, count, 11, 0, C_TEXT, 255)
         } else {
             pilot line = sr_hit_text(r)
             -- the indent is trimmed, but never into the match itself (a
@@ -8003,10 +8081,10 @@ task paint_search() -> void {
             if col >= 0 and col + qlen <= shown.length() {
                 pilot before = shown.substring(0, col)
                 pilot hit = shown.substring(col, qlen)
-                pilot bx = tx + sumi_text_width(before, 12, 0)
-                sumi_rect(bx - 1, y + 4, sumi_text_width(hit, 12, 0) + 2, ROW_H - 8, 2, C_FOUND, 255)
+                pilot bx = tx + zoom_text_width(before, 12, 0)
+                zoom_rect(bx - 1, y + 4, zoom_text_width(hit, 12, 0) + 2, ROW_H - 8, 2, C_FOUND, 255)
             }
-            sumi_text_snapped(tx, y + 16, shown, 12, 0, 0xBFC3D9, 255)
+            zoom_text(tx, y + 16, shown, 12, 0, 0xBFC3D9, 255)
         }
         row += 1
     }
@@ -8540,6 +8618,8 @@ fixed pilot K_F2 = 51
 
 -- completion rows: the name and what it is
 pilot mut cp_name: List<word> = []
+-- per row: 1 a task with arguments, 0 one without, -1 something else
+pilot mut cp_args: List<int> = []
 pilot mut cp_detail: List<word> = []
 -- [tab id, caret line, caret column] the open list was made for
 pilot mut cp_at: List<int> = [0 - 1, 0, 0]
@@ -8688,6 +8768,7 @@ task kind_word(kind: int) -> word {
 task update_completion() -> void {
     cp_name.clear()
     cp_detail.clear()
+    cp_args.clear()
     ap[38] = 0
     -- completion inserts at one caret: none while there are more
     if sh_caret_count() > 1 { give back }
@@ -8699,11 +8780,11 @@ task update_completion() -> void {
     if iro_place(sh_line(sh_cursor_line()), sh_cursor_col()) != 0 { give back }
     pilot hits = radar_complete(p, CP_ROWS)
     for each i in 0..hits.length() {
--- per row: 1 a task with arguments, 0 one without, -1 something else
-pilot mut cp_args: List<int> = []
         cp_name.push(radar_name(hits[i]))
         pilot k = radar_kind(hits[i])
         pilot sig = radar_sig(hits[i])
+        -- a task or a built-in one
+        if k == 1 or k == 6 { cp_args.push(radar_takes_args(sig)) } else { cp_args.push(0 - 1) }
         pilot head = "task " + radar_name(hits[i])
         if k == 7 or k == 2 or k == 3 or k == 4 { cp_detail.push(kind_word(k)) }
         else if sig.starts_with(head) { cp_detail.push(sig.substring(head.length(), sig.length() - head.length())) }
@@ -8716,6 +8797,7 @@ pilot mut cp_args: List<int> = []
         if cp_name.length() < CP_ROWS and not cp_name.contains(word_here) {
             cp_name.push(word_here)
             cp_detail.push("in this file")
+            cp_args.push(0 - 1)
         }
     }
     if cp_name.length() == 1 {
@@ -8739,6 +8821,18 @@ pilot mut cp_args: List<int> = []
 task close_completion() -> void {
     if ap[38] == 1 { sumi_redraw() }
     ap[38] = 0
+}
+
+-- Whether a task's name completed at from..to of a line is a call that
+-- still lacks its brackets: not in a use line, not the name of a task being
+-- declared, and nothing opens a bracket right after it.
+task completes_a_call(line: word, from: int, to: int) -> bool {
+    pilot t = line.trim()
+    if t.starts_with("use ") or t.starts_with("}") { give back false }
+    pilot before = line.substring(0, from).trim()
+    if before == "task" or before.ends_with(" task") { give back false }
+    if to < line.length() and (line.byte_at(to) == 40 or line.byte_at(to) == 58 or sh_is_word_byte(line.byte_at(to))) { give back false }
+    give back true
 }
 
 task accept_completion() -> void {
@@ -8819,16 +8913,16 @@ task paint_completion() -> void {
     if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
     if x < ed_x() { x = ed_x() }
     if y + h > ed_y() + ed_h() { y = ed_y() + fold_row_of(l) * LH - ap[4] - h - 2 }
-    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
-    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
-    sumi_clip(x, y, w, h)
+    zoom_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    zoom_rect(x, y, w, h, 6, C_SIDE, 255)
+    zoom_clip(x, y, w, h)
     for each i in 0..n {
         pilot ry = y + 4 + i * CP_ROW_H
-        if i == ap[39] { sumi_rect(x + 4, ry, w - 8, CP_ROW_H, 4, C_PICK, 255) }
+        if i == ap[39] { zoom_rect(x + 4, ry, w - 8, CP_ROW_H, 4, C_PICK, 255) }
         pilot name: word = cp_name[i]
-        sumi_text_snapped(x + 12, ry + 15, name, FS, MONO, C_TEXT, 255)
-        pilot nw = sumi_text_width(name, FS, MONO)
-        sumi_text_snapped(x + 24 + nw, ry + 15, cp_detail[i], 12, 0, C_DIM, 255)
+        zoom_text(x + 12, ry + 15, name, FS, MONO, C_TEXT, 255)
+        pilot nw = zoom_text_width(name, FS, MONO)
+        zoom_text(x + 24 + nw, ry + 15, cp_detail[i], 12, 0, C_DIM, 255)
     }
     sumi_unclip()
 }
@@ -8855,7 +8949,6 @@ task name_start(line: word, col: int) -> int {
 }
 
 -- The name (with module::) at a byte of a line, "" if none.
-    cp_args.clear()
 task name_at(line: word, col: int) -> word {
     pilot a = name_start(line, col)
     pilot mut b = col
@@ -8870,8 +8963,6 @@ task goto_definition() -> void {
     pilot name = name_at(sh_line(sh_cursor_line()), sh_cursor_col())
     if name == "" { give back }
     pilot d = radar_find(name, tb_canon[ap[1]])
-        -- a task or a built-in one
-        if k == 1 or k == 6 { cp_args.push(radar_takes_args(sig)) } else { cp_args.push(0 - 1) }
     if d < 0 or radar_path(d) == "" {
         if d >= 0 { status(radar_sig(d) + "  (built into the compiler)") } else { status("No definition found for " + name) }
         give back
@@ -8884,7 +8975,6 @@ task goto_definition() -> void {
     pilot text = sh_line(line)
     pilot mut col = 0
     pilot at = scout_find_from(text, name, 0, false)
-            cp_args.push(0 - 1)
     if at >= 0 { col = at }
     sh_set_cursor(line, col, false)
     center_on(line)
@@ -8910,18 +9000,6 @@ task wrap_text(text: word, width: int, max_lines: int) -> List<word> {
     }
     if cur != "" { out.push(cur) }
     if out.length() > max_lines {
--- Whether a task's name completed at from..to of a line is a call that
--- still lacks its brackets: not in a use line, not the name of a task being
--- declared, and nothing opens a bracket right after it.
-task completes_a_call(line: word, from: int, to: int) -> bool {
-    pilot t = line.trim()
-    if t.starts_with("use ") or t.starts_with("}") { give back false }
-    pilot before = line.substring(0, from).trim()
-    if before == "task" or before.ends_with(" task") { give back false }
-    if to < line.length() and (line.byte_at(to) == 40 or line.byte_at(to) == 58 or sh_is_word_byte(line.byte_at(to))) { give back false }
-    give back true
-}
-
         pilot mut cut: List<word> = []
         for each k in 0..max_lines { cut.push(out[k]) }
         cut[max_lines - 1] = cut[max_lines - 1] + " ..."
@@ -9017,9 +9095,9 @@ task paint_signature() -> void {
     }
     pilot cw = cell_w()
     pilot l = sh_cursor_line()
-    pilot mut w = sumi_text_width(sig, FS, MONO)
+    pilot mut w = zoom_text_width(sig, FS, MONO)
     for each i in 0..rows.length() {
-        pilot rw = sumi_text_width(rows[i], 12, 0)
+        pilot rw = zoom_text_width(rows[i], 12, 0)
         if rw > w { w = rw }
     }
     w = w + 24
@@ -9038,24 +9116,24 @@ task paint_signature() -> void {
     }
     if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
     if x < ed_x() { x = ed_x() }
-    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
-    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
-    sumi_clip(x, y, w, h)
+    zoom_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    zoom_rect(x, y, w, h, 6, C_SIDE, 255)
+    zoom_clip(x, y, w, h)
     pilot ty = y + 18
     if span[0] < 0 {
-        sumi_text_snapped(x + 12, ty, sig, FS, MONO, C_TEXT, 255)
+        zoom_text(x + 12, ty, sig, FS, MONO, C_TEXT, 255)
     } else {
         pilot before = sig.substring(0, span[0])
         pilot mid = sig.substring(span[0], span[1])
         pilot after = sig.substring(span[0] + span[1], sig.length() - span[0] - span[1])
-        pilot bw = sumi_text_width(before, FS, MONO)
-        pilot mw = sumi_text_width(mid, FS, MONO)
-        sumi_text_snapped(x + 12, ty, before, FS, MONO, C_DIM, 255)
-        sumi_rect(x + 12 + bw - 2, ty - 14, mw + 4, 19, 3, C_MATCH, 255)
-        sumi_text_snapped(x + 12 + bw, ty, mid, FS, MONO, C_ACCENT, 255)
-        sumi_text_snapped(x + 12 + bw + mw, ty, after, FS, MONO, C_DIM, 255)
+        pilot bw = zoom_text_width(before, FS, MONO)
+        pilot mw = zoom_text_width(mid, FS, MONO)
+        zoom_text(x + 12, ty, before, FS, MONO, C_DIM, 255)
+        zoom_rect(x + 12 + bw - 2, ty - 14, mw + 4, 19, 3, C_MATCH, 255)
+        zoom_text(x + 12 + bw, ty, mid, FS, MONO, C_ACCENT, 255)
+        zoom_text(x + 12 + bw + mw, ty, after, FS, MONO, C_DIM, 255)
     }
-    for each i in 0..rows.length() { sumi_text_snapped(x + 12, ty + 20 + i * 18, rows[i], 12, 0, C_DIM, 255) }
+    for each i in 0..rows.length() { zoom_text(x + 12, ty + 20 + i * 18, rows[i], 12, 0, C_DIM, 255) }
     sumi_unclip()
     sg[3] = 1
 }
@@ -9091,8 +9169,8 @@ task paint_hover() -> void {
     if rows.length() == 0 { give back }
     pilot mut w = 0
     for each i in 0..rows.length() {
-        pilot mut rw = sumi_text_width(rows[i], 12, 0)
-        if i == 0 and first_mono { rw = sumi_text_width(rows[i], FS, MONO) }
+        pilot mut rw = zoom_text_width(rows[i], 12, 0)
+        if i == 0 and first_mono { rw = zoom_text_width(rows[i], FS, MONO) }
         if rw > w { w = rw }
     }
     w = w + 24
@@ -9102,18 +9180,18 @@ task paint_hover() -> void {
     pilot mut y = ed_y() + (fold_row_of(p[0]) + 1) * LH - ap[4] + 2
     if x + w > ap[24] - 8 { x = ap[24] - 8 - w }
     if y + h > ap[25] - STATUS_H { y = ed_y() + fold_row_of(p[0]) * LH - ap[4] - h - 2 }
-    sumi_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
-    sumi_rect(x, y, w, h, 6, C_SIDE, 255)
-    sumi_clip(x, y, w, h)
+    zoom_rect(x - 1, y - 1, w + 2, h + 2, 6, C_BORDER, 255)
+    zoom_rect(x, y, w, h, 6, C_SIDE, 255)
+    zoom_clip(x, y, w, h)
     for each i in 0..rows.length() {
         pilot ry = y + 20 + i * 20
         pilot row: word = rows[i]
         if i == 0 and first_mono {
-            sumi_text_snapped(x + 12, ry, row, FS, MONO, C_TEXT, 255)
+            zoom_text(x + 12, ry, row, FS, MONO, C_TEXT, 255)
         } else if row == pm {
-            sumi_text_snapped(x + 12, ry, row, 12, 0, C_ERR, 255)
+            zoom_text(x + 12, ry, row, 12, 0, C_ERR, 255)
         } else {
-            sumi_text_snapped(x + 12, ry, row, 12, 0, C_DIM, 255)
+            zoom_text(x + 12, ry, row, 12, 0, C_DIM, 255)
         }
     }
     sumi_unclip()
@@ -9203,7 +9281,7 @@ task menu_items(m: int) -> List<word> {
         give back ["undo|Undo|Ctrl+Z", "redo|Redo|Ctrl+Y", "-", "cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "find|Find|Ctrl+F", "replace|Replace|Ctrl+H", "find_next|Find Next|F3", "-", "select_all|Select All|Ctrl+A", "dup_line|Duplicate Line|Ctrl+D", "-", "caret_above|Add Cursor Above|Ctrl+Alt+Up", "caret_below|Add Cursor Below|Ctrl+Alt+Down", "next_match|Add Next Occurrence|Alt+J", "all_matches|Select All Occurrences|Ctrl+Shift+L", "-", "toggle_comment|Toggle Line Comment|Ctrl+/", "move_up|Move Line Up|Alt+Up", "move_down|Move Line Down|Alt+Down", "copy_down|Copy Line Down|Shift+Alt+Down", "delete_line|Delete Line|Ctrl+Shift+K"]
     }
     if m == 3 {
-        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "md_preview|Markdown Preview to the Side|Ctrl+K V", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
+        give back ["explorer|Explorer|Ctrl+B", "scm|Source Control|Ctrl+Shift+G", "testing|Testing|", "hangar|Hangar Packages|", "problems|Problems|Ctrl+Shift+M", "output|Output Panel|Ctrl+J", "terminal|Terminal|Ctrl+Shift+J", "-", "zoom_in|Zoom In|Ctrl++", "zoom_out|Zoom Out|Ctrl+-", "zoom_reset|Actual Size (now " + word_from_int(zoom_percent()) + "%)|", "-", "md_preview|Markdown Preview to the Side|Ctrl+K V", "-", "fold|Fold / Unfold|Ctrl+K Ctrl+L", "fold_all|Fold All|Ctrl+K Ctrl+0", "unfold_all|Unfold All|Ctrl+K Ctrl+J"]
     }
     if m == 4 {
         give back ["goto_file|Go to File...|Ctrl+P", "goto_line|Go to Line...|Ctrl+G", "goto_symbol|Go to Symbol in Editor...|Ctrl+Shift+O", "goto_wsymbol|Go to Symbol in Folder...|Ctrl+T", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "signature_help|Show Signature|Ctrl+Shift+Space", "next_problem|Next Problem|F8", "prev_problem|Previous Problem|Shift+F8", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "peek_change|Show Change|", "-", "next_tab|Next Editor|Ctrl+Tab", "prev_tab|Previous Editor|Ctrl+Shift+Tab"]
@@ -9266,7 +9344,7 @@ task menu_width(items: List<word>) -> int {
     for each i in 0..items.length() {
         pilot it: word = items[i]
         if it == "-" { continue }
-        pilot need = sumi_text_width(menu_part(it, 1), 13, 0) + sumi_text_width(menu_part(it, 2), 12, 0) + 64
+        pilot need = zoom_text_width(menu_part(it, 1), 13, 0) + zoom_text_width(menu_part(it, 2), 12, 0) + 64
         if need > w { w = need }
     }
     give back w
@@ -9374,8 +9452,8 @@ task menu_close() -> void {
 
 task paint_menubar() -> void {
     pilot w = ap[24]
-    sumi_rect(0, 0, w, MB_H, 0, C_ACT, 255)
-    sumi_rect(0, MB_H - 1, w, 1, 0, C_BORDER, 255)
+    zoom_rect(0, 0, w, MB_H, 0, C_ACT, 255)
+    zoom_rect(0, MB_H - 1, w, 1, 0, C_BORDER, 255)
     -- the Sortie mark, small, where a title bar keeps its icon
     ln(24, 7, 32, 15, 22, C_ACCENT)
     ln(32, 15, 24, 23, 22, C_ACCENT)
@@ -9385,13 +9463,13 @@ task paint_menubar() -> void {
     pilot mut x = ACT_W + 4
     for each m in 1..MENU_COUNT + 1 {
         pilot t = menu_title(m)
-        pilot tw = sumi_text_width(t, 13, 0) + 20
+        pilot tw = zoom_text_width(t, 13, 0) + 20
         pilot hover = ap[20] >= x and ap[20] < x + tw and ap[21] < MB_H
-        if ap[49] == m { sumi_rect(x, 4, tw, MB_H - 8, 4, C_PICK, 255) }
-        else if hover { sumi_rect(x, 4, tw, MB_H - 8, 4, C_HOVER, 255) }
+        if ap[49] == m { zoom_rect(x, 4, tw, MB_H - 8, 4, C_PICK, 255) }
+        else if hover { zoom_rect(x, 4, tw, MB_H - 8, 4, C_HOVER, 255) }
         pilot mut tc = C_DIM
         if ap[49] == m or hover { tc = C_TEXT }
-        sumi_text_snapped(x + 10, 20, t, 13, 0, tc, 255)
+        zoom_text(x + 10, 20, t, 13, 0, tc, 255)
         mb_x.push(x)
         mb_x.push(x + tw)
         x += tw
@@ -9400,9 +9478,9 @@ task paint_menubar() -> void {
     pilot mut title = "Sortie"
     if ap[1] >= 0 { title = tb_name[ap[1]] + "  -  " + title }
     if folder_open() { title = tree_root_name() + "  -  " + title }
-    pilot ttw = sumi_text_width(title, 12, 0)
+    pilot ttw = zoom_text_width(title, 12, 0)
     pilot tx = (w - ttw) / 2
-    if tx > x + 20 { sumi_text_snapped(tx, 20, title, 12, 0, C_DIM, 255) }
+    if tx > x + 20 { zoom_text(tx, 20, title, 12, 0, C_DIM, 255) }
 }
 
 task paint_menu() -> void {
@@ -9412,28 +9490,28 @@ task paint_menu() -> void {
     pilot x = b[0]
     pilot y = b[1]
     pilot w = b[2]
-    sumi_rect(x - 1, y - 1, w + 2, b[3] + 2, 6, C_BORDER, 255)
-    sumi_rect(x, y, w, b[3], 6, C_SIDE, 255)
+    zoom_rect(x - 1, y - 1, w + 2, b[3] + 2, 6, C_BORDER, 255)
+    zoom_rect(x, y, w, b[3], 6, C_SIDE, 255)
     pilot hover = menu_row_at(ap[20], ap[21])
     pilot mut ry = y + 4 - ap[48]
-    sumi_clip(x, y + 2, w, b[3] - 4)
+    zoom_clip(x, y + 2, w, b[3] - 4)
     for each i in 0..items.length() {
         pilot it: word = items[i]
         if it == "-" {
-            sumi_rect(x + 10, ry + 4, w - 20, 1, 0, C_BORDER, 255)
+            zoom_rect(x + 10, ry + 4, w - 20, 1, 0, C_BORDER, 255)
             ry += MI_SEP
             continue
         }
         pilot on = menu_enabled(menu_part(it, 0))
-        if on and (i == hover or i == ap[50]) { sumi_rect(x + 4, ry, w - 8, MI_H, 4, C_PICK, 255) }
+        if on and (i == hover or i == ap[50]) { zoom_rect(x + 4, ry, w - 8, MI_H, 4, C_PICK, 255) }
         pilot mut lc = C_TEXT
         if not on { lc = C_FAINT }
-        sumi_text_snapped(x + 14, ry + 18, menu_part(it, 1), 13, 0, lc, 255)
+        zoom_text(x + 14, ry + 18, menu_part(it, 1), 13, 0, lc, 255)
         pilot keys = menu_part(it, 2)
         if keys != "" {
             pilot mut kc = C_DIM
             if not on { kc = C_FAINT }
-            sumi_text_snapped(x + w - 14 - sumi_text_width(keys, 12, 0), ry + 18, keys, 12, 0, kc, 255)
+            zoom_text(x + w - 14 - zoom_text_width(keys, 12, 0), ry + 18, keys, 12, 0, kc, 255)
         }
         ry += MI_H
     }
@@ -9445,7 +9523,7 @@ task paint_menu() -> void {
         pilot mut th = b[3] * b[3] / full
         if th < 16 { th = 16 }
         pilot ty = y + (b[3] - th) * ap[48] / most
-        sumi_rect(x + w - 5, ty + 2, 3, th - 4, 1, C_BORDER, 255)
+        zoom_rect(x + w - 5, ty + 2, 3, th - 4, 1, C_BORDER, 255)
     }
 }
 
@@ -9588,12 +9666,12 @@ task button(x: int, y: int, w: int, h: int, label: word, act: word, accent: bool
     if accent {
         pilot mut bg = C_ACCENT
         if hover { bg = 0xFF85D5 }
-        sumi_rect(x, y, w, h, 4, bg, 255)
-        sumi_text_snapped(x + (w - sumi_text_width(label, 13, 1)) / 2, y + h / 2 + 5, label, 13, 1, C_ACT, 255)
+        zoom_rect(x, y, w, h, 4, bg, 255)
+        zoom_text(x + (w - zoom_text_width(label, 13, 1)) / 2, y + h / 2 + 5, label, 13, 1, C_ACT, 255)
     } else {
         pilot mut tc = 0x82AAFF
         if hover { tc = 0xB4CCFF }
-        sumi_text_snapped(x, y + h / 2 + 5, label, 13, 0, tc, 255)
+        zoom_text(x, y + h / 2 + 5, label, 13, 0, tc, 255)
     }
     bt_box.push(x)
     bt_box.push(y)
@@ -9620,19 +9698,19 @@ task paint_start(x0: int, y0: int, w: int, h: int) -> void {
     pilot mut x = x0 + 80
     if w < 560 { x = x0 + 24 }
     pilot mut y = y0 + 70
-    sumi_text_snapped(x, y, "Sortie", 34, 1, C_TEXT, 255)
-    sumi_text_snapped(x, y + 30, "FREAK IDE  -  " + sortie_version() + " developer preview", 14, 0, C_DIM, 255)
+    zoom_text(x, y, "Sortie", 34, 1, C_TEXT, 255)
+    zoom_text(x, y + 30, "FREAK IDE  -  " + sortie_version() + " developer preview", 14, 0, C_DIM, 255)
     y += 80
-    sumi_text_snapped(x, y, "Start", 16, 1, C_TEXT, 255)
+    zoom_text(x, y, "Start", 16, 1, C_TEXT, 255)
     y += 12
     button(x, y, 240, 26, "New File...", "new_text", false)
     button(x, y + 28, 240, 26, "Open File...", "open_file", false)
     button(x, y + 56, 240, 26, "Open Folder...", "open_folder", false)
     y += 120
-    sumi_text_snapped(x, y, "Recent", 16, 1, C_TEXT, 255)
+    zoom_text(x, y, "Recent", 16, 1, C_TEXT, 255)
     y += 12
     if recent.length() == 0 {
-        sumi_text_snapped(x, y + 18, "Folders you open show up here.", 13, 0, C_DIM, 255)
+        zoom_text(x, y + 18, "Folders you open show up here.", 13, 0, C_DIM, 255)
         give back
     }
     pilot mut shown = recent.length()
@@ -9640,8 +9718,8 @@ task paint_start(x0: int, y0: int, w: int, h: int) -> void {
     for each i in 0..shown {
         pilot r: word = recent[i]
         pilot name = tree_base(r)
-        button(x, y, sumi_text_width(name, 13, 0) + 4, 26, name, "recent:" + word_from_int(i), false)
-        sumi_text_snapped(x + sumi_text_width(name, 13, 0) + 18, y + 18, r, 12, 0, C_DIM, 255)
+        button(x, y, zoom_text_width(name, 13, 0) + 4, 26, name, "recent:" + word_from_int(i), false)
+        zoom_text(x + zoom_text_width(name, 13, 0) + 18, y + 18, r, 12, 0, C_DIM, 255)
         y += 28
     }
 }
@@ -10035,6 +10113,11 @@ task do_action(act: word) -> void {
     }
     else if act == "open_file" { ask_open_file() }
     else if act == "settings" { open_settings() }
+    else if act == "zoom_in" or act == "zoom_out" { zoom_window(act == "zoom_in") }
+    else if act == "zoom_reset" {
+        zoom_set(100)
+        zoom_changed()
+    }
     else if act == "open_folder" { ask_open_folder() }
     else if act == "open_recent" { pl_open(PL_FOLDER) }
     else if act == "save" { save_active() }
@@ -10715,8 +10798,8 @@ task sortie_frame(p: Cockpit) -> bool {
     }
     pilot t0 = time::monotonic_ns()
     pilot window = sumi_window()
-    ap[24] = ui::get_width(window)
-    ap[25] = ui::get_height(window)
+    ap[24] = zoom_units_up(ui::get_width(window))
+    ap[25] = zoom_units_up(ui::get_height(window))
     ap[0] = ap[0] + 1
     pilot moved = hq_poll()
     git_follow_folder()
@@ -10748,6 +10831,8 @@ task sortie_frame(p: Cockpit) -> bool {
     handle_events()
     watch_session()
     auto_save_tick()
+    zoom_save_tick(false)
+    term_tab_tick()
     live_tick()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
@@ -10805,6 +10890,7 @@ task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
 -- Closing the window stops any running job, so no child outlives Sortie
 -- unwatched.
 task sortie_end() -> void {
+    zoom_save_tick(true)
     hq_stop(0)
     hq_stop(1)
     for each s in 2..6 { hq_term_stop(s) }
@@ -10831,8 +10917,6 @@ task sortie_begin(target: word) -> void {
     if ap[14] < 1 { ap[14] = 8 }
     -- no folder (Sortie started on its own): the start page
     if root != "" {
-    zoom_save_tick(false)
-    term_tab_tick()
         open_tree(root)
         remember_folder(canon(root))
         scout_index(root)
