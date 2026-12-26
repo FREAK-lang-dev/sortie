@@ -9,7 +9,7 @@ use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_
 use self::iro::{iro_tokens, iro_brackets, iro_place}
 use self::hq::{hq_push_line, hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_urls, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
-use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_known, radar_starts, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
+use self::radar::{radar_takes_args, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_known, radar_starts, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_browse, deck_opens, deck_next_open, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
@@ -8618,6 +8618,8 @@ task update_completion() -> void {
     if iro_place(sh_line(sh_cursor_line()), sh_cursor_col()) != 0 { give back }
     pilot hits = radar_complete(p, CP_ROWS)
     for each i in 0..hits.length() {
+-- per row: 1 a task with arguments, 0 one without, -1 something else
+pilot mut cp_args: List<int> = []
         cp_name.push(radar_name(hits[i]))
         pilot k = radar_kind(hits[i])
         pilot sig = radar_sig(hits[i])
@@ -8665,7 +8667,13 @@ task accept_completion() -> void {
     pilot c = sh_cursor_col()
     sh_set_cursor(l, c - p.length(), false)
     sh_set_cursor(l, c, true)
-    sh_insert_text(cp_name[ap[39]])
+    pilot mut text: word = cp_name[ap[39]]
+    pilot args = cp_args[ap[39]]
+    pilot call = args >= 0 and completes_a_call(sh_line(l), c - p.length(), c)
+    if call { text = text + "()" }
+    sh_insert_text(text)
+    -- between the brackets when there is something to type there
+    if call and args == 1 { sh_set_cursor(sh_cursor_line(), sh_cursor_col() - 1, false) }
     sh_break_group()
     close_completion()
     touched()
@@ -8766,6 +8774,7 @@ task name_start(line: word, col: int) -> int {
 }
 
 -- The name (with module::) at a byte of a line, "" if none.
+    cp_args.clear()
 task name_at(line: word, col: int) -> word {
     pilot a = name_start(line, col)
     pilot mut b = col
@@ -8780,6 +8789,8 @@ task goto_definition() -> void {
     pilot name = name_at(sh_line(sh_cursor_line()), sh_cursor_col())
     if name == "" { give back }
     pilot d = radar_find(name, tb_canon[ap[1]])
+        -- a task or a built-in one
+        if k == 1 or k == 6 { cp_args.push(radar_takes_args(sig)) } else { cp_args.push(0 - 1) }
     if d < 0 or radar_path(d) == "" {
         if d >= 0 { status(radar_sig(d) + "  (built into the compiler)") } else { status("No definition found for " + name) }
         give back
@@ -8792,6 +8803,7 @@ task goto_definition() -> void {
     pilot text = sh_line(line)
     pilot mut col = 0
     pilot at = scout_find_from(text, name, 0, false)
+            cp_args.push(0 - 1)
     if at >= 0 { col = at }
     sh_set_cursor(line, col, false)
     center_on(line)
@@ -8817,6 +8829,18 @@ task wrap_text(text: word, width: int, max_lines: int) -> List<word> {
     }
     if cur != "" { out.push(cur) }
     if out.length() > max_lines {
+-- Whether a task's name completed at from..to of a line is a call that
+-- still lacks its brackets: not in a use line, not the name of a task being
+-- declared, and nothing opens a bracket right after it.
+task completes_a_call(line: word, from: int, to: int) -> bool {
+    pilot t = line.trim()
+    if t.starts_with("use ") or t.starts_with("}") { give back false }
+    pilot before = line.substring(0, from).trim()
+    if before == "task" or before.ends_with(" task") { give back false }
+    if to < line.length() and (line.byte_at(to) == 40 or line.byte_at(to) == 58 or sh_is_word_byte(line.byte_at(to))) { give back false }
+    give back true
+}
+
         pilot mut cut: List<word> = []
         for each k in 0..max_lines { cut.push(out[k]) }
         cut[max_lines - 1] = cut[max_lines - 1] + " ..."
