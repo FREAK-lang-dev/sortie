@@ -7,11 +7,11 @@ use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, s
 use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_glyph_advance, sumi_clip, sumi_unclip, sumi_scroll_layer, sumi_plan_rows}
 use self::shiranui::{sh_fills, sh_load, sh_fill, sh_adopt, sh_text, sh_line, sh_line_count, sh_cursor_line, sh_cursor_col, sh_has_selection, sh_selection, sh_selected_text, sh_set_cursor, sh_select_all, sh_select_word, sh_move, sh_insert_text, sh_type, sh_pairs, sh_newline, sh_backspace, sh_delete_forward, sh_indent, sh_duplicate_line, sh_undo, sh_redo, sh_forget, sh_break_group, sh_dirty, sh_changes, sh_mark_saved, sh_cells, sh_col_at, sh_leading_ws, sh_raw_delete, sh_raw_insert, sh_move_lines, sh_copy_lines, sh_delete_lines, sh_open_line, sh_comment_lines, sh_caret_count, sh_caret, sh_single, sh_add_caret, sh_push_caret, sh_merge_carets, sh_all_selected_text, sh_cut_selections, sh_is_word_byte, sh_put_caret}
 use self::iro::{iro_tokens, iro_brackets, iro_place}
-use self::hq::{hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_cwd_of, hq_absolute, hq_under}
+use self::hq::{hq_push_line, hq_take_tests, hq_find, hq_find_freak, hq_slashes, hq_start, hq_start_env, hq_start_shell, hq_merge_problems, hq_stop, hq_poll, hq_busy, hq_kind_of, hq_label_of, hq_exit_of, hq_status_of, hq_elapsed, hq_line_count, hq_line, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_is_file, hq_windows, hq_take_requeue, hq_take_cut_live, hq_input_open, hq_send, hq_end_input, hq_input_open_at, hq_send_to, hq_end_input_at, hq_term_start, hq_term_stop, hq_term_live, hq_term_line_count, hq_term_line, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_check, hq_check_mirrored, hq_link, hq_urls, hq_cwd_of, hq_absolute, hq_under}
 use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_rel, scout_root, scout_best, scout_score, scout_find_from, scout_find_all, scout_ignore_problem}
 use self::radar::{radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_known, radar_starts, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
-use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_browse, deck_opens, deck_next_open, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::disk::{disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
 use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
@@ -641,6 +641,25 @@ task sortie_clip_paste_wanted() -> bool { give back ap[28] == 1 }
 
 -- Ctrl+V: pastes now, or asks the host and remembers where the text goes
 -- (the editor tab, or this opening of the command bar), since a system
+-- ── opening things in other programs ─────────────────────────────────────
+
+-- The host opens files and web pages itself from now on (Windows, where a
+-- helper program's own children are closed together with it).
+task sortie_opens_host(on: bool) -> void { deck_opens(on) }
+
+-- The next thing for the host to open: [program or address, arguments], or
+-- [] when there is nothing. sortie_open_failed reports back.
+task sortie_open_next() -> List<word> { give back deck_next_open() }
+
+-- Windows' reason for not opening something, as ShellExecute gives it.
+task sortie_open_failed(what: word, code: int) -> void {
+    pilot mut why = "error " + word_from_int(code)
+    if code == 2 or code == 3 { why = "it wasn't found" }
+    if code == 5 { why = "Windows refused" }
+    if code == 31 { why = "no program is set up for it" }
+    status("Couldn't open " + what + ": " + why + ".")
+}
+
 -- clipboard answer can arrive frames later. Another Ctrl+V while it waits
 -- pastes once more in the same place, or, somewhere else, drops the
 -- waiting answer and asks again for the new place.
@@ -5963,7 +5982,19 @@ task next_problem(forward: bool) -> void {
 -- A click on "path:line" in the output or terminal panel opens it. Relative
 -- paths are tried from the folder the job started in, then the project.
 -- True when the line had a location (found or not).
-task open_link(line: word, slot: int) -> bool {
+task open_link(line: word, slot: int, x: int) -> bool {
+    -- a web address opens in the browser on Ctrl+click
+    pilot u = link_url_at(line, x)
+    if u.length() > 0 {
+        if not ctrl() {
+            status("Ctrl+click opens the link in your browser.")
+            give back false
+        }
+        pilot url = line.substring(u[0], u[1] - u[0])
+        pilot why = deck_browse(url)
+        if why != "" { status(why) } else { status("Opening " + url) }
+        give back true
+    }
     pilot l = hq_link(line)
     if l.length() == 0 { give back false }
     pilot p = line.substring(l[0], l[1] - l[0])
@@ -5985,7 +6016,22 @@ task open_link(line: word, slot: int) -> bool {
     give back true
 }
 
--- Underlines the location a click on this output line would open.
+-- The web address of an output line under x: [start, end],
+-- or []. x counts from the line's left edge.
+task link_url_at(line: word, x: int) -> List<int> {
+    pilot mut none: List<int> = []
+    pilot at = hq_urls(line)
+    pilot cw = cell_w()
+    for each k in 0..at.length() / 2 {
+        pilot a = sh_cells(line, at[k * 2]) * cw
+        pilot b = sh_cells(line, at[k * 2 + 1]) * cw
+        if x >= a and x < b { give back [at[k * 2], at[k * 2 + 1]] }
+    }
+    give back none
+}
+
+-- Underlines the location a click on this output line would open, and its
+-- web addresses (Ctrl+click).
 task paint_link(line: word, x: int, y: int) -> void {
     pilot l = hq_link(line)
     if l.length() == 0 { give back }
@@ -6009,6 +6055,12 @@ task press_panel(x: int, y: int) -> void {
         if x < ed_x() + 52 + w1 + w2 { tab = 1 }
         if x < ed_x() + 28 + w1 { tab = 0 }
         if tab == 2 and ap[32] == 2 and press_term_tabs(x) { give back }
+    pilot at = hq_urls(line)
+    for each k in 0..at.length() / 2 {
+        pilot u1 = x + sh_cells(line, at[k * 2]) * cell_w()
+        pilot u2 = x + sh_cells(line, at[k * 2 + 1]) * cell_w()
+        zoom_rect(u1, y + 17, u2 - u1, 1, 0, C_DIM, 255)
+    }
         if tab == 2 {
             term_open()
             give back
@@ -6034,8 +6086,11 @@ task press_panel(x: int, y: int) -> void {
     }
     if ap[32] != 1 and y >= by and y < by + panel_rows() * OUT_LH {
         pilot row = (y - by) / OUT_LH + ap[33]
-        if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0) { give back }
-        if ap[32] == 2 and row < hq_term_line_count(ap[73]) and open_link(hq_term_line(ap[73], row), ap[73]) { give back }
+        -- x inside the line's text: the right half of a split starts later
+        pilot mut lx = x - ed_x() - 16
+        if ap[32] == 2 and term_partner() >= 0 and ap[73] == tm_pair[1] { lx = lx - (ap[24] - ed_x()) / 2 }
+        if ap[32] == 0 and row < hq_line_count() and open_link(hq_line(row), 0, lx) { give back }
+        if ap[32] == 2 and row < hq_term_line_count(ap[73]) and open_link(hq_term_line(ap[73], row), ap[73], lx) { give back }
     }
     if ap[32] == 1 {
         pilot row = (y - y0 - PANEL_HEAD - 4) / PROB_H + ap[33]
@@ -10091,7 +10146,8 @@ task do_action(act: word) -> void {
             -- a folder opens beside its siblings with it picked
             is_dir = false
         }
-        if not deck_reveal(canon(p), is_dir) { status("Couldn't find a file manager to open.") }
+        pilot why = deck_reveal(canon(p), is_dir)
+        if why != "" { status(why) }
     }
     else if act == "open_term" {
         -- a new terminal in that folder, like VS Code's Open in Terminal

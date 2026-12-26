@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::deck::{deck_bad_name, deck_path, deck_parent, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::deck::{deck_bad_name, deck_path, deck_parent, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside, deck_explorer_args, deck_web_address, deck_browse}
 use self::tree::{tree_kind_of}
 
 -- names the New File / Rename box accepts or refuses
@@ -71,7 +71,20 @@ task t2() -> void {
     test_assert_int("the test folder is gone", 0, tree_kind_of(root))
 }
 
+-- what File Explorer is started with, and what may go to the browser
+task t20() -> void {
+    test_assert_word("a file is picked", "/select,\"C:\\my app\\a.fk\"", deck_explorer_args("C:/my app/a.fk", false))
+    test_assert_word("a folder opens", "\"C:\\app\"", deck_explorer_args("C:\\app", true))
+    test_assert_word("a drive's backslash doesn't take the quote", "\"C:\\.\"", deck_explorer_args("C:\\", true))
+    test_assert("https", deck_web_address("https://freaklang.dev/a?b=1"))
+    test_assert("a file isn't a web address", not deck_web_address("file:///C:/x.exe"))
+    test_assert("nor a program", not deck_web_address("calc.exe"))
+    test_assert("no spaces or quotes", not deck_web_address("https://a.dev/\" x"))
+    test_assert("refused with a reason", deck_browse("javascript:alert(1)") != "")
+}
+
 task main() {
     t1()
     t2()
+    t20()
 }

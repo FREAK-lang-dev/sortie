@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_find_hangar, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link}
+use self::hq::{hq_script_text, hq_script_dir_ok, hq_plain, hq_set_problems, hq_merge_problems, hq_note_check_failed, hq_problem_count, hq_problem_path, hq_problem_line, hq_problem_msg, hq_problem_sev, hq_find, hq_runnable, hq_find_hangar, hq_windows, hq_take_text, hq_line_count, hq_line, hq_use_freak, hq_start, hq_start_env, hq_start_shell, hq_label_of, hq_kind_of, hq_take_tests, hq_poll, hq_busy, hq_status_of, hq_exit_of, hq_send, hq_end_input, hq_input_open, hq_term_start, hq_term_live, hq_term_line_count, hq_term_line, hq_send_to, hq_end_input_at, hq_input_open_at, hq_term_stop, hq_term_clear, hq_forget_problems, hq_forget_gone, hq_slashes, hq_link, hq_urls}
 
 -- colour codes and carriage returns go
 task t1() -> void {
@@ -441,6 +441,24 @@ task t18() -> void {
     pilot gone = process::exec("rm -r " + dir)
 }
 
+task url_in(line: word) -> word {
+    pilot at = hq_urls(line)
+    if at.length() == 0 { give back "" }
+    give back line.substring(at[0], at[1] - at[0])
+}
+
+-- web addresses in output, without what surrounds them
+task t19() -> void {
+    test_assert_word("plain", "http://localhost:8080/", url_in("listening on http://localhost:8080/"))
+    test_assert_word("the full stop isn't part", "https://freaklang.dev/docs", url_in("See https://freaklang.dev/docs."))
+    test_assert_word("in brackets", "https://a.dev/x", url_in("(https://a.dev/x)"))
+    test_assert_word("its own brackets stay", "https://a.dev/x_(y)", url_in("see https://a.dev/x_(y), then"))
+    test_assert_word("in quotes", "https://a.dev/?q=1&r=2", url_in("\"https://a.dev/?q=1&r=2\""))
+    test_assert_word("only web addresses", "", url_in("file:///etc/passwd ftp://a.dev"))
+    test_assert_word("nothing after the slashes", "", url_in("https:// or http://"))
+    test_assert_int("two on a line", 4, hq_urls("http://a.dev http://b.dev").length())
+}
+
 task main() {
     t14()
     t13()
@@ -461,4 +479,5 @@ task main() {
     t16()
     t17()
     t18()
+    t19()
 }

@@ -1343,6 +1343,50 @@ task hq_link(line: word) -> List<int> {
     give back out
 }
 
+-- The web addresses in an output line: start and end of each (byte
+-- offsets, end exclusive). A bracket or quote around one, and punctuation
+-- after it, aren't part of it.
+task hq_urls(line: word) -> List<int> {
+    pilot mut out: List<int> = []
+    if not line.contains("://") { give back out }
+    pilot n = line.length()
+    pilot mut a = 0
+    repeat while a < n {
+        pilot https = a + 8 < n and line.substring(a, 8) == "https://"
+        pilot http = a + 7 < n and line.substring(a, 7) == "http://"
+        if not https and not http {
+            a += 1
+        } else {
+            pilot mut b = a
+            pilot mut open = 0
+            pilot mut going = true
+            repeat while going and b < n {
+                pilot c = line.byte_at(b)
+                if c <= 32 or c == 34 or c == 39 or c == 60 or c == 62 or c == 96 or c == 127 { going = false }
+                else if c == 41 and open == 0 { going = false }
+                else {
+                    if c == 40 { open += 1 }
+                    if c == 41 { open -= 1 }
+                    b += 1
+                }
+            }
+            repeat while b > a and hq_url_tail(line.byte_at(b - 1)) { b -= 1 }
+            if b > a + 8 or (http and b > a + 7) {
+                out.push(a)
+                out.push(b)
+            }
+            if b <= a { b = a + 1 }
+            a = b
+        }
+    }
+    give back out
+}
+
+-- , . : ; ! ? ] } end the sentence, not the address
+task hq_url_tail(b: int) -> bool {
+    give back b == 44 or b == 46 or b == 58 or b == 59 or b == 33 or b == 63 or b == 93 or b == 125
+}
+
 -- The folder a slot's job (or the terminal's shell) started in.
 task hq_cwd_of(slot: int) -> word { give back hq_cwd[slot] }
 

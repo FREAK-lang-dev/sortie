@@ -2,7 +2,8 @@
 -- starts on the start page.
 --
 -- This host also connects Sortie to the system clipboard: Sortie hands
--- over what it copies, and asks for text on Ctrl+V. Hangar package modules
+-- over what it copies, and asks for text on Ctrl+V. On Windows it also opens
+-- File Explorer and web pages for Sortie (shell32). Hangar package modules
 -- can't declare extern blocks yet, so the platform calls live here:
 --   Windows  user32 + kernel32 (Win32 clipboard, UTF-16)
 --   Linux    libfreakui_x11.so, Sortie's X11 window, which answers other
@@ -10,7 +11,7 @@
 -- load= resolves each call on first use, so a platform never touches the
 -- other's libraries. The headless test build keeps Sortie's own clipboard.
 use std::ffi
-use sortie::{sortie_is_worker, sortie_worker, sortie_use_worker, sortie_begin, sortie_step, sortie_end, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
+use sortie::{sortie_is_worker, sortie_worker, sortie_use_worker, sortie_begin, sortie_step, sortie_end, sortie_opens_host, sortie_open_next, sortie_open_failed, sortie_clip_host, sortie_clip_outbox, sortie_clip_paste_wanted, sortie_clip_paste}
 
 extern [C, load="user32"] {
     task OpenClipboard(owner: *mut c_void) -> c_int
@@ -27,6 +28,10 @@ extern [C, load="kernel32"] {
     task GlobalFree(mem: *mut c_void) -> *mut c_void
 }
 
+extern [C, load="shell32"] {
+    task ShellExecuteW(owner: *mut c_void, verb: *const c_void, file: *const c_void, args: *const c_void, dir: *const c_void, show: c_int) -> isize
+}
+
 extern [C, load="freakui_x11"] {
     task freak_x11_clip_set(text: *const c_char) -> isize
     task freak_x11_clip_request() -> isize
@@ -38,6 +43,10 @@ extern [C, load="freakui_x11"] {
 -- (the clipboard requires movable memory).
 fixed pilot CF_UNICODETEXT = 13
 fixed pilot GMEM_MOVEABLE = 2
+
+-- ShellExecuteW: show the window as usual; an answer over 32 means it opened.
+fixed pilot SW_SHOWNORMAL = 1
+fixed pilot SHELL_OPENED = 32
 
 task on_windows() -> bool { give back process::env("OS") == "Windows_NT" }
 
@@ -107,6 +116,27 @@ task clipboard_write(text: word) -> void {
     pilot closed = CloseClipboard()
 }
 
+-- A UTF-16 string ending in 0, freed with ffi::free.
+task wide_text(text: word) -> int {
+    pilot units = utf16_units(text)
+    pilot p = ffi::alloc((units.length() + 1) * 2)
+    for each i in 0..units.length() { ffi::write_u16(p + i * 2, units[i]) }
+    ffi::write_u16(p + units.length() * 2, 0)
+    give back p
+}
+
+-- Asks Windows to open a program, or an address with the program for it.
+task shell_open(what: word, args: word) -> void {
+    pilot verb = wide_text("open")
+    pilot file = wide_text(what)
+    pilot rest = wide_text(args)
+    pilot answer = ShellExecuteW(0, verb, file, rest, 0, SW_SHOWNORMAL)
+    ffi::free(rest)
+    ffi::free(file)
+    ffi::free(verb)
+    if answer <= SHELL_OPENED { sortie_open_failed(what, answer) }
+}
+
 task clipboard_read() -> word {
     if OpenClipboard(0) == 0 { give back "" }
     pilot mut out = ""
@@ -158,6 +188,7 @@ task main() {
     pilot x11 = on_x11()
     sortie_begin(target)
     sortie_clip_host(windows or x11)
+    sortie_opens_host(windows)
     -- X11 pastes arrive a few frames later: [0 idle, 1 asked]
     pilot mut asked: List<int> = [0]
     repeat while sortie_step() {
@@ -165,6 +196,8 @@ task main() {
             pilot copied = sortie_clip_outbox()
             if copied != "" { clipboard_write(copied) }
             if sortie_clip_paste_wanted() { sortie_clip_paste(clipboard_read()) }
+            pilot wanted = sortie_open_next()
+            if wanted.length() == 2 { shell_open(wanted[0], wanted[1]) }
         } else if x11 {
             pilot copied = sortie_clip_outbox()
             if copied != "" { x11_write(copied) }
