@@ -1,0 +1,71 @@
+use std::test::{test_assert_int, test_assert_word}
+use self::tabkey::{tk_folder, tk_finish, tk_cd, tk_commands}
+
+task names() -> List<word> { give back ["src", "tests", "My Files", "main.fk", "main_menu.fk", ".git", "Readme.md"] }
+task kinds() -> List<int> { give back [2, 2, 2, 1, 1, 2, 1] }
+
+task done_with(line: word, windows: bool) -> word {
+    pilot r = tk_finish(line, names(), kinds(), windows)
+    give back r[0]
+}
+
+-- which folder a line's last word looks in
+task t1() -> void {
+    test_assert_word("the shell's folder", "/p", tk_folder("cat ma", "/p", "/home/a", false))
+    test_assert_word("a folder below it", "/p/src/", tk_folder("cat src/ma", "/p", "/home/a", false))
+    test_assert_word("absolute", "/etc/", tk_folder("cat /etc/ho", "/p", "/home/a", false))
+    test_assert_word("home", "/home/a/x/", tk_folder("cd ~/x/y", "/p", "/home/a", false))
+    test_assert_word("a quoted name", "/p/My Files/", tk_folder("cat \"My Files/a", "/p", "/home/a", false))
+    test_assert_word("backslashes on Windows", "C:\\p\\src\\", tk_folder("type src\\ma", "C:\\p", "", true))
+    test_assert_word("another drive", "D:\\x\\", tk_folder("type D:\\x\\y", "C:\\p", "", true))
+}
+
+-- finishing the word
+task t2() -> void {
+    test_assert_word("a folder gets its slash", "cd src/", done_with("cd s", false))
+    test_assert_word("and a backslash on Windows", "cd src\\", done_with("cd S", true))
+    test_assert_word("unless the path uses slashes", "cd ./src/", done_with("cd ./s", true))
+    test_assert_word("a file gets a space", "cat Readme.md ", done_with("cat R", false))
+    test_assert_word("as far as the names agree", "cat main", done_with("cat m", false))
+    test_assert_word("cd skips files", "cd m", done_with("cd m", false))
+    test_assert_word("spaces need quotes", "cd \"My Files/\"", done_with("cd M", false))
+    test_assert_word("no backslash before a quote", "cd \"My Files/\"", done_with("cd m", true))
+    test_assert_word("typing on after the quotes", "cat \"My Files/main", tk_finish("cat \"My Files/\"ma", names(), kinds(), false)[0].replace("main\"", "main"))
+    test_assert_word("the case matters on Linux", "cat r", done_with("cat r", false))
+    test_assert_word("hidden once the dot is typed", "cd .git/", done_with("cd .", false))
+    test_assert_word("nothing fits", "cat zzz", done_with("cat zzz", false))
+    pilot many = tk_finish("cat main", names(), kinds(), false)
+    test_assert_int("the line and both names", 3, many.length())
+    test_assert_word("the first", "main.fk", many[1])
+}
+
+-- freak, hangar and git commands
+task t3() -> void {
+    test_assert_word("freak", "freak ", done_with("fre", false))
+    test_assert_word("its commands", "freak build ", done_with("freak bu", false))
+    test_assert_word("then files", "freak run main", done_with("freak run ma", false))
+    test_assert_word("hangar", "hangar outdated ", done_with("hangar o", false))
+    test_assert_word("git", "git status ", done_with("git statu", false))
+    test_assert_word("only right after the program", "", tk_commands("freak run bu"))
+}
+
+-- where cd goes
+task t4() -> void {
+    test_assert_word("below", "/p/src", tk_cd("/p", "cd src", "/h", false))
+    test_assert_word("home", "/h", tk_cd("/p", "cd", "/h", false))
+    test_assert_word("then something else", "/p/src", tk_cd("/p", "cd src && ls", "/h", false))
+    test_assert_word("quotes", "/p/My Files", tk_cd("/p", "cd \"My Files\"", "/h", false))
+    test_assert_word("not a cd", "/p", tk_cd("/p", "echo cd src", "/h", false))
+    test_assert_word("a variable stays unknown", "/p", tk_cd("/p", "cd $HOME", "/h", false))
+    test_assert_word("cd alone prints on Windows", "C:\\p", tk_cd("C:\\p", "cd", "C:\\h", true))
+    test_assert_word("no space needed there", "C:\\p\\..", tk_cd("C:\\p", "cd..", "", true))
+    test_assert_word("another drive needs /d", "C:\\p", tk_cd("C:\\p", "cd D:\\x", "", true))
+    test_assert_word("with /d", "D:\\x", tk_cd("C:\\p", "CD /D D:\\x", "", true))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+}

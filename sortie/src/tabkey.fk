@@ -1,0 +1,206 @@
+-- sortie::tabkey: Tab in the terminal's input line. It finishes the word
+-- being typed: a freak, hangar or git command, or a file or folder below the
+-- shell's folder. The shell only sees whole lines, so Sortie does this, and
+-- follows the cd lines it sends to know where the shell is.
+--
+-- Nothing here touches the disk: app.fk gets the folder listing (from the
+-- disk helper) and hands it to tk_finish.
+
+fixed pilot TK_FREAK = "build run check test doc transpile fmt help"
+fixed pilot TK_HANGAR = "init add remove update install outdated list tree search info version publish login"
+fixed pilot TK_GIT = "add branch checkout commit diff fetch log merge pull push rebase restore show stash status switch"
+fixed pilot TK_FIRST = "freak hangar git cd"
+
+-- Where the last word starts: after the last space that isn't in quotes.
+task tk_word_start(line: word) -> int {
+    pilot mut at = 0
+    pilot mut quoted = false
+    for each i in 0..line.length() {
+        pilot b = line.byte_at(i)
+        if b == 34 { quoted = not quoted }
+        else if b == 32 and not quoted { at = i + 1 }
+    }
+    give back at
+}
+
+task tk_sep(b: int, windows: bool) -> bool { give back b == 47 or (windows and b == 92) }
+
+-- The length of the folder part of a typed path ("src/ma" -> 4).
+task tk_dir_length(path: word, windows: bool) -> int {
+    pilot mut n = path.length()
+    repeat while n > 0 and not tk_sep(path.byte_at(n - 1), windows) { n -= 1 }
+    -- "D:name" is on that drive's current folder; leave the drive alone
+    if n == 0 and windows and path.length() >= 2 and path.byte_at(1) == 58 { n = 2 }
+    give back n
+}
+
+task tk_absolute(path: word, windows: bool) -> bool {
+    if path == "" { give back false }
+    if tk_sep(path.byte_at(0), windows) { give back true }
+    give back windows and path.length() >= 2 and path.byte_at(1) == 58
+}
+
+-- Where a typed path is: below the shell's folder unless it is absolute; a
+-- leading ~ is the home folder.
+task tk_resolve(cwd: word, path: word, home: word, windows: bool) -> word {
+    if path == "" { give back cwd }
+    if not windows and (path == "~" or path.starts_with("~/")) and home != "" { give back home + path.substring(1, path.length() - 1) }
+    if tk_absolute(path, windows) or cwd == "" { give back path }
+    if tk_sep(cwd.byte_at(cwd.length() - 1), windows) { give back cwd + path }
+    if windows { give back cwd + "\\" + path }
+    give back cwd + "/" + path
+}
+
+-- The folder whose files can finish the line's last word.
+task tk_folder(line: word, cwd: word, home: word, windows: bool) -> word {
+    pilot at = tk_word_start(line)
+    pilot typed = line.substring(at, line.length() - at).replace("\"", "")
+    give back tk_resolve(cwd, typed.substring(0, tk_dir_length(typed, windows)), home, windows)
+}
+
+-- The command names that may stand where the last word is ("" when only
+-- files make sense there).
+task tk_commands(line: word) -> word {
+    pilot before = line.substring(0, tk_word_start(line)).trim()
+    if before == "" { give back TK_FIRST }
+    if before == "freak" { give back TK_FREAK }
+    if before == "hangar" { give back TK_HANGAR }
+    if before == "git" { give back TK_GIT }
+    give back ""
+}
+
+task tk_begins(name: word, start: word, windows: bool) -> bool {
+    if name.length() < start.length() { give back false }
+    pilot head = name.substring(0, start.length())
+    if windows { give back head.to_lower() == start.to_lower() }
+    give back head == start
+}
+
+-- How much of two names is the same from the start, never ending inside a
+-- UTF-8 letter.
+task tk_shared(a: word, b: word, windows: bool) -> int {
+    pilot x = tk_fold(a, windows)
+    pilot y = tk_fold(b, windows)
+    pilot mut n = 0
+    repeat while n < x.length() and n < y.length() and x.byte_at(n) == y.byte_at(n) { n += 1 }
+    repeat while n > 0 and n < a.length() and a.byte_at(n) >= 128 and a.byte_at(n) < 192 { n -= 1 }
+    give back n
+}
+
+-- Lower case for comparing on Windows; kept as typed when that would change
+-- its length.
+task tk_fold(s: word, windows: bool) -> word {
+    if not windows { give back s }
+    pilot low = s.to_lower()
+    if low.length() != s.length() { give back s }
+    give back low
+}
+
+-- Finishes the last word from a folder's names (kinds: 2 a folder): gives
+-- back the new line first, then every name that fits when there is more
+-- than one. `cd` only takes folders. Names starting with a dot show once the
+-- dot is typed.
+task tk_finish(line: word, names: List<word>, kinds: List<int>, windows: bool) -> List<word> {
+    pilot at = tk_word_start(line)
+    pilot typed = line.substring(at, line.length() - at).replace("\"", "")
+    pilot cut = tk_dir_length(typed, windows)
+    pilot dir = typed.substring(0, cut)
+    pilot start = typed.substring(cut, typed.length() - cut)
+    pilot only_dirs = line.substring(0, at).trim() == "cd" or line.substring(0, at).trim() == "cd /d"
+    pilot mut fits: List<word> = []
+    pilot mut dirs: List<bool> = []
+    if dir == "" {
+        pilot cmds = tk_commands(line).split(" ")
+        for each i in 0..cmds.length() {
+            pilot c: word = cmds[i]
+            if c != "" and tk_begins(c, start, windows) {
+                fits.push(c)
+                dirs.push(false)
+            }
+        }
+    }
+    pilot commands = fits.length()
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        pilot hidden = name.starts_with(".") and not start.starts_with(".")
+        if not hidden and tk_begins(name, start, windows) and (kinds[i] == 2 or not only_dirs) {
+            fits.push(name)
+            dirs.push(kinds[i] == 2)
+        }
+    }
+    pilot mut out: List<word> = []
+    if fits.length() == 0 {
+        out.push(line)
+        give back out
+    }
+    pilot mut best: word = fits[0]
+    for each i in 1..fits.length() { best = best.substring(0, tk_shared(best, fits[i], windows)) }
+    -- the names share less than what is typed only when their case differs
+    if best.length() < start.length() { best = start }
+    pilot one = fits.length() == 1
+    pilot folder = one and dirs[0]
+    pilot mut path = dir + best
+    pilot quoted = path.contains(" ") or line.substring(at, line.length() - at).starts_with("\"")
+    -- in quotes always a forward slash: a backslash would take the closing
+    -- quote with it in most Windows programs
+    if folder and quoted { path = path + "/" }
+    else if folder { path = path + tk_joiner(dir, windows) }
+    -- the quotes are closed at once, so Enter always sends a whole line;
+    -- typing on after them still makes one word
+    if quoted { path = "\"" + path + "\"" }
+    if one and not folder { path = path + " " }
+    out.push(line.substring(0, at) + path)
+    if not one {
+        for each i in 0..fits.length() {
+            if dirs[i] { out.push(fits[i] + tk_joiner(dir, windows)) } else { out.push(fits[i]) }
+        }
+    }
+    give back out
+}
+
+-- The slash after a folder: the one the path uses already.
+task tk_joiner(dir: word, windows: bool) -> word {
+    if not windows or dir.contains("/") { give back "/" }
+    give back "\\"
+}
+
+-- The shell's folder after a line: only a cd that starts the line moves it.
+-- What follows && or ; runs after it. cmd's cd without /d never changes the
+-- drive.
+task tk_cd(cwd: word, line: word, home: word, windows: bool) -> word {
+    pilot mut l = line.trim()
+    pilot mut stop = 0 - 1
+    pilot mut quoted = false
+    for each i in 0..l.length() {
+        pilot b = l.byte_at(i)
+        if b == 34 { quoted = not quoted }
+        if stop < 0 and not quoted and (b == 38 or (b == 59 and not windows)) { stop = i }
+    }
+    if stop >= 0 { l = l.substring(0, stop).trim() }
+    if windows { l = tk_cd_word(l) }
+    if l == "cd" and not windows and home != "" { give back home }
+    if not l.starts_with("cd ") { give back cwd }
+    pilot mut to = l.substring(3, l.length() - 3).trim()
+    pilot mut any_drive = false
+    if windows and to.to_lower().starts_with("/d ") {
+        any_drive = true
+        to = to.substring(3, to.length() - 3).trim()
+    }
+    to = to.replace("\"", "")
+    if to == "" or to == "-" or to.contains("$") or to.contains("%") { give back cwd }
+    if windows and not any_drive and to.length() >= 2 and to.byte_at(1) == 58 {
+        if cwd.length() < 2 or cwd.substring(0, 2).to_lower() != to.substring(0, 2).to_lower() { give back cwd }
+    }
+    give back tk_resolve(cwd, to, home, windows)
+}
+
+-- cmd also takes chdir, any case, and "cd.." or "cd\" without a space.
+task tk_cd_word(l: word) -> word {
+    pilot low = l.to_lower()
+    pilot mut n = 0
+    if low.starts_with("chdir") { n = 5 } else if low.starts_with("cd") { n = 2 }
+    if n == 0 or low.length() == n { give back l }
+    pilot b = l.byte_at(n)
+    if b == 32 or b == 46 or b == 92 or b == 47 { give back "cd " + l.substring(n, l.length() - n).trim() }
+    give back l
+}

@@ -13,8 +13,9 @@ use self::radar::{radar_takes_args, radar_occurrences, radar_rename_spots, radar
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_browse, deck_opens, deck_next_open, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
-use self::disk::{disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
-use self::prefs::{prefs_parse, prefs_get, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
+use self::tabkey::{tk_folder, tk_finish, tk_cd}
+use self::disk::{disk_list, disk_list_take, disk_entry_names, disk_entry_kinds, disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
+use self::prefs::{prefs_parse, prefs_get, prefs_with, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
 use kagami::{Kagami, gaze_limit, kagami_ok, kagami_curse, kagami_release, width_of, height_of, format_of, resize, from_rgba}
@@ -6203,6 +6204,8 @@ task term_show(slot: int) -> void {
     ap[47] = ap_hist.length()
     ap[33] = 0
     ap[34] = 1
+    tm_at[ap[73]] = cwd
+    tm_was[ap[73]] = cwd
     sumi_redraw()
 }
 
@@ -6311,21 +6314,21 @@ task paint_term_tabs(x: int, y0: int, right: int) -> void {
         if name.ends_with(".exe") { name = name.substring(0, name.length() - 4) }
         pilot mut label = word_from_int(i + 1) + " " + name
         if slot == tm_pair[1] and tm_has(tm_pair[0]) { label = label + "  |" }
-        pilot tw = sumi_text_width(label, 12, 0) + 16
+        pilot tw = zoom_text_width(label, 12, 0) + 16
         if tx + tw + 60 > right { break }
         pilot on = slot == ap[73]
-        if on { sumi_rect(tx, y0 + 6, tw, PANEL_HEAD - 10, 4, C_PICK, 255) }
+        if on { zoom_rect(tx, y0 + 6, tw, PANEL_HEAD - 10, 4, C_PICK, 255) }
         pilot mut color = C_DIM
         if on { color = C_TEXT }
-        if hq_term_live(slot) { sumi_rect(tx + 4, y0 + 15, 4, 4, 2, C_OK, 255) }
-        sumi_text_snapped(tx + 11, y0 + 19, label, 12, 0, color, 255)
+        if hq_term_live(slot) { zoom_rect(tx + 4, y0 + 15, 4, 4, 2, C_OK, 255) }
+        zoom_text(tx + 11, y0 + 19, label, 12, 0, color, 255)
         tm_x.push(tx)
         tm_x.push(tx + tw)
         tm_x.push(slot)
         tx = tx + tw + 4
     }
     -- + opens a terminal, the bin closes the one on show
-    sumi_text_snapped(tx + 6, y0 + 20, "+", 15, 0, C_TEXT, 255)
+    zoom_text(tx + 6, y0 + 20, "+", 15, 0, C_TEXT, 255)
     tm_x.push(tx)
     tm_x.push(tx + 22)
     tm_x.push(0 - 1)
@@ -6339,7 +6342,7 @@ task paint_term_tabs(x: int, y0: int, right: int) -> void {
     }
     if hq_term_live(ap[73]) {
         pilot info = secs(hq_elapsed(ap[73]))
-        sumi_text_snapped(right - sumi_text_width(info, 12, 0), y0 + 19, info, 12, 0, C_ACCENT, 255)
+        zoom_text(right - zoom_text_width(info, 12, 0), y0 + 19, info, 12, 0, C_ACCENT, 255)
     }
 }
 
@@ -6395,6 +6398,80 @@ task term_open() -> void {
     sumi_redraw()
 }
 
+    pilot there: word = tm_at[ap[73]]
+    pilot next = tk_cd(there, line, home_dir(), hq_windows())
+    if next != there {
+        tm_was[ap[73]] = there
+        tm_at[ap[73]] = next
+    }
+}
+
+-- ── Tab in the terminal ─────────────────────────────────────────────────
+-- The folder's names come from the disk helper a frame or two later
+-- (term_tab_tick), so a slow folder never holds up typing.
+
+-- per slot (2 to 5): the folder the shell is in, as far as its cd lines
+-- say, and the one before that
+pilot mut tm_at: List<word> = ["", "", "", "", "", ""]
+pilot mut tm_was: List<word> = ["", "", "", "", "", ""]
+-- the line Tab was pressed on
+pilot mut tt_line: List<word> = [""]
+-- [slot Tab was pressed in (0 = no Tab waiting), folders tried for it]
+pilot mut tt: List<int> = [0, 0]
+-- names listed under the line at most
+fixed pilot TT_SHOWN = 60
+
+task term_tab(slot: int) -> void {
+    if tt[0] != 0 { give back }
+    tt_line[0] = ap_w[6]
+    if disk_list(tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())) {
+        tt[0] = slot
+        tt[1] = 1
+    }
+}
+
+task term_tab_tick() -> void {
+    if tt[0] == 0 { give back }
+    pilot got_it = disk_list_take()
+    if got_it == "" { give back }
+    pilot slot = tt[0]
+    tt[0] = 0
+    -- typed on, sent or switched away since: that Tab is over
+    if ap[73] != slot or ap_w[6] != tt_line[0] { give back }
+    if got_it == "gone" and tt[1] == 1 and tm_at[slot] != tm_was[slot] {
+        -- the last cd didn't work: the shell is still where it was
+        pilot again = tk_folder(ap_w[6], tm_was[slot], home_dir(), hq_windows())
+        pilot failed = tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())
+        if again != failed and disk_list(again) {
+            tm_at[slot] = tm_was[slot]
+            tt[0] = slot
+            tt[1] = 2
+            give back
+        }
+    }
+    pilot done_line = tk_finish(ap_w[6], disk_entry_names(), disk_entry_kinds(), hq_windows())
+    if done_line[0] == ap_w[6] and done_line.length() > 1 {
+        -- nothing to add: show what fits, like a shell does
+        pilot mut row = ""
+        pilot mut shown = 0
+        for each i in 1..done_line.length() {
+            if shown < TT_SHOWN {
+                pilot name: word = done_line[i]
+                if row.length() + name.length() > 90 {
+                    hq_push_line(slot, "(" + row.trim() + ")")
+                    row = ""
+                }
+                row = row + name + "   "
+                shown += 1
+            }
+        }
+        if done_line.length() - 1 > shown { row = row + "and " + word_from_int(done_line.length() - 1 - shown) + " more" }
+        hq_push_line(slot, "(" + row.trim() + ")")
+        ap[34] = 1
+    }
+    ap_w[6] = done_line[0]
+    ap[11] = now()
+    sumi_redraw()
 -- Up/Down walk the terminal's history.
 task term_history(step: int) -> void {
     pilot n = ap_hist.length()
@@ -6486,6 +6563,10 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
     pilot mut sign = ">"
     if slot >= 2 { sign = term_mark().trim() }
     sumi_text_snapped(x0 + 4, y + 14, sign, FS, MONO, mark, 255)
+    if slot >= 2 and key == K_TAB and not ctrl() and not alt() {
+        term_tab(slot)
+        give back true
+    }
     pilot tx = x0 + 16
     -- the other half of a split keeps its typed line in tm_typed
     pilot mut typed: word = ap_w[at]
@@ -6496,7 +6577,7 @@ task paint_input_row(slot: int, x0: int, y: int, w: int) -> void {
         if slot >= 2 {
             hint = "Click here to type a command"
             if focused and not hq_term_live(slot) { hint = "Enter starts a new shell" }
-            else if focused { hint = "Enter runs it; Up/Down history, Ctrl+C stops the shell, Ctrl+L clears, Esc back to the editor" }
+            else if focused { hint = "Enter runs it; Tab finishes names, Up/Down history, Ctrl+C stops the shell, Ctrl+L clears, Esc back to the editor" }
         }
         sumi_text_snapped(tx, y + 14, hint, 12, 0, C_DIM, 255)
         if focused { sumi_rect(tx, y + 2, 2, OUT_LH - 4, 0, C_TEXT, 255) }
@@ -10750,6 +10831,8 @@ task sortie_begin(target: word) -> void {
     if ap[14] < 1 { ap[14] = 8 }
     -- no folder (Sortie started on its own): the start page
     if root != "" {
+    zoom_save_tick(false)
+    term_tab_tick()
         open_tree(root)
         remember_folder(canon(root))
         scout_index(root)
