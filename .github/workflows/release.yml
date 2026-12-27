@@ -30,7 +30,11 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Get the source
+        run: | # not actions/checkout: it can't take this repository's SHA-256 commits
+          git clone -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
       - name: Check the version
         id: version
         env:
@@ -51,7 +55,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang gcc-mingw-w64-x86-64 libx11-dev patch
       - run: tools/build-release.sh dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sortie-${{ steps.version.outputs.version }}
           path: dist/
@@ -64,7 +68,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Get the source
+        run: | # not actions/checkout: it can't take this repository's SHA-256 commits
+          git clone -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
       - uses: actions/download-artifact@v8
         with:
           name: sortie-${{ needs.build.outputs.version }}
