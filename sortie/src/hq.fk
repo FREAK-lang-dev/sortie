@@ -74,6 +74,8 @@ pilot mut hq_tests: List<word> = []
 -- [lines added since hq_take_changes, the freak executable ("" not found yet)]
 pilot mut hq_seen: List<int> = [0]
 pilot mut hq_exe: List<word> = [""]
+-- [1 once the user's shell was asked for its PATH (it can take a while)]
+pilot mut hq_asked_shell: List<int> = [0]
 
 -- problems from the last check: file, 1-based line, message, severity
 -- (1 error, 2 warning)
@@ -93,6 +95,8 @@ fixed pilot HQ_KEEP = 5000
 fixed pilot HQ_LIMIT = 33554432
 fixed pilot HQ_READ_MS = 40
 fixed pilot HQ_QUIET_MS = 1000
+-- how long the user's shell may take to tell its PATH; Sortie waits for it
+fixed pilot HQ_SHELL_MS = 4000
 
 task hq_now() -> int { give back time::now_ms() }
 
@@ -146,33 +150,150 @@ task hq_in_dir(dir: word, name: word) -> word {
     give back hq_runnable(p)
 }
 
--- The freak executable: $SORTIE_FREAK, then $FREAK_HOME, then PATH.
+-- name in the first of dirs that has it, as [its full path, that folder];
+-- ["", ""] when none does.
+task hq_search(dirs: List<word>, name: word) -> List<word> {
+    for each i in 0..dirs.length() {
+        pilot d: word = dirs[i]
+        pilot dir = d.trim().replace("\"", "")
+        pilot found = hq_in_dir(dir, name)
+        if found != "" { give back [found, dir] }
+    }
+    give back ["", ""]
+}
+
+-- The separator between folders in PATH.
+task hq_path_sep() -> word {
+    if hq_windows() { give back ";" }
+    give back ":"
+}
+
+task hq_path_dirs() -> List<word> { give back process::env("PATH").split(hq_path_sep()) }
+
+-- Where FREAK's installer and the package managers put freak. An app
+-- started from the desktop often has a PATH without them: install.sh adds
+-- its folder in .bashrc or .zshrc, which only terminals read, and on
+-- Windows a program that was already running keeps the PATH it started with.
+task hq_usual_dirs() -> List<word> {
+    pilot mut dirs: List<word> = []
+    if hq_windows() {
+        pilot roaming = process::env("APPDATA")
+        if roaming != "" { dirs.push(roaming + "\\freak\\bin") }
+        pilot profile = process::env("USERPROFILE")
+        if profile != "" { dirs.push(profile + "\\scoop\\shims") }
+        pilot local = process::env("LOCALAPPDATA")
+        if local != "" { dirs.push(local + "\\Microsoft\\WinGet\\Links") }
+        give back dirs
+    }
+    pilot home = process::env("HOME")
+    if home != "" {
+        dirs.push(home + "/.freak/bin")
+        dirs.push(home + "/.local/bin")
+    }
+    dirs.push("/usr/local/bin")
+    dirs.push("/home/linuxbrew/.linuxbrew/bin")
+    give back dirs
+}
+
+-- The folders on the PATH a new terminal would have: $SHELL is started as
+-- a login and interactive shell, so it reads the user's startup files, and
+-- prints its environment. Empty on Windows, or when the shell doesn't
+-- answer in time.
+task hq_shell_dirs() -> List<word> {
+    pilot none: List<word> = []
+    if hq_windows() { give back none }
+    pilot shell = hq_runnable(process::env("SHELL"))
+    if shell == "" { give back none }
+    -- an interactive shell stops itself when it is in the background of
+    -- the terminal Sortie was started from; in a session of its own it has
+    -- no terminal to wait for. Stopping it when time is up doesn't reach
+    -- into that session, so timeout does that from inside.
+    pilot apart = hq_search(hq_path_dirs(), "setsid")
+    pilot clock = hq_search(hq_path_dirs(), "timeout")
+    pilot own_session = apart[0] != "" and clock[0] != ""
+    pilot mut program = shell
+    if own_session { program = apart[0] }
+    pilot t = process::command_new(program)
+    if own_session {
+        process::command_arg(t, "--wait")
+        process::command_arg(t, clock[0])
+        process::command_arg(t, "-s")
+        process::command_arg(t, "KILL")
+        process::command_arg(t, word_from_int(HQ_SHELL_MS / 1000))
+        process::command_arg(t, shell)
+    }
+    process::command_arg(t, "-ilc")
+    process::command_arg(t, "env")
+    process::command_env(t, "TERM", "dumb")
+    pilot ended = process::command_run(t, HQ_SHELL_MS + 500, HQ_LIMIT, HQ_LIMIT)
+    pilot lines = process::command_stdout(t).split("\n")
+    process::command_release(t)
+    -- the last one: startup files may print lines of their own first
+    pilot mut path = ""
+    for each i in 0..lines.length() {
+        pilot line: word = lines[i]
+        if line.starts_with("PATH=") { path = line.substring(5, line.length() - 5) }
+    }
+    if path == "" { give back none }
+    give back path.split(":")
+}
+
+-- Puts dirs that PATH doesn't have yet at its end (or its start), for
+-- everything Sortie starts from now on: terminals, tasks and freak itself.
+task hq_extend_path(dirs: List<word>, first: bool) -> void {
+    pilot sep = hq_path_sep()
+    pilot mut path = process::env("PATH")
+    for each i in 0..dirs.length() {
+        pilot dir: word = dirs[i]
+        if dir != "" and hq_find(sep + path + sep, sep + dir + sep) < 0 {
+            if path == "" { path = dir }
+            else if first { path = dir + sep + path }
+            else { path = path + sep + dir }
+        }
+    }
+    if path != process::env("PATH") { process::set_env("PATH", path) }
+}
+
+-- The freak executable: $SORTIE_FREAK, then $FREAK_HOME, PATH, the usual
+-- install folders, and last the PATH of the user's own shell. Its folder
+-- joins Sortie's PATH, so `freak` works in the terminal too.
 -- Windows starts children by full path, so the PATH search happens here.
 task hq_find_freak() -> word {
     if hq_exe[0] != "" { give back hq_exe[0] }
+    pilot mut name = "freak"
+    if hq_windows() { name = "freak.exe" }
     pilot forced = hq_runnable(process::env("SORTIE_FREAK"))
     if forced != "" {
+        pilot slashed = hq_slashes(forced)
+        -- under another name it can't be typed as `freak` anyway
+        if slashed.ends_with("/" + name) {
+            hq_extend_path([forced.substring(0, forced.length() - name.length() - 1)], true)
+        }
         hq_exe[0] = forced
         give back forced
     }
-    pilot mut name = "freak"
-    pilot mut sep = ":"
-    if hq_windows() {
-        name = "freak.exe"
-        sep = ";"
-    }
     pilot home = process::env("FREAK_HOME")
-    pilot mut found = hq_in_dir(home, name)
-    if found == "" and home != "" { found = hq_in_dir(home + "/bin", name) }
-    if found == "" {
-        pilot dirs = process::env("PATH").split(sep)
-        for each i in 0..dirs.length() {
-            pilot d: word = dirs[i]
-            if found == "" { found = hq_in_dir(d.trim().replace("\"", ""), name) }
+    if home != "" {
+        pilot own = hq_search([home, home + "/bin"], name)
+        if own[0] != "" {
+            hq_extend_path([own[1]], true)
+            hq_exe[0] = own[0]
+            give back own[0]
         }
     }
-    hq_exe[0] = found
-    give back found
+    pilot mut found = hq_search(hq_path_dirs(), name)
+    if found[0] == "" {
+        found = hq_search(hq_usual_dirs(), name)
+        if found[0] != "" { hq_extend_path([found[1]], false) }
+    }
+    if found[0] == "" and hq_asked_shell[0] == 0 {
+        hq_asked_shell[0] = 1
+        pilot dirs = hq_shell_dirs()
+        found = hq_search(dirs, name)
+        if found[0] != "" { hq_extend_path(dirs, false) }
+    }
+    hq_exe[0] = found[0]
+    give back found[0]
 }
 
 -- hangar ships next to freak and is its own command: the one beside the freak
@@ -180,11 +301,7 @@ task hq_find_freak() -> word {
 task hq_find_hangar() -> word {
     pilot freak = hq_find_freak()
     pilot mut name = "hangar"
-    pilot mut sep = ":"
-    if hq_windows() {
-        name = "hangar.exe"
-        sep = ";"
-    }
+    if hq_windows() { name = "hangar.exe" }
     -- hq_slashes keeps the length, so cut also fits freak itself
     pilot slashed = hq_slashes(freak)
     pilot mut cut = slashed.length()
@@ -193,17 +310,15 @@ task hq_find_hangar() -> word {
         pilot beside = hq_runnable(freak.substring(0, cut) + name)
         if beside != "" { give back beside }
     }
-    pilot dirs = process::env("PATH").split(sep)
-    for each i in 0..dirs.length() {
-        pilot d: word = dirs[i]
-        pilot found = hq_in_dir(d.trim().replace("\"", ""), name)
-        if found != "" { give back found }
-    }
-    give back ""
+    pilot found = hq_search(hq_path_dirs(), name)
+    give back found[0]
 }
 
 -- Forget the cached executable (after the user installs freak, say).
-task hq_forget_freak() -> void { hq_exe[0] = "" }
+task hq_forget_freak() -> void {
+    hq_exe[0] = ""
+    hq_asked_shell[0] = 0
+}
 
 -- Uses this executable as freak from now on (tests, and a future setting).
 task hq_use_freak(path: word) -> void { hq_exe[0] = path }
@@ -407,6 +522,8 @@ task hq_start_env(slot: int, kind: int, args: List<word>, cwd: word, env: List<w
         if hq_next_owner[0] != "" { hq_check_file[0] = hq_next_owner[0] }
         hq_requeue_drop(args[1])
     }
+    -- a run asks the shell again, a quiet check on every save doesn't
+    if slot != 1 and hq_exe[0] == "" { hq_asked_shell[0] = 0 }
     pilot exe = hq_find_freak()
     if exe == "" {
         hq_t1[slot] = hq_now()
@@ -444,6 +561,8 @@ task hq_start_env(slot: int, kind: int, args: List<word>, cwd: word, env: List<w
 -- quotes, pipes and && work as typed; the input line stays open for a
 -- command that asks something.
 task hq_start_shell(kind: int, command: word, cwd: word, env: List<word>) -> bool {
+    -- puts freak on PATH for the command
+    pilot freak = hq_find_freak()
     hq_reset(0, kind, command, cwd)
     pilot mut exe = ""
     pilot mut args: List<word> = []
@@ -986,6 +1105,8 @@ task hq_term_start(slot: int, cwd: word) -> bool {
         give back false
     }
     hq_label[slot] = cmd[0]
+    -- puts freak on PATH for the shell
+    pilot freak = hq_find_freak()
     pilot t = process::command_new(cmd[0])
     for each i in 1..cmd.length() { process::command_arg(t, cmd[i]) }
     if cwd != "" { process::command_cwd(t, cwd) }
