@@ -5,8 +5,8 @@ The FREAK IDE: file explorer, tabs, editor with FREAK colours, errors as you
 save, and F5 to run. Agents (wingmen) come later.
 
 Needs
-  FREAK 0.16 installed so freak.exe is on PATH (or set FREAK_HOME, or point
-  SORTIE_FREAK at freak.exe).
+  FREAK 0.16 installed. Sortie finds it on PATH or in the installer's folder
+  (else set FREAK_HOME, or point SORTIE_FREAK at freak.exe).
 
 Run it
   Sortie.exe                     start page: open a folder, a file, or a recent one
