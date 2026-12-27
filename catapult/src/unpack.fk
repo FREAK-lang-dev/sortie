@@ -223,6 +223,7 @@ task up_inflate(src: ByteBuffer, from: int, count: int, into: ByteBuffer, limit:
         for each i in 0..33 { ub_pow.push(p) p = p * 2 }
     }
     pilot mut out = into
+    up_why[0] = ""
     ub[0] = from
     ub[1] = from + count
     ub[2] = 0
@@ -298,6 +299,7 @@ task up_open_zip(b: ByteBuffer) -> bool {
     if at < 0 or at < low { give back up_fail("this isn't a zip file") }
     pilot count = up_u16(b, at + 10)
     pilot mut p = up_u32(b, at + 16)
+    pilot mut room = UP_MAX_OUT
     for each i in 0..count {
         if p + 46 > n { give back up_fail("the archive is cut short") }
         if up_u32(b, p) != 33639248 { give back up_fail("the archive is damaged") }
@@ -309,7 +311,9 @@ task up_open_zip(b: ByteBuffer) -> bool {
         if p + 46 + name_n > n or local + 30 > n { give back up_fail("the archive is cut short") }
         pilot name = up_text(b, p + 46, name_n)
         pilot data_at = local + 30 + up_u16(b, local + 26) + up_u16(b, local + 28)
-        if data_at + packed > n or size > UP_MAX_OUT { give back up_fail("the archive is cut short") }
+        if data_at + packed > n { give back up_fail("the archive is cut short") }
+        if size > room { give back up_fail("the archive is bigger than Setup takes") }
+        room -= size
         if not name.ends_with("/") {
             pilot data = ByteBuffer::with_capacity(size + 1)
             if method == 0 and packed == size {
