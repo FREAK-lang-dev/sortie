@@ -662,6 +662,7 @@ task sortie_open_failed(what: word, code: int) -> void {
     if code == 2 or code == 3 { why = "it wasn't found" }
     if code == 5 { why = "Windows refused" }
     if code == 31 { why = "no program is set up for it" }
+    if up_go[0] == 2 { up_go[1] = 1 }
     status("Couldn't open " + what + ": " + why + ".")
 }
 
@@ -11028,6 +11029,11 @@ task ask_exit() -> void {
 
 -- The frame after which Sortie looks: its window is up by then.
 fixed pilot UPDATE_FRAME = 30
+-- How often a Sortie that stays open checks whether the day is over.
+fixed pilot UPDATE_EVERY_MS = 3600000
+-- [handing over (0 no, 1 asked, 2 Setup was started), didn't start, when
+--  the day was last checked]
+pilot mut up_go: List<int> = [0, 0, 0]
 
 task update_note_path() -> word {
     pilot dir = config_dir()
@@ -11037,7 +11043,8 @@ task update_note_path() -> word {
 
 -- Looks for a newer Sortie once a day, and takes in what a look found.
 task update_tick() -> void {
-    if ap[0] == UPDATE_FRAME and tk_installed() and prefs_get("check_updates") != "off" {
+    if ap[0] >= UPDATE_FRAME and (up_go[2] == 0 or now() - up_go[2] > UPDATE_EVERY_MS) and tk_installed() and not tk_busy() and prefs_get("check_updates") != "off" {
+        up_go[2] = now()
         pilot mut note = ""
         if update_note_path() != "" {
             pilot t = fs::read_ticket(update_note_path())
@@ -11078,17 +11085,36 @@ task update_asked() -> void {
     tk_look(true)
 }
 
--- Yes: Setup takes over and Sortie closes. Unsaved work comes first.
-task update_now() -> void {
+-- Yes: Setup takes over and Sortie closes, at the start of the next frame:
+-- what is typed until then still counts as unsaved.
+task update_now() -> void { up_go[0] = 1 }
+
+-- Hands over to Setup. True when Sortie has to skip this frame, so that
+-- nothing gets typed into a Sortie that is about to close.
+task update_leaves() -> bool {
+    if up_go[0] == 2 {
+        -- the host has started it by now, or said that it couldn't
+        up_go[0] = 0
+        if up_go[1] == 0 { ap[60] = 1 }
+        give back false
+    }
+    if up_go[0] == 0 { give back false }
+    up_go[0] = 0
     pilot n = unsaved_count()
     if n > 0 {
         status(word_from_int(n) + " file(s) have unsaved changes. Save them (File > Save All), then update.")
-        give back
+        give back false
     }
     pilot mut folder = ""
     if tree_root() != "" { folder = canon(tree_root()) }
     pilot why = tk_update(folder)
-    if why != "" { status("The update didn't start: " + why) } else { ap[60] = 1 }
+    if why != "" {
+        status("The update didn't start: " + why)
+        give back false
+    }
+    up_go[0] = 2
+    up_go[1] = 0
+    give back true
 }
 
 -- What a finished file dialog or trash helper said.
@@ -11474,6 +11500,7 @@ task sortie_open_root(root: word) -> void {
 }
 
 task sortie_frame(p: Cockpit) -> bool {
+    if update_leaves() { give back true }
     if sumi_landed(p) or ap[60] == 1 {
         save_session()
         give back false
