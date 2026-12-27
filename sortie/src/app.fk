@@ -12,6 +12,7 @@ use self::scout::{scout_skip_dir, scout_index, scout_count, scout_path, scout_re
 use self::radar::{radar_takes_args, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of, radar_call_paren, radar_call_name, radar_param_span, radar_count, radar_scan, radar_forget_files, radar_find, radar_complete, radar_known, radar_starts, radar_name, radar_sig, radar_doc, radar_path, radar_line, radar_kind}
 use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_scan_file, sr_finish, sr_hit_count, sr_file_count, sr_cut_short, sr_hit_path, sr_hit_line, sr_hit_col, sr_hit_text, sr_row_count, sr_row, sr_hits_in, sr_replace_in, sr_replaced, sr_prepare, sr_hit_len, sr_regex, sr_spans, sr_still_same, sr_max_hits}
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_browse, deck_opens, deck_next_open, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
+use self::tanker::{tk_begin, tk_installed, tk_newer, tk_error, tk_busy, tk_by_hand, tk_note, tk_due, tk_look, tk_poll, tk_update, tk_end}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::tabkey::{tk_folder, tk_finish, tk_cd}
 use self::koma::{km_tokens, km_state_after, km_check, km_problem_count, km_problem_line, km_problem_msg, km_offer, km_forget_offers}
@@ -1372,7 +1373,11 @@ task click_tabs(x: int) -> void {
 }
 
 task press(x: int, y: int) -> void {
-    if y >= ap[25] - STATUS_H { give back }
+    if y >= ap[25] - STATUS_H {
+        -- its only button, while no box or menu is open
+        if ap[49] == 0 and ap[35] == 0 and tk_newer() != "" { pilot hit = press_button(x, y) }
+        give back
+    }
     if (ap[49] != 0 or y < MB_H) and press_menu(x, y) { give back }
     -- before the palette's outside-click close, so a second click on
     -- Search closes Go to file instead of reopening it empty
@@ -4848,8 +4853,28 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     }
 }
 
+-- The green note at the right end of the status bar when there is a newer
+-- Sortie; gives back the room it takes.
+task paint_update_note(right: int, y: int) -> int {
+    if tk_newer() == "" { give back 0 }
+    pilot label = "Update to " + tk_newer()
+    pilot w = zoom_text_width(label, 11, 1) + 20
+    pilot x = right - w - 8
+    pilot over = ap[20] >= x and ap[20] < x + w and ap[21] >= y
+    pilot mut fill = 0x9BE04A
+    if over { fill = 0xBDF57A }
+    zoom_rect(x, y + 4, w, STATUS_H - 7, 8, fill, 255)
+    zoom_text(x + 10, y + 16, label, 11, 1, 0x15161E, 255)
+    bt_box.push(x)
+    bt_box.push(y)
+    bt_box.push(w)
+    bt_box.push(STATUS_H)
+    bt_act.push("update")
+    give back w + 8
+}
+
 task paint_status() -> void {
-    pilot w = ap[24]
+    pilot mut w = ap[24]
     pilot y = ap[25] - STATUS_H
     zoom_rect(0, y, w, STATUS_H, 0, C_ACT, 255)
     zoom_rect(0, y, w, 1, 0, C_BORDER, 255)
@@ -4874,6 +4899,7 @@ task paint_status() -> void {
         lc = C_DIM
     }
     zoom_text(94, y + 16, left, 12, 0, lc, 255)
+    w -= paint_update_note(w, y)
     if ap[1] < 0 { give back }
     if tab_is_image() {
         pilot iw = "Image (read-only)"
@@ -9802,6 +9828,7 @@ fixed pilot ASK_DISCARD = 5
 fixed pilot ASK_COMMIT_ALL = 6
 fixed pilot ASK_HANGAR_REMOVE = 7
 fixed pilot ASK_PUBLISH = 8
+fixed pilot ASK_UPDATE = 9
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -9859,7 +9886,9 @@ task menu_items(m: int) -> List<word> {
         give back ["scm|Source Control|Ctrl+Shift+G", "-", "git_commit|Commit|", "git_push|Push|", "git_pull|Pull|", "git_fetch|Fetch|", "git_stop|Stop Git Command|", "-", "git_branch|Switch Branch...|", "git_new_branch|New Branch...|", "git_stash|Stash Changes|", "git_stash_pop|Pop Stash|", "-", "git_diff|Open Changes|", "git_blame|Toggle Line Blame|", "git_history|File History...|", "git_log|Show Log|", "-", "git_stage_file|Stage This File|", "git_unstage_file|Unstage This File|", "-", "peek_change|Show Change|", "next_change|Next Change|Alt+F5", "prev_change|Previous Change|Shift+Alt+F5", "next_conflict|Next Conflict|"]
     }
     if m == 8 {
-        give back ["quick_start|Quick Start for C# Developers|", "about|About Sortie|"]
+        pilot mut update = "Check for Updates..."
+        if tk_newer() != "" { update = "Update to Sortie " + tk_newer() + "..." }
+        give back ["quick_start|Quick Start for C# Developers|", "-", "update|" + update + "|", "about|About Sortie|"]
     }
     if ap[56] == CTX_EDITOR {
         give back ["cut|Cut|Ctrl+X", "copy|Copy|Ctrl+C", "paste|Paste|Ctrl+V", "-", "goto_def|Go to Definition|F12", "rename_symbol|Rename Symbol...|F2", "quick_fix|Quick Fix...|Alt+Enter", "-", "select_all|Select All|Ctrl+A"]
@@ -10868,6 +10897,7 @@ task do_action(act: word) -> void {
     else if act == "edit_runs" { edit_plan() }
     else if act == "run_task" { open_pick(PICK_TASK) }
     else if act == "quick_start" { open_quick_start() }
+    else if act == "update" { update_asked() }
     else if act == "about" { status("Sortie " + sortie_version() + " Developer Preview: the FREAK IDE, written in FREAK. freak: " + hq_find_freak()) }
     else if act == "fcut" or act == "fcopy" {
         pilot p = picked_path()
@@ -10974,19 +11004,91 @@ task close_folder() -> void {
 }
 
 -- Exit; with unsaved changes it takes a second Exit (like closing a tab).
-task ask_exit() -> void {
+task unsaved_count() -> int {
     pilot mut n = 0
     for each i in 0..tb_path.length() {
         pilot mut dirty = tb_dirty[i] == 1
         if i == ap[1] { dirty = sh_dirty() }
         if dirty { n += 1 }
     }
+    give back n
+}
+
+task ask_exit() -> void {
+    pilot n = unsaved_count()
     if n > 0 and now() - ap[61] > 4000 {
         ap[61] = now()
         status(word_from_int(n) + " file(s) have unsaved changes. Choose Exit again to throw them away, or Save All first.")
         give back
     }
     ap[60] = 1
+}
+
+-- ── a newer Sortie (tanker.fk) ──────────────────────────────────────────
+
+-- The frame after which Sortie looks: its window is up by then.
+fixed pilot UPDATE_FRAME = 30
+
+task update_note_path() -> word {
+    pilot dir = config_dir()
+    if dir == "" { give back "" }
+    give back tree_join(dir, "update.txt")
+}
+
+-- Looks for a newer Sortie once a day, and takes in what a look found.
+task update_tick() -> void {
+    if ap[0] == UPDATE_FRAME and tk_installed() and prefs_get("check_updates") != "off" {
+        pilot mut note = ""
+        if update_note_path() != "" {
+            pilot t = fs::read_ticket(update_note_path())
+            if fs::result_ok(t) { note = fs::result_word(t) }
+            fs::result_release(t)
+        }
+        if tk_due(note, now()) { tk_look(false) }
+        sumi_redraw()
+    }
+    if not tk_poll() { give back }
+    if tk_error() != "" {
+        -- nobody asked: being offline is no news
+        if tk_by_hand() { status("Couldn't look for updates: " + tk_error()) }
+        give back
+    }
+    if update_note_path() != "" {
+        make_config_dir()
+        pilot t = fs::write_checked(update_note_path(), tk_note(now()))
+        fs::result_release(t)
+    }
+    sumi_redraw()
+    if not tk_by_hand() { give back }
+    if tk_newer() == "" { status("Sortie " + sortie_version() + " is the newest.") } else { update_asked() }
+}
+
+-- Help > Check for Updates, or a click on the status bar's note.
+task update_asked() -> void {
+    if not tk_installed() {
+        pilot why = deck_browse("https://github.com/FREAK-lang-dev/sortie/releases")
+        if why != "" { status(why) } else { status("Only a Sortie installed with Sortie Setup updates itself. Its releases open in your browser.") }
+        give back
+    }
+    if tk_newer() != "" {
+        ask_box(ASK_UPDATE, "", "Update to Sortie " + tk_newer() + " now? Sortie closes, and opens again when it's done.")
+        give back
+    }
+    status("Looking for a newer Sortie...")
+    tk_look(true)
+}
+
+-- Yes: Setup takes over and Sortie closes. Unsaved work comes first.
+task update_now() -> void {
+    pilot n = unsaved_count()
+    if n > 0 {
+        status(word_from_int(n) + " file(s) have unsaved changes. Save them (File > Save All), then update.")
+        give back
+    }
+    pilot mut folder = ""
+    if tree_root() != "" { folder = canon(tree_root()) }
+    pilot why = tk_update(folder)
+    if why != "" { status("The update didn't start: " + why) } else { ap[60] = 1 }
 }
 
 -- What a finished file dialog or trash helper said.
@@ -11163,6 +11265,10 @@ task ask_accept() -> void {
     }
     pilot target = ap_w[7]
     pl_close()
+    if kind == ASK_UPDATE {
+        update_now()
+        give back
+    }
     if kind == ASK_PUBLISH {
         hangar_publish_now(target)
         give back
@@ -11383,6 +11489,7 @@ task sortie_frame(p: Cockpit) -> bool {
     git_tick()
     blame_tick()
     if deck_poll() { deck_done() }
+    update_tick()
     tests_take()
     tests_job_ended()
     -- a build or run that just ended may have made or removed files
@@ -11481,6 +11588,7 @@ task sortie_end() -> void {
     -- drops queued git jobs and stops the running one
     git_open("", "")
     disk_end()
+    tk_end()
     lv_cleanup()
     sumi_land(ap_cockpit[0])
 }
@@ -11510,6 +11618,7 @@ task sortie_begin(target: word) -> void {
     index_symbols()
     load_recent()
     load_prefs()
+    tk_begin(process::executable_path(), sortie_version())
     if file != "" { pilot opened = sortie_open_file(file) }
     else if root != "" { restore_session(tree_root()) }
     ap_cockpit.push(p)
