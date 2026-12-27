@@ -1,0 +1,251 @@
+-- Sortie Setup: the program. The work is in the catapult package; what only
+-- Windows can do (shortcuts, the list of installed apps, starting a program
+-- that outlives this one) is here, since a package can't declare extern
+-- blocks. load= finds each call on first use, so Linux never touches them.
+use std::ffi
+use catapult::{cw_parse, cw_what, cw_root, cw_wrong, cw_help, cw_wants_desktop, dh_tell, dh_check, dh_install, dh_installed, dh_uninstall, dh_uninstalled, dh_exit_code, by_main, by_setup, by_app, by_parent, by_kind, by_delete, by_entries, by_write, by_version, by_rename, lk_bytes, lk_units, br_open, br_fly, br_close, br_open_with}
+
+extern [C, load="shell32"] {
+    task ShellExecuteW(owner: *mut c_void, verb: *const c_void, file: *const c_void, args: *const c_void, dir: *const c_void, show: c_int) -> isize
+    task ILCreateFromPathW(path: *const c_void) -> *mut c_void
+    task ILGetSize(items: *const c_void) -> c_uint
+    task ILFree(items: *mut c_void) -> void
+    task SHGetSpecialFolderPathW(owner: *mut c_void, path: *mut c_void, folder: c_int, create: c_int) -> c_int
+    task SHChangeNotify(event: c_int, flags: c_uint, a: *const c_void, b: *const c_void) -> void
+}
+
+extern [C, load="advapi32"] {
+    task RegSetKeyValueW(key: isize, sub: *const c_void, name: *const c_void, kind: c_uint, data: *const c_void, bytes: c_uint) -> c_int
+    task RegDeleteTreeW(key: isize, sub: *const c_void) -> c_int
+}
+
+-- SHGetSpecialFolderPathW: the Start menu's programs and the desktop, where
+-- this user really has them (OneDrive moves the desktop).
+fixed pilot CSIDL_PROGRAMS = 2
+fixed pilot CSIDL_DESKTOPDIRECTORY = 16
+fixed pilot MAX_PATH = 260
+
+-- HKEY_CURRENT_USER is 0x80000001, sign-extended to a pointer.
+fixed pilot HKEY_CURRENT_USER = -2147483647
+fixed pilot REG_SZ = 1
+fixed pilot REG_DWORD = 4
+fixed pilot UNINSTALL_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sortie"
+
+fixed pilot SW_HIDE = 0
+fixed pilot SW_SHOWNORMAL = 1
+-- ShellExecuteW's answers over 32 mean it worked.
+fixed pilot SHELL_OPENED = 32
+fixed pilot SHCNE_ASSOCCHANGED = 134217728
+
+task on_windows() -> bool { give back process::env("OS") == "Windows_NT" }
+
+-- A UTF-16 string ending in 0, freed with ffi::free.
+task wide(text: word) -> int {
+    pilot units = lk_units(text)
+    pilot p = ffi::alloc((units.length() + 1) * 2)
+    for each i in 0..units.length() { ffi::write_u16(p + i * 2, units[i]) }
+    ffi::write_u16(p + units.length() * 2, 0)
+    give back p
+}
+
+task from_wide(p: int) -> word {
+    pilot mut out = ""
+    pilot mut i = 0
+    pilot mut u = ffi::read_u16(p)
+    repeat while u != 0 {
+        pilot mut cp = u
+        if u >= 55296 and u < 56320 {
+            i += 1
+            cp = 65536 + (u - 55296) * 1024 + (ffi::read_u16(p + i * 2) - 56320)
+        }
+        out = out + char_to_word(cp)
+        i += 1
+        u = ffi::read_u16(p + i * 2)
+    }
+    give back out
+}
+
+task special_folder(which: int) -> word {
+    pilot room = ffi::alloc((MAX_PATH + 1) * 2)
+    pilot mut out = ""
+    if SHGetSpecialFolderPathW(0, room, which, 1) != 0 { out = from_wide(room) }
+    ffi::free(room)
+    give back out
+}
+
+-- Starts a program that goes on after this one ends.
+task start(program: word, args: word, dir: word, show: int) -> bool {
+    pilot verb = wide("open")
+    pilot file = wide(program)
+    pilot rest = wide(args)
+    pilot place = wide(dir)
+    pilot answer = ShellExecuteW(0, verb, file, rest, place, show)
+    ffi::free(place)
+    ffi::free(rest)
+    ffi::free(file)
+    ffi::free(verb)
+    give back answer > SHELL_OPENED
+}
+
+-- The shell's item list for a path, as bytes (empty when it has none).
+task item_list(path: word) -> ByteBuffer {
+    pilot mut out = ByteBuffer::new()
+    pilot p = wide(path)
+    pilot items = ILCreateFromPathW(p)
+    ffi::free(p)
+    if items == 0 { give back out }
+    pilot n = ILGetSize(items)
+    for each i in 0..n { out.write_byte(ffi::read_u8(items + i)) }
+    ILFree(items)
+    give back out
+}
+
+-- Writes one shortcut; "" or what went wrong.
+task shortcut(path: word, target: word, about: word) -> word {
+    pilot items = item_list(target)
+    if items.length() == 0 {
+        items.release()
+        give back "Windows can't find " + target
+    }
+    pilot data = lk_bytes(items, about, by_parent(target), "", target)
+    pilot why = by_write(path, data, false)
+    items.release()
+    data.release()
+    give back why
+}
+
+task reg_text(name: word, value: word) -> bool {
+    pilot key = wide(UNINSTALL_KEY)
+    pilot n = wide(name)
+    pilot v = wide(value)
+    pilot code = RegSetKeyValueW(HKEY_CURRENT_USER, key, n, REG_SZ, v, (lk_units(value).length() + 1) * 2)
+    ffi::free(v)
+    ffi::free(n)
+    ffi::free(key)
+    give back code == 0
+}
+
+task reg_number(name: word, value: int) -> bool {
+    pilot key = wide(UNINSTALL_KEY)
+    pilot n = wide(name)
+    pilot v = ffi::alloc(4)
+    ffi::write_u32(v, value)
+    pilot code = RegSetKeyValueW(HKEY_CURRENT_USER, key, n, REG_DWORD, v, 4)
+    ffi::free(v)
+    ffi::free(n)
+    ffi::free(key)
+    give back code == 0
+}
+
+task app_bytes(dir: word) -> int {
+    pilot names = by_entries(dir)
+    pilot mut sum = 0
+    for each i in 0..names.length() {
+        pilot t = fs::stat_checked(dir + "\\" + names[i])
+        if fs::result_ok(t) { sum += fs::result_size(t) }
+        fs::result_release(t)
+    }
+    give back sum
+}
+
+-- Start menu, desktop, and the entry in Settings > Apps.
+task link_windows(root: word) -> word {
+    pilot main = by_main(root)
+    pilot menu = special_folder(CSIDL_PROGRAMS)
+    if menu == "" { give back "there is no Start menu folder" }
+    pilot mut why = shortcut(menu + "\\Sortie.lnk", main, "The FREAK IDE")
+    if why != "" { give back why }
+    pilot desk = special_folder(CSIDL_DESKTOPDIRECTORY)
+    if desk != "" {
+        if cw_wants_desktop() { why = shortcut(desk + "\\Sortie.lnk", main, "The FREAK IDE") }
+        else { pilot gone = by_delete(desk + "\\Sortie.lnk") }
+    }
+    pilot setup = "\"" + by_setup(root) + "\" --dir \"" + root + "\""
+    pilot mut listed = reg_text("DisplayName", "Sortie")
+    listed = reg_text("DisplayVersion", by_version()) and listed
+    listed = reg_text("Publisher", "FREAK-lang-dev") and listed
+    listed = reg_text("DisplayIcon", main) and listed
+    listed = reg_text("InstallLocation", root) and listed
+    listed = reg_text("UninstallString", setup + " --uninstall") and listed
+    listed = reg_text("QuietUninstallString", setup + " --uninstall --quiet") and listed
+    listed = reg_text("ModifyPath", setup) and listed
+    listed = reg_text("URLInfoAbout", "https://github.com/FREAK-lang-dev/sortie") and listed
+    listed = reg_number("NoRepair", 1) and listed
+    listed = reg_number("EstimatedSize", app_bytes(by_app(root)) / 1024) and listed
+    if why == "" and not listed { why = "Windows didn't take the entry for Settings > Apps" }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, 0, 0, 0)
+    give back why
+}
+
+-- Takes all of that away. Setup itself is running from the folder: it moves
+-- to the temp folder, and a hidden command deletes it a moment later.
+task unlink_windows(root: word) -> void {
+    pilot menu = special_folder(CSIDL_PROGRAMS)
+    if menu != "" { pilot gone = by_delete(menu + "\\Sortie.lnk") }
+    pilot desk = special_folder(CSIDL_DESKTOPDIRECTORY)
+    if desk != "" { pilot gone = by_delete(desk + "\\Sortie.lnk") }
+    pilot key = wide(UNINSTALL_KEY)
+    pilot code = RegDeleteTreeW(HKEY_CURRENT_USER, key)
+    ffi::free(key)
+    pilot me = by_setup(root)
+    if by_kind(me) == 1 {
+        pilot name = "sortie-setup-" + word_from_int(process::pid()) + ".exe"
+        pilot moved = by_rename(me, process::env("TEMP") + "\\" + name)
+        if moved == "" { pilot later = start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & del \"%TEMP%\\" + name + "\"", process::env("TEMP"), SW_HIDE) }
+    }
+    if by_entries(root).length() == 0 {
+        pilot t = fs::rmdir_checked(root)
+        fs::result_release(t)
+    }
+}
+
+-- Starts Sortie so that it outlives this window.
+task start_sortie(program: word, with: word) -> void {
+    if on_windows() {
+        pilot mut args = ""
+        if with != "" and not with.contains("\"") { args = "\"" + with + "\"" }
+        pilot going = start(program, args, by_parent(program), SW_SHOWNORMAL)
+        give back
+    }
+    -- setsid gives it a process group of its own; ours closes with us
+    pilot t = process::command_new("/bin/sh")
+    process::command_arg(t, "-c")
+    process::command_arg(t, "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" >/dev/null 2>&1 </dev/null & else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi")
+    process::command_arg(t, "sh")
+    process::command_arg(t, program)
+    if with != "" { process::command_arg(t, with) }
+    pilot going = process::command_run_inherit(t, 10000)
+    process::command_release(t)
+}
+
+task main() {
+    pilot mut args: List<word> = []
+    for each i in 1..process::args_count() { args.push(process::arg(i)) }
+    cw_parse(args)
+    pilot what = cw_what()
+    if what == "wrong" {
+        say_err("Sortie Setup: " + cw_wrong())
+        say_err(cw_help())
+        process::exit(2)
+    } else if what == "help" { say cw_help() }
+    else if what == "find" { dh_tell() }
+    else if what == "check" { dh_check() }
+    else if what == "install" {
+        if dh_install() {
+            pilot mut why = ""
+            if on_windows() { why = link_windows(cw_root()) }
+            dh_installed(why)
+        }
+    } else if what == "uninstall" {
+        if dh_uninstall() {
+            if on_windows() { unlink_windows(cw_root()) }
+            dh_uninstalled()
+        }
+    } else {
+        br_open()
+        repeat while br_fly() { }
+        pilot next = br_close()
+        if next != "" { start_sortie(next, br_open_with()) }
+    }
+    process::exit(dh_exit_code())
+}
