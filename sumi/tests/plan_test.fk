@@ -31,7 +31,25 @@ task spans() -> word {
     give back out.trim()
 }
 
+-- A red bar in the scrolled view and a green box over or under it.
+task overlap(box_first: bool) -> void {
+    sumi_begin(40, 60, 16777215)
+    sumi_scroll_layer(0, 10, 40, 50, 0)
+    if box_first { sumi_rect(10, 20, 4, 3, 0, 65280, 255) }
+    sumi_clip(0, 10, 40, 50)
+    sumi_rect(2, 20, 30, 3, 0, 16711680, 255)
+    sumi_unclip()
+    if not box_first { sumi_rect(10, 20, 4, 3, 0, 65280, 255) }
+}
+
 task main() {
+    sumi_set_band(16)
+    overlap(false)
+    sumi_plan(true)
+    overlap(true)
+    sumi_plan(false)
+    test_assert("what lies on top changed", spans() == "20-23")
+
     sumi_set_band(16)
     picture(0, -1, 8421504)
     sumi_plan(false)

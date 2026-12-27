@@ -181,7 +181,7 @@ task sumi_arc_fine(cx: int, cy: int, radius: int, a0: int, a1: int, width: int, 
 task sumi_text_snapped(x: int, y: int, text: word, size: int, weight: int, color: int, alpha: int) -> void {
     if text == "" or alpha <= 0 { give back }
     pilot s = sumi_pick_face(size, weight)
-    sc_push(OP_TEXT, x, y, sumi_text_width(text, s, weight), 0, 1, color, 0, alpha, s * 8 + weight, text)
+    sc_push(OP_TEXT, x, y, sumi_text_width_snapped(text, s, weight), 0, 1, color, 0, alpha, s * 8 + weight, text)
 }
 
 -- Advance of one code point in whole pixels.
@@ -390,6 +390,19 @@ task sumi_text_width(text: word, size: int, weight: int) -> int {
         if slot >= 0 { w += sg_meta[base + slot * 6 + 5] }
     }
     give back (w + 32) / 64
+}
+
+-- Width of what sumi_text_snapped draws: the whole-pixel advances added up.
+task sumi_text_width_snapped(text: word, size: int, weight: int) -> int {
+    pilot s = sumi_pick_face(size, weight)
+    pilot base = sg_first[sumi_atlas(s, weight)]
+    pilot cps = sumi_codepoints(text)
+    pilot mut w = 0
+    for each i in 0..cps.length() {
+        pilot slot = sumi_slot(cps[i])
+        if slot >= 0 { w += (sg_meta[base + slot * 6 + 5] + 32) / 64 }
+    }
+    give back w
 }
 
 task sumi_ascent(size: int) -> int { give back glyphs_ascent(sumi_pick_size(size)) }
@@ -1033,7 +1046,9 @@ task sumi_plan(force: bool) -> void {
                 -- wholly inside the layer: tracked by rows, not bands
                 inside = ft == top and fb == bottom and fl == sb_op_left(k) and fr == sb_op_right(k)
                 if inside { inside = top >= ly and bottom <= ly + lh and sb_op_left(k) >= lx and sb_op_right(k) <= lx + lw }
-                if inside { f_sum = (f_sum * 31 + plain) % 1000000007 }
+                -- how much content it is painted over counts too
+                if inside { f_sum = ((f_sum * 31 + plain) * 31 + c_hash.length()) % 1000000007 }
+                else if seen_content and ft < fb and fl < fr { sb_mix_bands(band_fixed, ft, fb, 7) }
                 if ft < fb and fl < fr {
                     -- an opaque square fill under the whole layer moves
                     -- with it unchanged, so it costs nothing

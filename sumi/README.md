@@ -37,7 +37,7 @@ the band height).
 Weights: 0 Inter regular, 1 Inter bold, 2 Inter medium, 3 JetBrains Mono,
 4 JetBrains Mono bold. Inter is baked at the common UI sizes and the nearest
 one is used; Mono is baked at 12, 13, 14, 16 and 18. Measure with
-`sumi_text_width`, `sumi_glyph_advance`, `sumi_ascent` and `sumi_descent`.
+`sumi_text_width`, `sumi_text_width_snapped`, `sumi_glyph_advance`, `sumi_ascent` and `sumi_descent`.
 Box-drawing characters fall back to matching rules.
 
 ## Repaint only what changed
