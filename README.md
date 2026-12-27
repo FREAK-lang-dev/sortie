@@ -1,3 +1,5 @@
+<img src="docs/sortie-logo.png" alt="Sortie's logo: a green S on black shards" width="108">
+
 # Sortie
 
 The FREAK IDE, written in FREAK. Native window, FREAK-aware editor, and
@@ -24,9 +26,10 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 
 | Folder | What |
 |---|---|
-| `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/deck.fk` (file operations, system dialogs, trash), `src/hq.fk` (jobs, problems), `src/scout.fk` (file index), `src/radar.fk` (definitions), `src/app.fk` (the app) |
+| `sortie/` | the IDE package: `src/shiranui.fk` (editor core), `src/iro.fk` (highlighting), `src/tree.fk` (explorer), `src/deck.fk` (file operations, system dialogs, trash), `src/hq.fk` (jobs, problems), `src/scout.fk` (file index), `src/radar.fk` (definitions), `src/koma.fk` and `src/press.fk` (kamishibai templates), `src/zoom.fk` (window zoom), `src/app.fk` (the app) |
 | `sortie/examples/window/` | the executable (`src/main.fk`), headless scripts `tour.txt` / `big.txt` |
 | `cockpit-sumi/` | cockpit window + sumi ink, with raw key/mouse events for the editor |
+| `sumi/` | the painter with its baked fonts: Hangar's sumi 0.1.0 plus bigger code font sizes for zoom |
 | `patches/` | runtime patches the toolchain needs (see BUILD.md) |
 
 ## Try it
@@ -41,8 +44,13 @@ what's in the release.
 
 Tests: `cd sortie && freak test`.
 
+## Logo
+
+The logo is by **Akumarin**. `tools/bake_logo.py` makes the start page's and
+this page's copies from the original.
+
 ## Fonts
 
-Sortie paints with **sumi** (on Hangar, `sumi = "^0.1.0"`), which bakes
+Sortie paints with **sumi** (in `sumi/`), which bakes
 glyph atlases from Inter and JetBrains Mono, both under the SIL Open Font
 License 1.1 (https://openfontlicense.org).
