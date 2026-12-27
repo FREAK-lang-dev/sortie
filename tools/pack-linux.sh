@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build Sortie for Linux (X11) and package it as sortie-<version>-linux-x64.tar.gz.
+# Build Sortie for Linux (X11) and package it as sortie-<version>-linux-x64.tar.gz,
+# with Setup in it and next to it (sortie-setup-linux-x64).
 # Needs: a FREAK toolchain with ui::move_pixels and Freak-lang PR #429 on PATH
 # (FREAK_HOME set, see BUILD.md), a C compiler, and the X11 headers
 # (libx11-dev on Debian/Ubuntu, libX11-devel on Fedora).
@@ -18,6 +19,9 @@ cc -shared -fPIC -O2 -I"$FREAK_HOME/runtime" "$here/tools/linux/ui_x11.c" -lX11 
     { cat "$stage/build.log"; exit 1; }
 rm -f "$app/sortie.c"
 strip "$app/sortie" "$app/libfreakui_x11.so"
+# Setup rides along, so that an update brings the newest one
+"$here/tools/pack-setup.sh" linux "$out"
+cp "$out/sortie-setup-linux-x64" "$app/sortie-setup"
 cp "$here/tools/linux-README.txt" "$app/README.txt"
 cp "$here/docs/quick-start.md" "$app/QUICKSTART.md"
 tar -C "$stage" -czf "$out/$name" sortie
