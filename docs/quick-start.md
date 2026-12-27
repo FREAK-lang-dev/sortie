@@ -27,7 +27,13 @@ That writes `hangar.toml` (the project file, like a `.csproj`) and
 
 ## 3. Open it in Sortie
 
-Download the zip (Windows) or tarball (Linux) for Sortie 0.1.0.
+With Sortie Setup: run `SortieSetup.exe` (or `sortie-setup-linux-x64`) from
+the releases page, then start Sortie from the Start or applications menu.
+Newer versions show up as a green "Update to ..." in the status bar.
+Windows may say it doesn't know the program, because it isn't code-signed:
+**More info**, then **Run anyway**.
+
+Without it: download the zip (Windows) or tarball (Linux) for Sortie 0.1.0.
 
 - Windows: unzip `sortie-0.1.0-windows-x64.zip` and run `Sortie.exe`. The
   start page has **Open Folder** (or File > Open Folder, Ctrl+K Ctrl+O) and

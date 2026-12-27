@@ -68,3 +68,39 @@ its resource without anything calling into it.
 The CLI reports "Clang did not produce ... src/main" because it looks for a
 file without `.exe`; `src/main.exe` is fine. `tools/pack-windows.sh` strips it,
 makes a GUI-subsystem copy (`Sortie.exe`) next to the console one, and zips.
+
+## Sortie Setup (`catapult/`)
+
+Linux: `tools/pack-setup.sh linux` makes `dist/sortie-setup-linux-x64`, with
+the X11 backend built in. `tools/pack-linux.sh` runs it too, and puts Setup
+into the tarball.
+
+Windows: like Sortie, from `catapult/setup`, before `tools/pack-windows.sh`,
+which makes `dist/SortieSetup.exe` and puts it into the zip:
+
+```
+cd catapult/setup
+FREAK_HOME=<windows toolchain> freak build src/main.fk --c --target=windows-x64 --link=sortie_icon --lib-dir=<dir>
+```
+
+Test: `tools/test-setup.sh dist/sortie-setup-linux-x64`. To look at the
+window with made-up releases, run `tools/pretend-github.py <folder>` and
+start Setup with the two variables it prints.
+
+## What a release needs
+
+Setup finds its files by name, so a release tagged `v<version>` has to have
+all five:
+
+| File | From |
+|---|---|
+| `sortie-<version>-windows-x64.zip` | `tools/pack-windows.sh` |
+| `SortieSetup.exe` | `tools/pack-windows.sh` |
+| `sortie-<version>-linux-x64.tar.gz` | `tools/pack-linux.sh` |
+| `sortie-setup-linux-x64` | `tools/pack-linux.sh` |
+| `SHA256SUMS` | `cd dist && sha256sum sortie-* SortieSetup.exe > SHA256SUMS` |
+
+Without `SHA256SUMS`, or with a wrong line in it, Setup refuses the release.
+A tag with a `-` (`v0.2.0-rc1`) or a release marked as pre-release only goes
+to people who asked for previews (`--preview`), unless there is no stable
+release at all.
