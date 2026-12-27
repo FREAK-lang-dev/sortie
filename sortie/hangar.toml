@@ -90,6 +90,7 @@ cockpit-sumi = { path = "../cockpit-sumi" }
 shiranui = "tests/shiranui_test.fk"
 iro = "tests/iro_test.fk"
 hq = "tests/hq_test.fk"
+find = "tests/find_test.fk"
 scout = "tests/scout_test.fk"
 radar = "tests/radar_test.fk"
 deck = "tests/deck_test.fk"

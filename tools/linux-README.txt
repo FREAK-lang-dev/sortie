@@ -7,8 +7,9 @@ save, and F5 to run. Agents (wingmen) come later.
 Needs
   An X11 desktop, or Wayland with XWayland (most Wayland desktops have it),
   glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later), and
-  FREAK 0.16 installed so `freak` is on PATH (or set FREAK_HOME, or point
-  SORTIE_FREAK at the freak executable).
+  FREAK 0.16 installed. Sortie finds it on PATH, in the installer's folder
+  or on your shell's PATH (else set FREAK_HOME, or point SORTIE_FREAK at the
+  freak executable).
 
 Run it
   ./sortie                      start page: open a folder, a file, or a recent one

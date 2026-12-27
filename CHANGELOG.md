@@ -7,6 +7,12 @@
   settings.txt, `discord = private` keeps those to yourself and only says
   "Writing FREAK", and `discord = off` turns it off. Needs the Discord
   desktop app on the same computer.
+- Sortie finds FREAK when it is started from the desktop or Start menu. It
+  used to look only on its own PATH, but on Linux the installer adds FREAK to
+  the PATH in `.bashrc` / `.zshrc`, which only terminals read. Now it also
+  looks in the usual install folders, and on Linux asks your shell for its
+  PATH. The built-in terminal and tasks can run `freak` and `hangar` too.
+- Setup no longer says FREAK isn't installed in that case.
 
 ## 0.1.0 Developer Preview
 

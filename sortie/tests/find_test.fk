@@ -1,0 +1,128 @@
+-- Finding freak when Sortie's own PATH doesn't have it, as when it is
+-- started from the desktop menu.
+use std::test::{test_assert, test_assert_word}
+use self::hq::{hq_find_freak, hq_find_hangar, hq_forget_freak, hq_runnable, hq_windows, hq_poll, hq_start_shell, hq_busy, hq_line_count, hq_line, hq_term_start, hq_term_line_count, hq_term_line, hq_send_to, hq_term_stop}
+
+task fake(dir: word, says: word) -> void {
+    pilot made = process::exec("mkdir -p " + dir)
+    fs::write(dir + "/freak", "#!/bin/sh\necho \"" + says + ":$*\"\n")
+    fs::write(dir + "/hangar", "#!/bin/sh\necho \"hangar:$*\"\n")
+    pilot ready = process::exec("chmod 700 " + dir + "/freak " + dir + "/hangar")
+}
+
+-- Sortie as the desktop starts it, for a user whose home is home.
+task from_desktop(home: word) -> void {
+    process::set_env("SORTIE_FREAK", "")
+    process::set_env("FREAK_HOME", "")
+    process::set_env("PATH", "/usr/bin:/bin")
+    process::set_env("HOME", home)
+    process::set_env("SHELL", "/bin/bash")
+    hq_forget_freak()
+}
+
+-- Types line into a terminal and waits for answer to show up.
+task terminal_says(line: word, answer: word) -> bool {
+    if not hq_term_start(2, "/tmp") { give back false }
+    hq_send_to(2, line, "$ ")
+    pilot mut seen = false
+    repeat 500 times {
+        if not seen {
+            pilot changed = hq_poll()
+            for each i in 0..hq_term_line_count(2) {
+                if hq_term_line(2, i) == answer { seen = true }
+            }
+            time::sleep(10)
+        }
+    }
+    hq_term_stop(2)
+    give back seen
+}
+
+task task_says(command: word, answer: word) -> bool {
+    pilot env: List<word> = []
+    if not hq_start_shell(9, command, "/tmp", env) { give back false }
+    pilot mut seen = false
+    repeat 500 times {
+        if hq_busy(0) {
+            pilot changed = hq_poll()
+            time::sleep(10)
+        }
+    }
+    for each i in 0..hq_line_count() { if hq_line(i) == answer { seen = true } }
+    give back seen
+}
+
+-- where install.sh puts it
+task usual_folder(dir: word) -> void {
+    pilot home = dir + "/usual"
+    fake(home + "/.freak/bin", "usual")
+    from_desktop(home)
+    test_assert("the terminal runs freak", terminal_says("freak run", "usual:run"))
+    test_assert_word("in ~/.freak/bin", hq_runnable(home + "/.freak/bin/freak"), hq_find_freak())
+    test_assert_word("and hangar beside it", hq_runnable(home + "/.freak/bin/hangar"), hq_find_hangar())
+    test_assert_word("PATH grows at the end", "/usr/bin:/bin:" + home + "/.freak/bin", process::env("PATH"))
+    hq_forget_freak()
+    pilot again = hq_find_freak()
+    test_assert_word("and only once", "/usr/bin:/bin:" + home + "/.freak/bin", process::env("PATH"))
+    from_desktop(home)
+    test_assert("a task runs freak", task_says("freak build", "usual:build"))
+}
+
+-- a folder of the user's own, which only .bashrc knows, below the line that
+-- stops shells that aren't interactive
+task own_folder(dir: word) -> void {
+    pilot home = dir + "/own"
+    fake(home + "/tools", "own")
+    pilot rc = "case $- in *i*) ;; *) return;; esac\necho welcome back\nexport PATH=\"" + home + "/tools:$PATH\"\n"
+    fs::write(home + "/.bashrc", rc)
+    fs::write(home + "/.bash_profile", ". ~/.bashrc\n")
+    from_desktop(home)
+    test_assert_word("from the shell's PATH", hq_runnable(home + "/tools/freak"), hq_find_freak())
+    test_assert("the terminal runs that one", terminal_says("freak --version", "own:--version"))
+}
+
+-- startup files that never finish don't hang Sortie
+task stuck_shell(dir: word) -> void {
+    pilot home = dir + "/stuck"
+    pilot made = process::exec("mkdir -p " + home)
+    fs::write(home + "/.bash_profile", "sleep 60\n")
+    from_desktop(home)
+    pilot t0 = time::now_ms()
+    pilot found = hq_find_freak()
+    test_assert("gives up in time", time::now_ms() - t0 < 10000)
+    pilot t1 = time::now_ms()
+    pilot again = hq_find_freak()
+    test_assert("and doesn't ask on every look", time::now_ms() - t1 < 1000)
+}
+
+-- the one the user points at wins, in the terminal too
+task pointed_at(dir: word) -> void {
+    pilot home = dir + "/usual"
+    fake(dir + "/mine", "mine")
+    from_desktop(home)
+    process::set_env("PATH", home + "/.freak/bin:/usr/bin:/bin")
+    process::set_env("SORTIE_FREAK", dir + "/mine/freak")
+    test_assert_word("SORTIE_FREAK", hq_runnable(dir + "/mine/freak"), hq_find_freak())
+    test_assert("also in the terminal", terminal_says("freak x", "mine:x"))
+    from_desktop(home)
+    process::set_env("PATH", dir + "/mine:/usr/bin:/bin")
+    test_assert_word("PATH before the usual folders", hq_runnable(dir + "/mine/freak"), hq_find_freak())
+    test_assert_word("which leaves PATH alone", dir + "/mine:/usr/bin:/bin", process::env("PATH"))
+}
+
+task main() {
+    if hq_windows() { give back }
+    pilot made = fs::temp_dir("/tmp", "sortie-find-")
+    test_assert("make the test folder", fs::result_ok(made))
+    if not fs::result_ok(made) {
+        fs::result_release(made)
+        give back
+    }
+    pilot dir = fs::result_word(made)
+    fs::result_release(made)
+    usual_folder(dir)
+    own_folder(dir)
+    stuck_shell(dir)
+    pointed_at(dir)
+    pilot gone = process::exec("rm -rf " + dir)
+}

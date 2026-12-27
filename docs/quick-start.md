@@ -13,7 +13,8 @@ first (https://freaklang.dev, or the installers in the Freak-lang repo).
 
 Check with `freak --version` and `hangar --version`: the installer puts both
 in the same folder, and the steps below need both on `PATH`.
-If Sortie still can't find `freak`, set `SORTIE_FREAK` to the full path of `freak` / `freak.exe`.
+Sortie looks on `PATH`, in the installer's folder and in your shell's `PATH`.
+If it still can't find `freak`, set `SORTIE_FREAK` to the full path of `freak` / `freak.exe`.
 
 ## 2. Make a project
 
