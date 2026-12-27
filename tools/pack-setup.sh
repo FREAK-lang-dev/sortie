@@ -13,6 +13,7 @@ case "$1" in
 linux)
     : "${FREAK_HOME:?set FREAK_HOME to the FREAK toolchain}"
     stage="$(mktemp -d)"
+    trap 'rm -rf "$stage"' EXIT
     cc -c -O2 -I"$FREAK_HOME/runtime" "$here/tools/linux/ui_x11.c" -o "$stage/x11.o"
     ar rcs "$stage/libfreakui_x11.a" "$stage/x11.o"
     (cd "$here/catapult/setup" &&
