@@ -3,7 +3,7 @@
 --
 --   <root>/app/Sortie.exe      this program
 --   <root>/SortieSetup.exe     (sortie-setup on Linux)
---   <root>/installed.txt       "sortie-setup 1", "version 0.1.0", ...
+--   <root>/app/installed.txt   "sortie-setup 1", "version 0.1.0", ...
 --
 -- A copy without these (an unpacked zip, a build of your own) never looks.
 
@@ -31,7 +31,7 @@ task tk_root_of(exe: word) -> word {
     if not app.replace("\\", "/").ends_with("/app") { give back "" }
     pilot root = deck_parent(app)
     if root == "" or tree_kind_of(tk_setup(root)) != 1 { give back "" }
-    pilot t = fs::read_ticket(tree_join(root, "installed.txt"))
+    pilot t = fs::read_ticket(tree_join(app, "installed.txt"))
     pilot mut ours = false
     if fs::result_ok(t) { ours = fs::result_word(t).starts_with("sortie-setup 1") }
     fs::result_release(t)
@@ -131,6 +131,11 @@ task tk_poll() -> bool {
 task tk_update(folder: word) -> word {
     if tk_w[0] == "" { give back "this copy wasn't installed by Sortie Setup" }
     pilot mut args: List<word> = ["--update", "--dir", tk_w[0]]
+    -- the version the question named, even when a newer one just came out
+    if tk_w[1] != "" {
+        args.push("--version")
+        args.push(tk_w[1])
+    }
     if folder != "" {
         args.push("--open")
         args.push(folder)

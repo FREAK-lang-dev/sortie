@@ -40,6 +40,9 @@ task mf_newer(a: word, b: word) -> bool {
     give back ver_compare(ver_parse(a), ver_parse(b)) > 0
 }
 
+-- Whether a version is a pre-release.
+task mf_early(v: word) -> bool { give back ver_valid_strict(v) and ver_pre(ver_parse(v)) != "" }
+
 -- Takes in the API's answer. False with mf_error() when it isn't a list.
 task mf_load(text: word) -> bool {
     json_reset()
@@ -100,7 +103,7 @@ task mf_pick(platform: word, preview: bool, only: word) -> bool {
         if v != "" and not mf_flag(r, "draft") {
             seen += 1
             pilot fits = mf_asset(r, mf_archive_for(v, platform)) >= 0
-            pilot early = mf_flag(r, "prerelease") or ver_pre(ver_parse(v)) != ""
+            pilot early = mf_flag(r, "prerelease") or mf_early(v)
             if fits and only != "" {
                 if v == only { best = r best_v = v }
             } else if fits and early and not preview {
