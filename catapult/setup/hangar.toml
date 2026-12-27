@@ -1,0 +1,8 @@
+[project]
+name = "sortie-setup"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[dependencies]
+catapult = { path = ".." }
