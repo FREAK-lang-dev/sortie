@@ -1,0 +1,68 @@
+-- Picking a release from GitHub's list, and reading SHA256SUMS.
+use self::manifest::{mf_load, mf_pick, mf_error, mf_version, mf_archive_url, mf_archive_size, mf_digest, mf_sum_for, mf_newer, mf_notes}
+
+pilot mut bad: List<int> = [0]
+task same(what: word, came: word, want: word) -> void {
+    if came != want {
+        bad[0] = bad[0] + 1
+        say "FAIL {what}: came out as '{came}', want '{want}'"
+    }
+}
+task holds(what: word, fine: bool) -> void { if not fine { same(what, "no", "yes") } }
+
+-- One release as the API sends it, with files for the named systems.
+task release(tag: word, early: bool, draft: bool, files: List<word>) -> word {
+    pilot mut out = "\{\"tag_name\":\"" + tag + "\",\"prerelease\":" + bool_word(early) + ",\"draft\":" + bool_word(draft) + ",\"body\":\"notes of " + tag + "\",\"assets\":["
+    for each i in 0..files.length() {
+        if i > 0 { out = out + "," }
+        out = out + "\{\"name\":\"" + files[i] + "\",\"size\":42,\"digest\":\"sha256:ABCD\",\"browser_download_url\":\"https://x.test/" + files[i] + "\"\}"
+    }
+    give back out + "]\}"
+}
+task bool_word(b: bool) -> word { if b { give back "true" } give back "false" }
+
+task main() {
+    pilot old = release("v0.1.0", false, false, ["sortie-0.1.0-windows-x64.zip", "sortie-0.1.0-linux-x64.tar.gz", "SHA256SUMS"])
+    pilot ten = release("v0.10.0", false, false, ["sortie-0.10.0-windows-x64.zip", "SHA256SUMS"])
+    pilot nine = release("v0.9.0", false, false, ["sortie-0.9.0-windows-x64.zip", "sortie-0.9.0-linux-x64.tar.gz", "SHA256SUMS"])
+    pilot next = release("v0.11.0-rc.1", true, false, ["sortie-0.11.0-rc.1-windows-x64.zip", "sortie-0.11.0-rc.1-linux-x64.tar.gz", "SHA256SUMS"])
+    pilot hidden = release("v9.0.0", false, true, ["sortie-9.0.0-windows-x64.zip"])
+    pilot odd = release("nightly", false, false, ["sortie-nightly-windows-x64.zip"])
+    holds("load", mf_load("[" + [old, ten, nine, next, hidden, odd].join(",") + "]"))
+
+    holds("windows", mf_pick("windows", false, ""))
+    same("ten is newer than nine", mf_version(), "0.10.0")
+    same("address", mf_archive_url(), "https://x.test/sortie-0.10.0-windows-x64.zip")
+    same("size", word_from_int(mf_archive_size()), "42")
+    same("digest", mf_digest(), "abcd")
+    same("notes", mf_notes(), "notes of v0.10.0")
+    holds("linux", mf_pick("linux", false, ""))
+    same("the newest with files for linux", mf_version(), "0.9.0")
+    holds("preview", mf_pick("linux", true, ""))
+    same("pre-releases when asked", mf_version(), "0.11.0-rc.1")
+    holds("one version", mf_pick("windows", false, "0.1.0"))
+    same("that version", mf_version(), "0.1.0")
+    holds("a version that isn't there", not mf_pick("windows", false, "3.0.0"))
+    same("says so", mf_error(), "there is no Sortie 3.0.0 for this computer")
+    holds("a draft is never picked", not mf_pick("windows", true, "9.0.0"))
+
+    holds("only a pre-release", mf_load("[" + next + "]") and mf_pick("windows", false, ""))
+    same("then it counts", mf_version(), "0.11.0-rc.1")
+    holds("no release", mf_load("[]") and not mf_pick("windows", false, ""))
+    same("says there is none", mf_error(), "Sortie has no release on GitHub yet")
+    holds("not a list", not mf_load("\{\"message\":\"Not Found\"\}"))
+    holds("not JSON", not mf_load("<html>"))
+
+    holds("newer", mf_newer("0.10.0", "0.9.9"))
+    holds("same", not mf_newer("0.9.0", "0.9.0"))
+    holds("a release beats its preview", mf_newer("1.0.0", "1.0.0-rc.1"))
+    holds("nonsense is never newer", not mf_newer("soon", "0.1.0"))
+
+    pilot h = "0123456789ABCDEF".repeated(4)
+    pilot sums = h + "  a.zip\r\n" + "f".repeated(64) + " *b.zip\n" + "1".repeated(64) + "  not-a.zip\n"
+    same("sum", mf_sum_for(sums, "a.zip"), h.to_lower())
+    same("binary mark", mf_sum_for(sums, "b.zip"), "f".repeated(64))
+    same("a missing name", mf_sum_for(sums, "zip"), "")
+    if bad[0] > 0 { process::exit(1) }
+    say "manifest ok"
+}
