@@ -335,6 +335,11 @@ task deck_start_apart(program: word, args: List<word>) -> word {
         dk_open.push(line.join(" "))
         give back ""
     }
+    -- setsid says nothing about a program that can't be started
+    pilot there = fs::stat_checked(program)
+    pilot starts = fs::result_ok(there) and fs::result_kind(there) == 1 and fs::result_mode(there) / 64 % 2 == 1
+    fs::result_release(there)
+    if not starts { give back program + " isn't a program." }
     pilot apart = deck_which("setsid")
     pilot env = deck_which("env")
     if apart == "" or env == "" { give back "Couldn't find setsid, which starts it." }
