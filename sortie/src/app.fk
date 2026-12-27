@@ -24,7 +24,7 @@ use kagami::{Kagami, gaze_limit, kagami_ok, kagami_curse, kagami_release, width_
 use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has, MD_HEADING, MD_PARA, MD_CODE, MD_BULLET, MD_NUMBER, MD_QUOTE, MD_RULE, MD_TABLE, MS_BOLD, MS_ITALIC, MS_CODE, MS_LINK, MS_STRIKE}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
-use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
+use self::flight::{fp_split_args, fp_dep_count, fp_dep_name, fp_dep_spec, fp_project_name, fp_project_version, fp_show_args, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_entry, fp_dry_files, fp_last_said, fp_account, fp_login_page, fp_test_count, fp_test_name, fp_test_path, fp_test_result}
 use self::zoom::{zoom_set, zoom_step, zoom_percent, zoom_px, zoom_units, zoom_units_up, zoom_rect, zoom_stroke, zoom_line_fine, zoom_arc_fine, zoom_text, zoom_text_width, zoom_clip, zoom_scroll_layer}
 use self::tree::{tree_children, tree_root, tree_join, tree_set_root, tree_refresh, tree_count, tree_path, tree_name, tree_depth, tree_is_dir, tree_is_open, tree_toggle, tree_root_name, tree_base, tree_kind_of, tree_gone}
 
@@ -5616,6 +5616,116 @@ task hangar_job_in(proj: word, args: List<word>) -> void {
     pilot started = hq_start(0, 8, args, hg_dir[0])
 }
 
+-- Signing in and publishing, both through hangar in the output panel.
+-- [what runs: 0 nothing, 1 sign in, 2 publish's dry run, 3 publish, 4 sign
+--  out; whether the sign-in page was opened; when the question came up or
+--  got a too early Enter]
+pilot mut hp: List<int> = [0, 0, 0]
+-- The question appears by itself, maybe while someone types: an Enter this
+-- soon after isn't an answer.
+fixed pilot PUBLISH_GUARD_MS = 1000
+-- [who is signed in ("=name", "-" nobody, "" not known yet), project being
+--  published, its name and version, how many files]
+pilot mut hp_w: List<word> = ["", "", "", ""]
+
+task hangar_step(what: int, args: List<word>) -> void {
+    hangar_job(args)
+    if hq_busy(0) and hq_kind_of(0) == 8 {
+        hp[0] = what
+        hp[1] = 0
+    }
+}
+
+task hangar_sign() -> void {
+    pilot mut args: List<word> = ["hangar", "auth", "login"]
+    if hp_w[0].starts_with("=") {
+        args = ["hangar", "auth", "logout"]
+        hangar_step(4, args)
+        give back
+    }
+    hangar_step(1, args)
+    if hp[0] == 1 { status("Your browser opens; enter the code from the output there.") }
+}
+
+-- Publish always starts with a dry run; its answer is what gets confirmed.
+task hangar_publish() -> void {
+    hangar_load(true)
+    if hg_dir[0] == "" { give back }
+    if hp_w[0] == "-" {
+        status("Sign in first, then publish.")
+        give back
+    }
+    hp_w[1] = hg_dir[0]
+    hp_w[2] = hg_dir[1] + " " + hg_dir[2]
+    pilot args: List<word> = ["hangar", "publish", "--dry-run"]
+    hangar_step(2, args)
+}
+
+-- Yes to the question after the dry run.
+task hangar_publish_now(target: word) -> void {
+    hangar_load(true)
+    if not same_path(hg_dir[0], hp_w[1]) or target != hp_w[1] + "\t" + hg_dir[1] + " " + hg_dir[2] {
+        status("The project changed since the dry run, so nothing was published.")
+        give back
+    }
+    pilot args: List<word> = ["hangar", "publish"]
+    hangar_step(3, args)
+}
+
+task hangar_said() -> List<word> {
+    pilot mut out: List<word> = []
+    for each i in 0..hq_line_count() { out.push(hq_line(i)) }
+    give back out
+}
+
+-- Follows hangar's sign in and publish.
+task hangar_tick() -> void {
+    if hp[0] == 0 { give back }
+    if hq_kind_of(0) != 8 {
+        hp[0] = 0
+        give back
+    }
+    if hq_busy(0) {
+        if hp[0] == 1 and hp[1] == 0 {
+            pilot page = fp_login_page(hangar_said())
+            if page != "" {
+                hp[1] = 1
+                pilot why = deck_browse(page)
+                if why != "" { status(why) }
+            }
+        }
+        give back
+    }
+    pilot what = hp[0]
+    hp[0] = 0
+    pilot said = hangar_said()
+    pilot who = fp_account(said)
+    if who != "" { hp_w[0] = who }
+    if hq_status_of(0) == 7 { give back }
+    pilot fine = hq_status_of(0) == 2 and hq_exit_of(0) == 0
+    if what == 2 and fine {
+        pilot files = fp_dry_files(said)
+        if files >= 0 {
+            hp[2] = now()
+            ask_box(ASK_PUBLISH, hp_w[1] + "\t" + hp_w[2], "Publish " + hp_w[2] + " to Hangar (" + word_from_int(files) + " files)? A version can't be changed later.")
+            give back
+        }
+    }
+    pilot last = fp_last_said(said)
+    if what == 2 and last.contains("CHANGELOG") {
+        -- it says what the changelog lacks: open the file to write it
+        pilot log = tree_join(hp_w[1], "CHANGELOG.md")
+        if tree_kind_of(log) == 1 { pilot opened = sortie_open_file(log) }
+    }
+    if what == 3 and fine {
+        -- "PUBLISHED ..." or "SUBMITTED ... for review", before the details
+        for each i in 0..said.length() {
+            pilot t: word = said[i].trim()
+            if t.starts_with("PUBLISHED") or t.starts_with("SUBMITTED") { status(t) }
+        }
+    } else if not fine { status(last) }
+}
+
 task hangar_simple(verb: word) -> void {
     pilot mut args: List<word> = ["hangar", verb]
     hangar_job(args)
@@ -5647,12 +5757,21 @@ task paint_hangar() -> void {
     button(l1 + 60, MB_H + 98, 52, 22, "Update", "hg_update", false)
     button(l1 + 126, MB_H + 98, 64, 22, "Outdated", "hg_outdated", false)
     button(l1 + 204, MB_H + 98, 32, 22, "Tree", "hg_tree", false)
+    pilot mut sign = "Sign in"
+    pilot mut account = "Not signed in"
+    if hp_w[0].starts_with("=") {
+        sign = "Sign out"
+        account = hp_w[0].substring(1, hp_w[0].length() - 1)
+    }
+    button(l1, MB_H + 126, 60, 22, sign, "hg_sign", false)
+    button(l1 + 74, MB_H + 126, 66, 22, "Publish...", "hg_publish", false)
+    if hp_w[0] != "" { zoom_text(l1 + 152, MB_H + 141, account, 12, 0, C_DIM, 255) }
     pilot mut sum = word_from_int(hg_name.length()) + " dependencies"
     if hg_name.length() == 1 { sum = "1 dependency" }
     if hg_name.length() == 0 { sum = "No dependencies yet." }
-    zoom_text(x0 + 16, MB_H + 140, sum, 12, 0, C_DIM, 255)
-    button(x0 + sw - 96, MB_H + 126, 80, 20, "hangar.toml", "hg_manifest", false)
-    pilot top = MB_H + 152
+    zoom_text(x0 + 16, MB_H + 168, sum, 12, 0, C_DIM, 255)
+    button(x0 + sw - 96, MB_H + 154, 80, 20, "hangar.toml", "hg_manifest", false)
+    pilot top = MB_H + 180
     pilot mut most = hg_name.length() * ROW_H - (h - top)
     if most < 0 { most = 0 }
     if ap[75] > most { ap[75] = most }
@@ -5683,7 +5802,7 @@ task paint_hangar() -> void {
 -- A click on a package row: update or remove at the right edge (remove
 -- asks first); elsewhere it opens hangar.toml at that line.
 task press_hangar(x: int, y: int) -> void {
-    pilot top = MB_H + 152
+    pilot top = MB_H + 180
     if y < top or hg_dir[0] == "" { give back }
     pilot i = (y - top + ap[75]) / ROW_H
     if i < 0 or i >= hg_name.length() { give back }
@@ -9512,6 +9631,7 @@ fixed pilot ASK_REPLACE_FILES = 4
 fixed pilot ASK_DISCARD = 5
 fixed pilot ASK_COMMIT_ALL = 6
 fixed pilot ASK_HANGAR_REMOVE = 7
+fixed pilot ASK_PUBLISH = 8
 -- Ctrl+K waits this long for its second key (Ctrl+K Ctrl+O and friends)
 fixed pilot CHORD_MS = 2000
 
@@ -10561,6 +10681,8 @@ task do_action(act: word) -> void {
     else if act == "hangar" { open_hangar() }
     else if act == "hg_add" { if hg_dir[0] != "" { name_box(NAME_HANGAR_ADD, hg_dir[0], "") } }
     else if act == "hg_search" { if hg_dir[0] != "" { name_box(NAME_HANGAR_SEARCH, hg_dir[0], "") } }
+    else if act == "hg_sign" { hangar_sign() }
+    else if act == "hg_publish" { hangar_publish() }
     else if act == "hg_install" { hangar_simple("install") }
     else if act == "hg_update" { hangar_simple("update") }
     else if act == "hg_outdated" { hangar_simple("outdated") }
@@ -10863,8 +10985,16 @@ task with_warning(msg: word) -> word {
 -- Enter in the yes/no box.
 task ask_accept() -> void {
     pilot kind = ap[59]
+    if kind == ASK_PUBLISH and now() - hp[2] < PUBLISH_GUARD_MS {
+        hp[2] = now()
+        give back
+    }
     pilot target = ap_w[7]
     pl_close()
+    if kind == ASK_PUBLISH {
+        hangar_publish_now(target)
+        give back
+    }
     if kind == ASK_HANGAR_REMOVE {
         -- "name<TAB>project"
         pilot parts = target.split("\t")
@@ -11110,6 +11240,7 @@ task sortie_frame(p: Cockpit) -> bool {
     live_tick()
     koma_tick()
     press_tick()
+    hangar_tick()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()

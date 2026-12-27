@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::flight::{fp_show_args, fp_value, fp_value_kind, fp_value_count, fp_value_item, fp_split_args, fp_header, fp_pair, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_name, fp_project_version, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_dep_count, fp_dep_name, fp_dep_spec, fp_test_of_path, fp_test_result}
+use self::flight::{fp_dry_files, fp_last_said, fp_account, fp_login_page, fp_show_args, fp_value, fp_value_kind, fp_value_count, fp_value_item, fp_split_args, fp_header, fp_pair, fp_load, fp_error_count, fp_error, fp_run_count, fp_run_name, fp_run_file, fp_run_cwd, fp_run_args, fp_run_env, fp_run_flags, fp_run_index, fp_task_count, fp_task_name, fp_task_command, fp_task_cwd, fp_task_env, fp_task_index, fp_template, fp_manifest, fp_project_name, fp_project_version, fp_project_entry, fp_test_count, fp_test_name, fp_test_path, fp_dep_count, fp_dep_name, fp_dep_spec, fp_test_of_path, fp_test_result}
 
 -- values: strings with escapes, literal strings, arrays, inline tables
 task t1() -> void {
@@ -236,6 +236,23 @@ task t8() -> void {
     test_assert_int("empty outcome", 0, fp_test_result("TEST x [tests/x_test.fk]:   ").length())
 }
 
+-- hangar's sign in and publish output
+task t10() -> void {
+    pilot dry: List<word> = ["> hangar publish --dry-run", "    hangar.toml", "", "  Dry run: 12 files would be published. Nothing was uploaded.", ""]
+    test_assert_int("dry run", 12, fp_dry_files(dry))
+    pilot refused: List<word> = ["  Cannot publish: CHANGELOG.md has no entry for 0.2.0.", ""]
+    test_assert_int("refused", 0 - 1, fp_dry_files(refused))
+    test_assert_word("why", "Cannot publish: CHANGELOG.md has no entry for 0.2.0.", fp_last_said(refused))
+    test_assert_word("nobody", "-", fp_account(["  Not signed in to https://x. Run: hangar auth login"]))
+    test_assert_word("someone", "=ann", fp_account(["  SIGNED IN as ann"]))
+    test_assert_word("status", "=ann", fp_account(["  Signed in to https://x as ann"]))
+    test_assert_word("says nothing", "", fp_account(dry))
+    pilot half: List<word> = ["  Open https://x.dev/device in a browser where you're signed in,"]
+    test_assert_word("not waiting yet", "", fp_login_page(half))
+    half.push("  Waiting for approval...")
+    test_assert_word("the page", "https://x.dev/device", fp_login_page(half))
+}
+
 task main() {
     t1()
     t2()
@@ -246,4 +263,5 @@ task main() {
     t7()
     t8()
     t9()
+    t10()
 }

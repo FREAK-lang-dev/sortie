@@ -730,3 +730,51 @@ task fp_last(s: word, needle: word) -> int {
     }
     give back 0 - 1
 }
+
+-- ── hangar's answers ────────────────────────────────────────────────────
+
+-- How many files `hangar publish --dry-run` would send (-1: it refused).
+task fp_dry_files(lines: List<word>) -> int {
+    for each i in 0..lines.length() {
+        pilot t: word = lines[i].trim()
+        if t.starts_with("Dry run: ") { give back t.substring(9, t.length() - 9).split(" ")[0].to_int() }
+    }
+    give back 0 - 1
+}
+
+-- What hangar said last, trimmed ("" when it said nothing).
+task fp_last_said(lines: List<word>) -> word {
+    pilot mut out = ""
+    for each i in 0..lines.length() {
+        if lines[i].trim() != "" and not lines[i].starts_with("> ") { out = lines[i].trim() }
+    }
+    give back out
+}
+
+-- Who hangar says is signed in: "=name", "-" for nobody, "" when these
+-- lines don't say.
+task fp_account(lines: List<word>) -> word {
+    pilot mut out = ""
+    for each i in 0..lines.length() {
+        pilot t: word = lines[i].trim()
+        if t.starts_with("SIGNED IN as ") { out = "=" + t.substring(13, t.length() - 13) }
+        else if t.starts_with("Signed in to ") and t.contains(" as ") {
+            pilot parts = t.split(" as ")
+            out = "=" + parts[parts.length() - 1]
+        } else if t.starts_with("Not signed in") or t.starts_with("Signed out") or t.starts_with("Your session has expired") { out = "-" }
+    }
+    give back out
+}
+
+-- The page `hangar auth login` asks to open, once it waits for approval.
+task fp_login_page(lines: List<word>) -> word {
+    pilot mut page = ""
+    pilot mut waits = false
+    for each i in 0..lines.length() {
+        pilot t: word = lines[i].trim()
+        if t.starts_with("Open http") and page == "" { page = t.split(" ")[1] }
+        if t.starts_with("Waiting for approval") { waits = true }
+    }
+    if not waits { give back "" }
+    give back page
+}
