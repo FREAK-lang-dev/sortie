@@ -207,10 +207,12 @@ task start_sortie(program: word, with: word) -> void {
         pilot going = start(program, args, by_parent(program), SW_SHOWNORMAL)
         give back
     }
-    -- setsid gives it a process group of its own; ours closes with us
+    -- setsid gives it a process group of its own; ours closes with us. The
+    -- variable is how FREAK's runtime ties a program to its parent: with it,
+    -- Sortie couldn't start any program once Setup has closed.
     pilot t = process::command_new("/bin/sh")
     process::command_arg(t, "-c")
-    process::command_arg(t, "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" >/dev/null 2>&1 </dev/null & else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi")
+    process::command_arg(t, "unset FREAK_INTERNAL_COMMAND_FAMILY; if command -v setsid >/dev/null 2>&1; then setsid \"$@\" >/dev/null 2>&1 </dev/null & else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi")
     process::command_arg(t, "sh")
     process::command_arg(t, program)
     if with != "" { process::command_arg(t, with) }
