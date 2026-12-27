@@ -6,13 +6,15 @@ uninstalls it. Everything comes from the GitHub releases of
 
 ```
 SortieSetup.exe              the window: install, update, or uninstall
-SortieSetup.exe --quiet      the same without a window
+SortieSetup.exe --quiet      install or update without a window
+SortieSetup.exe --uninstall --quiet
 SortieSetup.exe --check      is there a newer Sortie?
 SortieSetup.exe --help       every option
 ```
 
-(`./sortie-setup` on Linux.) No administrator is needed: Sortie goes into
-`%LOCALAPPDATA%\Programs\Sortie`, or `~/.local/share/sortie` on Linux.
+(`./sortie-setup-linux-x64` on Linux.) No administrator is needed: Sortie
+goes into `%LOCALAPPDATA%\Programs\Sortie`, or `~/.local/share/sortie` on Linux
+(`$XDG_DATA_HOME/sortie` when that is set).
 
 ## What it does
 
@@ -31,7 +33,7 @@ SortieSetup.exe --help       every option
    entry in Settings > Apps; on Linux the menu entry and a `sortie` command
    in `~/.local/bin`.
 
-Uninstalling deletes the files `installed.txt` lists and nothing else.
+Uninstalling deletes the files `app/installed.txt` lists and nothing else.
 Projects and Sortie's settings stay.
 
 The checksums protect against broken downloads and swapped files, not against
@@ -54,4 +56,4 @@ first start.
 | `setup/` | the program, with the Windows calls |
 
 Build: `tools/pack-setup.sh` (see BUILD.md). Tests: `cd catapult && freak test`,
-and `tools/test-setup.sh` for the whole trip against a pretend GitHub.
+and `tools/test-setup.sh dist/sortie-setup-linux-x64` for the whole trip against a pretend GitHub.

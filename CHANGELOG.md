@@ -10,7 +10,8 @@ Setup and updates
 - Sortie Setup: one program (`SortieSetup.exe`, `sortie-setup-linux-x64`)
   that installs Sortie from its GitHub releases, updates it and uninstalls
   it. No administrator needed. It checks each download's SHA-256 before
-  touching anything, and an update that fails leaves the old Sortie running.
+  touching anything, and a download that fails leaves the installed Sortie
+  as it was.
 - An installed Sortie looks for a newer release once a day. A green "Update
   to ..." appears in the status bar; click it and Setup updates Sortie and
   opens your folder again. Help > Check for Updates looks right away, and
