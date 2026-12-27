@@ -1,6 +1,6 @@
 -- Installing, updating and uninstalling in a scratch folder.
 use self::unpack::{up_open}
-use self::bay::{by_state, by_version, by_place, by_swap, by_remove, by_app, by_setup, by_main, by_kind, by_write, by_entries, by_rename}
+use self::bay::{by_state, by_version, by_place, by_swap, by_remove, by_app, by_setup, by_main, by_kind, by_write, by_entries, by_rename, by_make_dir}
 
 fixed pilot V1 = "1f8b08000000000002ffedd3410a83301046e1394a4f60126c9af384ea42900692147afc0e7123ee15c5f76dfe309bac5e49b94ea3296d641f5605efdbaaedaa7ef5d6bbb3cff0928795037c4b8d59bf977b4a9f51705f4bf86648ef6262577ff514fd3be703fd1fd2ff3c10010000000000000000000000c085fd016aa1d28b00280000"
 fixed pilot V2 = "1f8b08000000000002ffedd3210e80300c85e11e850b10b68cc17910131846d611ae4f83227866f83ff39a9a8ae6692e754d83de21df70668ef14ef34e131eb3edbd1be7493a270d1c5a9762e7e59fea9905ffa5cffef79aeab1b7efbff7affefb2904fadfc296ceee9baf030000000000000000000000a0850b22b7db9d00280000"
@@ -31,42 +31,81 @@ task main() {
     pilot root = home + "/deep/er/Sortie"
     same("nothing yet", by_state(root), "none")
     open(V1)
-    same("place", by_place(root), "")
+    same("place", by_place(root, "0.1.0", false, true), "")
     same("half an install isn't something else", by_state(root), "none")
-    same("swap", by_swap(root, "0.1.0", false, true), "")
+    same("swap", by_swap(root), "")
     same("installed", by_state(root), "sortie")
     same("version", by_version(), "0.1.0")
     same("program", fs::read(by_main(root)), "one")
     same("a file in a folder", fs::read(by_app(root) + "/docs/a.txt"), "old")
     same("setup is kept", has(by_setup(root)), "yes")
-    same("no leftovers", word_from_int(by_entries(root).length()), "3")
+    same("no leftovers", word_from_int(by_entries(root).length()), "2")
 
     -- a file of the user's own next to Sortie moves along
     put(by_app(root) + "/mine.txt", "mine")
+    put(by_app(root) + "/docs/mine.txt", "mine too")
+    same("a folder of mine", by_make_dir(root + "/app.old-project"), "")
+    put(root + "/app.old-project/sortie", "my own")
     open(V2)
-    same("place the update", by_place(root), "")
+    same("place the update", by_place(root, "0.2.0", false, true), "")
     same("still the old one", fs::read(by_main(root)), "one")
-    same("update", by_swap(root, "0.2.0", false, true), "")
+    same("update", by_swap(root), "")
     same("new version", by_state(root) + " " + by_version(), "sortie 0.2.0")
     same("new program", fs::read(by_main(root)), "two")
     same("a file that is gone from the release", has(by_app(root) + "/docs/a.txt"), "no")
     same("mine is still there", fs::read(by_app(root) + "/mine.txt"), "mine")
     same("setup from the release", fs::read(by_setup(root)), "new setup")
+    same("mine in a folder of Sortie's too", fs::read(by_app(root) + "/docs/mine.txt"), "mine too")
     same("no leftovers after the update", word_from_int(by_entries(root).length()), "3")
 
     -- cut short between the two renames
     same("cut", by_rename(by_app(root), root + "/app.old"), "")
+    same("a look mends it", by_state(root) + " " + by_version(), "sortie 0.2.0")
+    same("the old one is back", fs::read(by_main(root)), "two")
+
+    -- cut short after them: the new one is in place, the old one not gone
+    same("cut later", by_rename(by_app(root), root + "/app.old"), "")
     open(V1)
-    same("place again", by_place(root), "")
-    same("and mended", by_swap(root, "0.1.0", false, true), "")
+    same("place the next", by_place(root, "0.3.0", false, true), "")
+    same("in place", by_rename(root + "/app.new", by_app(root)), "")
+    same("the note is the new one's", by_state(root) + " " + by_version(), "sortie 0.3.0")
+    same("undo", by_rename(by_app(root), root + "/app.new") + by_rename(root + "/app.old", by_app(root)), "")
+
+    -- an app.new that isn't Setup's
+    same("clear", by_rename(root + "/app.new", home + "/gone"), "")
+    same("a folder", by_make_dir(root + "/app.new"), "")
+    put(root + "/app.new/diary.txt", "dear diary")
+    open(V1)
+    same("place over it", by_place(root, "0.1.0", false, true), "there is something else in " + root + "/app.new")
+    same("the diary", fs::read(root + "/app.new/diary.txt"), "dear diary")
+    pilot moved = by_rename(root + "/app.new", home + "/diary")
+    pilot other = home + "/other"
+    same("another folder", by_make_dir(other + "/app.new"), "")
+    put(other + "/app.new/diary.txt", "dear diary")
+    same("isn't half an install", by_state(other), "other")
+
+    open(V1)
+    same("place again", by_place(root, "0.1.0", false, true), "")
+    same("and mended", by_swap(root), "")
     same("mine survived that too", fs::read(by_app(root) + "/mine.txt"), "mine")
 
+    -- my file where the new release has one of its own: an older copy's list
+    -- must not take it away
+    pilot kept = by_make_dir(root + "/app.old1")
+    put(root + "/app.old1/sortie", "mine")
     same("uninstall", by_remove(root), "")
     same("Sortie is gone", has(by_main(root)), "no")
+    same("nor folders that aren't Setup's", fs::read(root + "/app.old-project/sortie") + fs::read(root + "/app.old1/sortie"), "my ownmine")
     same("mine isn't", fs::read(by_app(root) + "/mine.txt"), "mine")
     same("then it isn't ours any more", by_state(root), "other")
     open(V1)
-    same("and never installed into", by_swap(root, "0.1.0", false, true), "there is something else in " + root)
+    same("and never installed into", by_swap(root), "there is something else in " + root)
+
+    -- Setup's own download may be in the folder it installs to
+    pilot fresh = home + "/fresh"
+    same("fresh", by_make_dir(fresh), "")
+    put(by_setup(fresh), "setup")
+    same("only Setup there", by_state(fresh), "none")
     if bad[0] > 0 { process::exit(1) }
     say "bay ok"
 }

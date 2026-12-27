@@ -54,15 +54,17 @@ task t3() -> void {
     pilot mut exe = root + "/app/sortie"
     if hq_windows() { exe = root + "\\app\\Sortie.exe" }
     test_assert_word("empty folder", "", tk_root_of(exe))
+    pilot app = fs::mkdir_checked(root + "/app")
     pilot a = fs::write_checked(tk_setup(root), "x")
     test_assert_word("no list of files", "", tk_root_of(exe))
-    pilot b = fs::write_checked(root + "/installed.txt", "something else\n")
+    pilot b = fs::write_checked(root + "/app/installed.txt", "something else\n")
     test_assert_word("someone else's list", "", tk_root_of(exe))
-    pilot c = fs::write_checked(root + "/installed.txt", "sortie-setup 1\nversion 0.1.0\n")
+    pilot c = fs::write_checked(root + "/app/installed.txt", "sortie-setup 1\nversion 0.1.0\n")
     test_assert_word("installed", root, tk_root_of(exe))
     test_assert_word("another folder name", "", tk_root_of(exe.replace("app", "bin")))
     pilot d = fs::delete(tk_setup(root))
-    pilot e = fs::delete(root + "/installed.txt")
+    pilot e = fs::delete(root + "/app/installed.txt")
+    pilot g = fs::rmdir_checked(root + "/app")
     pilot f = fs::rmdir_checked(root)
 }
 
