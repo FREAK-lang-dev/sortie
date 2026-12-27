@@ -92,6 +92,20 @@ task km_hole_end(s: word, at: int) -> int {
     give back 0 - 1
 }
 
+-- Where each { of s ends (-1 for one that never does), all in one pass.
+task km_hole_ends(s: word) -> List<int> {
+    pilot mut out: List<int> = []
+    if not s.contains("\{") { give back out }
+    out = List::filled(0 - 1, s.length())
+    pilot mut open: List<int> = []
+    for each i in 0..s.length() {
+        pilot b = s.byte_at(i)
+        if b == 123 { open.push(i) }
+        if b == 125 and open.length() > 0 { out[open.pop()] = i }
+    }
+    give back out
+}
+
 task km_has(list: List<word>, w: word) -> bool {
     for each i in 0..list.length() {
         if list[i] == w { give back true }
@@ -418,7 +432,8 @@ task km_check(text: word) -> void {
                 if depth < 0 { depth = 0 }
             }
         } else if t.starts_with("@--") {
-            -- a comment
+            -- a comment; its line still counts
+            if markup != "" { markup = markup + "\n" }
         } else if t.starts_with("@") or t == "}" or (t.starts_with("}") and km_after(t, 1).trim().starts_with("@else")) {
             km_read_markup(markup, markup_at)
             markup = ""
@@ -686,6 +701,7 @@ task km_read_markup(s: word, at: int) -> void {
         give back
     }
     pilot n = s.length()
+    pilot ends = km_hole_ends(s)
     pilot mut line = at
     pilot mut i = 0
     repeat while i < n {
@@ -701,7 +717,7 @@ task km_read_markup(s: word, at: int) -> void {
             }
             i += 3
         } else if b == 123 {
-            pilot close = km_hole_end(s, i)
+            pilot close = ends[i]
             if close < 0 {
                 km_say(line, "A \{ with no } after it; write \\\{ for a plain brace.")
                 i += 1
@@ -876,21 +892,31 @@ task km_close_tag(tag: word, line: int) -> void {
 
 -- What a project's main presses: [templates' folder, pressed module], from
 -- its press_dir("komas", "src/komas.fk") call; [] when it presses nothing on
--- KS_PRESS=1.
+-- KS_PRESS=1. The call is the first one from where KS_PRESS is asked about;
+-- one further up counts when it is the only one (a helper main calls).
 task km_press_call(text: word) -> List<word> {
     pilot mut out: List<word> = []
-    if not text.contains("KS_PRESS") { give back out }
+    pilot mut above: List<word> = []
+    pilot mut asked = false
     pilot lines = text.split("\n")
     for each i in 0..lines.length() {
         pilot line = lines[i].trim()
-        if out.length() == 0 and not line.starts_with("--") and line.contains("press_dir(\"") {
+        pilot code = not line.starts_with("--")
+        if code and line.contains("KS_PRESS") { asked = true }
+        if code and out.length() == 0 and line.contains("press_dir(\"") {
             pilot parts = line.split("press_dir(")[1].split("\"")
             if parts.length() >= 5 and parts[1] != "" and parts[3] != "" {
-                out.push(parts[1])
-                out.push(parts[3])
+                if asked {
+                    out.push(parts[1])
+                    out.push(parts[3])
+                } else {
+                    above.push(parts[1])
+                    above.push(parts[3])
+                }
             }
         }
     }
+    if asked and out.length() == 0 and above.length() == 2 { give back above }
     give back out
 }
 
@@ -898,10 +924,10 @@ task km_press_call(text: word) -> List<word> {
 -- press (kamishibai's docs).
 task km_stub() -> word { give back "use kamishibai::\{Koma}\ntask press_stage(k: Koma) -> bool \{ give back false }\n" }
 
--- Whether the press said it wrote its module.
-task km_pressed(lines: List<word>) -> bool {
+-- Whether the press said it wrote `module`.
+task km_pressed(lines: List<word>, module: word) -> bool {
     for each i in 0..lines.length() {
-        if lines[i].starts_with("press: ") and lines[i].contains(" -> ") { give back true }
+        if lines[i].starts_with("press: ") and lines[i].trim().ends_with(" -> " + module) { give back true }
     }
     give back false
 }

@@ -9,8 +9,8 @@
 -- its old text back.
 
 use self::hq::{hq_start_env, hq_stop, hq_busy, hq_press_lines, hq_exit_of, hq_status_of, hq_absolute}
-use self::koma::{km_press_call, km_stub, km_pressed, km_press_problems}
-use self::tree::{tree_join}
+use self::koma::{km_press_call, km_stub, km_pressed, km_press_problems, km_has}
+use self::tree::{tree_join, tree_base}
 
 fixed pilot PX_SLOT = 6
 fixed pilot PX_IDLE = 0
@@ -19,9 +19,11 @@ fixed pilot PX_IDLE = 0
 fixed pilot PX_EMPTY = 1
 fixed pilot PX_OLD = 2
 
--- [state, whether the module was there before, whether the last press failed]
-pilot mut px: List<int> = [0, 0, 0]
--- [project, module's path, its text before, templates' folder]
+-- [state, whether the module was there before]
+pilot mut px: List<int> = [0, 0]
+-- projects whose last press didn't end well
+pilot mut px_bad: List<word> = []
+-- [project, module's path, its text before, its path as main() has it]
 pilot mut px_w: List<word> = ["", "", "", ""]
 -- the problems the last press found, as freak check prints them
 pilot mut px_out: List<word> = []
@@ -59,57 +61,92 @@ task px_changed(path: word) -> int {
     give back out
 }
 
--- The folder of templates proj's program presses ("" none); `entry` is its
--- main file, from hangar.toml.
-task press_folder(proj: word, entry: word) -> word {
-    if proj == "" or entry == "" { give back "" }
+-- What proj's program presses: [templates' folder, module, module's path as
+-- main() has it], [] when it doesn't press. `entry` is its main file, from
+-- hangar.toml. The press writes over the module, so that has to be a file of
+-- the project which a press wrote (or none yet).
+task px_target(proj: word, entry: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if proj == "" or entry == "" { give back out }
     pilot main_text = px_read(px_path(proj, entry))
-    if main_text.length() == 0 { give back "" }
+    if main_text.length() == 0 { give back out }
     pilot call = km_press_call(main_text[0])
-    if call.length() < 2 { give back "" }
-    give back px_path(proj, call[0])
+    if call.length() < 2 or hq_absolute(call[1]) or km_has(call[1].replace("\\", "/").split("/"), "..") { give back out }
+    pilot module = tree_join(proj, call[1])
+    pilot now_text = px_read(module)
+    if now_text.length() > 0 and now_text[0].trim() != "" and not now_text[0].contains("task press_stage(") { give back out }
+    out.push(px_path(proj, call[0]))
+    out.push(module)
+    out.push(call[1])
+    give back out
 }
 
--- Whether a template is newer than the module pressed from it, or the last
--- press of proj failed (its module's old text was written again since).
+-- The folder of templates proj's program presses ("" none).
+task press_folder(proj: word, entry: word) -> word {
+    pilot what = px_target(proj, entry)
+    if what.length() == 0 { give back "" }
+    give back what[0]
+}
+
+-- Whether proj has to be pressed before it runs: a template is newer than
+-- the module, one came or went since (that changes the folder's own time),
+-- the module is still the empty one, or the last press failed.
 task press_stale(proj: word, entry: word) -> bool {
-    pilot dir = press_folder(proj, entry)
-    if dir == "" { give back false }
-    if px[2] == 1 and px_w[0] == proj { give back true }
-    pilot main_text = px_read(px_path(proj, entry))
-    pilot made = px_changed(px_path(proj, km_press_call(main_text[0])[1]))
-    pilot mut stale = false
+    pilot what = px_target(proj, entry)
+    if what.length() == 0 { give back false }
+    if km_has(px_bad, proj) { give back true }
+    pilot dir: word = what[0]
+    pilot made = px_changed(what[1])
+    pilot module = px_read(what[1])
+    pilot empty = module.length() == 0 or module[0] == km_stub()
+    -- a module among its templates changes their folder itself
+    pilot apart = tree_join(dir, tree_base(what[1])) != what[1]
+    pilot mut stale = apart and made >= 0 and px_changed(dir) > made
     pilot t = fs::list_dir_checked(dir)
     if fs::result_ok(t) {
         for each i in 0..fs::result_count(t) {
             pilot name = fs::result_entry(t, i)
-            if name.ends_with(".koma") and px_changed(tree_join(dir, name)) > made { stale = true }
+            if name.ends_with(".koma") and (empty or px_changed(tree_join(dir, name)) > made) { stale = true }
         }
     }
     fs::result_release(t)
     give back stale
 }
 
+task px_mark(proj: word, bad: bool) -> void {
+    pilot mut others: List<word> = []
+    for each i in 0..px_bad.length() { if px_bad[i] != proj { others.push(px_bad[i]) } }
+    if bad { others.push(proj) }
+    px_bad = others
+}
+
 -- Starts pressing proj. False when its program doesn't press.
 task press_start(proj: word, entry: word) -> bool {
     if press_busy() { press_stop() }
-    if press_folder(proj, entry) == "" { give back false }
-    pilot call = km_press_call(px_read(px_path(proj, entry))[0])
-    px[2] = 1
+    pilot what = px_target(proj, entry)
+    if what.length() == 0 { give back false }
+    px_mark(proj, true)
     px_out.clear()
     px_w[0] = proj
-    px_w[1] = px_path(proj, call[1])
-    px_w[3] = call[0]
-    pilot old = px_read(px_w[1])
-    px[1] = 0
+    px_w[1] = what[1]
     px_w[2] = ""
-    if old.length() > 0 {
+    px_w[3] = what[2]
+    px[1] = 0
+    pilot t = fs::read_ticket(what[1])
+    pilot found = fs::result_ok(t)
+    pilot missing = fs::result_missing(t)
+    if found {
         px[1] = 1
-        px_w[2] = old[0]
+        px_w[2] = fs::result_word(t)
     }
-    if not px_write(px_w[1], km_stub()) {
-        px_out.push("press error: Couldn't write " + call[1] + ", so the templates weren't pressed.")
-        px_out.push(" --> " + px_w[1] + ":1:1")
+    fs::result_release(t)
+    -- there but unreadable: its text couldn't be put back
+    pilot readable = found or missing
+    if not readable or not px_write(what[1], km_stub()) {
+        pilot mut verb = "write "
+        if not readable { verb = "read " }
+        px_out.push("press error: Couldn't " + verb + what[2] + ", so the templates weren't pressed.")
+        px_out.push(" --> " + what[1] + ":1:1")
         give back false
     }
     px[0] = PX_EMPTY
@@ -123,19 +160,25 @@ task px_run() -> void {
     pilot started = hq_start_env(PX_SLOT, 9, args, px_w[0], env)
 }
 
--- The module as it was before the press.
-task px_restore() -> void {
-    if px[1] == 0 { give back }
+-- The module as it was before the press; false when it couldn't be put back.
+task px_restore() -> bool {
+    if px[1] == 0 { give back true }
     pilot now_text = px_read(px_w[1])
-    if now_text.length() > 0 and now_text[0] != km_stub() { give back }
-    pilot fine = px_write(px_w[1], px_w[2])
+    if now_text.length() > 0 and now_text[0] != km_stub() { give back true }
+    give back px_write(px_w[1], px_w[2])
+}
+
+-- Whether the module is there and isn't the empty one.
+task px_made() -> bool {
+    pilot now_text = px_read(px_w[1])
+    give back now_text.length() > 0 and now_text[0] != km_stub()
 }
 
 -- Gives up a press that is running.
 task press_stop() -> void {
     if not press_busy() { give back }
     hq_stop(PX_SLOT)
-    px_restore()
+    pilot back_again = px_restore()
     px[0] = PX_IDLE
 }
 
@@ -145,12 +188,12 @@ task press_poll() -> int {
     if not press_busy() or hq_busy(PX_SLOT) { give back 0 }
     pilot lines = hq_press_lines()
     px_out.clear()
-    if hq_status_of(PX_SLOT) == 2 and hq_exit_of(PX_SLOT) == 0 and km_pressed(lines) {
+    if hq_status_of(PX_SLOT) == 2 and hq_exit_of(PX_SLOT) == 0 and km_pressed(lines, px_w[3]) and px_made() {
         px[0] = PX_IDLE
-        px[2] = 0
+        px_mark(px_w[0], false)
         give back 1
     }
-    px_restore()
+    pilot back_again = px_restore()
     pilot said = km_press_problems(lines)
     if said.length() == 0 and px[0] == PX_EMPTY and px[1] == 1 and hq_exit_of(PX_SLOT) != 0 {
         px[0] = PX_OLD
@@ -160,6 +203,7 @@ task press_poll() -> int {
     px[0] = PX_IDLE
     for each i in 0..said.length() { px_out.push(said[i]) }
     if said.length() == 0 { px_why(lines) }
+    if not back_again { px_out.push("Project error: Couldn't put back " + px_w[3] + "; it stays empty until the next press works.") }
     give back 2
 }
 

@@ -3481,15 +3481,16 @@ task tab_is_koma() -> bool {
 }
 
 -- What each line of the open template starts in (km_tokens), for
--- [tab id, changes].
-pilot mut ks_of: List<int> = [0 - 1, 0 - 1]
+-- [tab id, changes, fills].
+pilot mut ks_of: List<int> = [0 - 1, 0 - 1, 0 - 1]
 pilot mut ks_state: List<int> = []
 
 task koma_states() -> void {
     pilot id = tb_id[ap[1]]
-    if ks_of[0] == id and ks_of[1] == sh_changes() { give back }
+    if ks_of[0] == id and ks_of[1] == sh_changes() and ks_of[2] == sh_fills() { give back }
     ks_of[0] = id
     ks_of[1] = sh_changes()
+    ks_of[2] = sh_fills()
     ks_state.clear()
     pilot mut state = 0
     for each i in 0..sh_line_count() {
@@ -3535,13 +3536,20 @@ pilot mut kp_line: List<int> = []
 pilot mut kp_msg: List<word> = []
 -- [tab id, changes seen, when they changed, changes checked]
 pilot mut kc: List<int> = [0 - 1, 0 - 1, 0, 0 - 1]
--- what starts once the press is done: 0 nothing, else start_job's kind
+-- what starts once the press is done: 0 nothing, 7 one test, else
+-- start_job's kind
 pilot mut kj: List<int> = [0]
+-- [its project, run configuration, sortie.toml's folder, test's name, test's
+--  file], as they were when it was asked for
+pilot mut kj_w: List<word> = ["", "", "", "", ""]
+-- the folder whose komas and gifts are noted (koma_offers)
+pilot mut ko_dir: List<word> = [""]
 fixed pilot KOMA_CHECK_MS = 300
 
 -- Checks a template's text; what is wrong with it becomes problems, along
 -- with what the last press said about it.
 task koma_problems(path: word, text: word) -> void {
+    if ko_dir[0] != dir_of(path) { koma_offers(path) }
     km_check(text)
     pilot mut lines: List<word> = []
     pilot mut at: List<int> = []
@@ -3566,6 +3574,7 @@ task koma_problems(path: word, text: word) -> void {
 task koma_offers(path: word) -> void {
     km_forget_offers()
     pilot dir = dir_of(path)
+    ko_dir[0] = dir
     pilot t = fs::list_dir_checked(dir)
     if fs::result_ok(t) {
         for each i in 0..fs::result_count(t) {
@@ -3603,7 +3612,9 @@ task koma_tick() -> void {
     if kc[0] != tb_id[a] {
         kc[0] = tb_id[a]
         kc[1] = sh_changes()
-        kc[3] = sh_changes()
+        -- unsaved edits may have been left before their check came
+        kc[2] = now()
+        if sh_dirty() { kc[3] = 0 - 1 } else { kc[3] = sh_changes() }
         give back
     }
     if kc[1] != sh_changes() {
@@ -3633,7 +3644,8 @@ task press_saved(path: word) -> void {
     pilot entry = entry_of(proj)
     pilot folder = press_folder(proj, entry)
     if folder == "" or not same_path(canon_or(folder), dir_of(canon(path))) { give back }
-    if hq_busy(0) {
+    -- nor in the middle of another project's press that a run waits for
+    if hq_busy(0) or (kj[0] > 0 and press_busy() and not same_path(press_project(), proj)) {
         status("Saved " + tree_base(path) + "; it is pressed at the next run.")
         give back
     }
@@ -3642,22 +3654,31 @@ task press_saved(path: word) -> void {
 
 -- Before a build, run or test (kind, as start_job has it): templates newer
 -- than what was pressed from them are pressed first. True when the job has
--- to wait for that.
+-- to wait for that (kj, kj_w) or can't start.
 task press_first(proj: word, kind: int) -> bool {
-    if press_busy() and same_path(press_project(), proj) {
-        kj[0] = kind
-        give back true
-    }
-    pilot entry = entry_of(proj)
-    if not press_stale(proj, entry) { give back false }
-    hq_stop(0)
-    if not press_start(proj, entry) {
-        press_told(proj)
-        give back true
+    kj[0] = 0
+    if not press_busy() or not same_path(press_project(), proj) {
+        pilot entry = entry_of(proj)
+        if not press_stale(proj, entry) { give back false }
+        hq_stop(0)
+        if not press_start(proj, entry) {
+            press_told(proj)
+            give back true
+        }
     }
     kj[0] = kind
+    kj_w[0] = proj
+    kj_w[1] = run_pick()
+    kj_w[2] = plan_dir()
     status("Pressing the templates first...")
     give back true
+}
+
+-- Starts what waited for the press, unless something else was started since.
+task press_go_on(kind: int) -> void {
+    if hq_busy(0) { give back }
+    if kind == 7 { test_start(kj_w[0], kj_w[3], kj_w[4]) }
+    else { start_in(kj_w[0], kind, kj_w[1], kj_w[2]) }
 }
 
 -- Puts what the press said into the Problems panel.
@@ -3705,7 +3726,7 @@ task press_tick() -> void {
     press_told(press_project())
     if ended == 1 {
         status("Pressed the templates.")
-        if next > 0 { start_job(next) }
+        if next > 0 { press_go_on(next) }
         give back
     }
     pilot mut msg = "The templates didn't press; see Problems."
@@ -4955,6 +4976,7 @@ task project_look(path: word) -> word {
 -- Auto save (auto) skips files that changed on disk since (tb_clash).
 task save_all(auto: bool) -> word {
     pilot mut failed = ""
+    pilot mut templates: List<word> = []
     for each i in 0..tb_path.length() {
         if auto and not auto_save_ok(i) {
             -- the user decides about the other version
@@ -4974,6 +4996,7 @@ task save_all(auto: bool) -> word {
                 tb_clash[i] = 0
                 pilot was_prefs = prefs_saved(tb_path[i])
                 plan_saved(tb_path[i])
+                if tb_path[i].ends_with(".koma") { templates.push(tb_path[i]) }
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -4981,13 +5004,19 @@ task save_all(auto: bool) -> word {
             fs::result_release(t)
         }
     }
+    -- once everything is written; one press takes a whole folder
+    for each i in 0..templates.length() {
+        pilot mut first = true
+        for each j in 0..i { if dir_of(templates[j]) == dir_of(templates[i]) { first = false } }
+        if first { press_saved(templates[i]) }
+    }
     give back failed
 }
 
--- Stops the running job, or the press a job waits for.
+-- Stops the running job and the press.
 task stop_job() -> void {
-    if kj[0] > 0 {
-        kj[0] = 0
+    kj[0] = 0
+    if press_busy() {
         press_stop()
         status("Stopped.")
     }
@@ -5011,8 +5040,14 @@ task start_job(kind: int) -> void {
     }
     pilot proj = project_of(target)
     if press_first(proj, kind) { give back }
-    if kind == 3 and run_pick() != "" {
-        run_config(run_pick(), proj)
+    start_in(proj, kind, run_pick(), plan_dir())
+}
+
+-- The same with everything saved and pressed: project proj ("" none), run
+-- configuration `pick` of the sortie.toml in plan_at.
+task start_in(proj: word, kind: int, pick: word, plan_at: word) -> void {
+    if kind == 3 and pick != "" {
+        run_config(pick, proj, plan_at)
         give back
     }
     pilot mut verb = "run"
@@ -5149,8 +5184,7 @@ task plan_folder(dir: word, sub: word) -> word {
 }
 
 -- Runs configuration `name` of the project proj ("" a lone folder).
-task run_config(name: word, proj: word) -> void {
-    pilot dir = plan_dir()
+task run_config(name: word, proj: word, dir: word) -> void {
     pilot found = load_plan(dir)
     pilot i = fp_run_index(name)
     if i < 0 {
@@ -5274,6 +5308,7 @@ task run_task(name: word) -> void {
         status(unsaved + ", so nothing was started.")
         give back
     }
+    if still_pressing() { give back }
     pilot dir = plan_dir()
     pilot found = load_plan(dir)
     pilot i = fp_task_index(name)
@@ -5422,6 +5457,15 @@ task test_run_one(at: int) -> void {
         status(unsaved + ", so nothing was started.")
         give back
     }
+    if press_first(proj, 7) {
+        kj_w[3] = name
+        kj_w[4] = file
+        give back
+    }
+    test_start(proj, name, file)
+}
+
+task test_start(proj: word, name: word, file: word) -> void {
     tests_load(false)
     pilot i = test_index(name)
     if not same_path(tx_dir[0], proj) or i < 0 or tx_path[i] != file {
@@ -5680,12 +5724,21 @@ task hangar_job_in(proj: word, args: List<word>) -> void {
         status(unsaved + ", so nothing was started.")
         give back
     }
+    if still_pressing() { give back }
     ap[30] = 1
     ap[32] = 0
     ap[34] = 1
     ap_w[5] = ""
     drop_input_paste(0)
     pilot started = hq_start(0, 8, args, hg_dir[0])
+}
+
+-- While a press runs, the pressed module on disk is an empty one: nothing
+-- that reads the project from there may start.
+task still_pressing() -> bool {
+    if not press_busy() { give back false }
+    status("The templates are still being pressed; try again in a moment.")
+    give back true
 }
 
 -- Signing in and publishing, both through hangar in the output panel.
@@ -5721,6 +5774,12 @@ task hangar_sign() -> void {
 
 -- Publish always starts with a dry run; its answer is what gets confirmed.
 task hangar_publish() -> void {
+    -- saved first: the question names the version hangar reads from disk
+    pilot unsaved = save_all(false)
+    if unsaved != "" {
+        status(unsaved + ", so nothing was started.")
+        give back
+    }
     hangar_load(true)
     if hg_dir[0] == "" { give back }
     if hp_w[0] == "-" {
@@ -5736,7 +5795,9 @@ task hangar_publish() -> void {
 -- Yes to the question after the dry run.
 task hangar_publish_now(target: word) -> void {
     hangar_load(true)
-    if not same_path(hg_dir[0], hp_w[1]) or target != hp_w[1] + "\t" + hg_dir[1] + " " + hg_dir[2] {
+    pilot mut edited = ap[1] >= 0 and tb_path[ap[1]] != "" and sh_dirty()
+    for each i in 0..tb_dirty.length() { if i != ap[1] and tb_dirty[i] == 1 and tb_path[i] != "" { edited = true } }
+    if edited or not same_path(hg_dir[0], hp_w[1]) or target != hp_w[1] + "\t" + hg_dir[1] + " " + hg_dir[2] {
         status("The project changed since the dry run, so nothing was published.")
         give back
     }
@@ -7593,7 +7654,8 @@ task load_prefs() -> void {
 -- bigger or smaller (zoom.fk). settings.txt remembers it: zooming only notes
 -- the time, and the file is written once it has been still for a moment.
 
--- [when the zoom last changed and isn't saved yet (0 = saved)]
+-- [when the zoom last changed and isn't saved yet (0 = saved, -1 = saving
+--  failed: it stays as it is, and closing tries once more)]
 pilot mut zoom_unsaved: List<int> = [0]
 fixed pilot ZOOM_SAVE_MS = 1000
 fixed pilot ZOOM_LOWEST = 50
@@ -7619,8 +7681,8 @@ task zoom_window(up: bool) -> void {
 -- Writes the zoom to settings.txt a moment after the last step, or right
 -- away when Sortie closes.
 task zoom_save_tick(closing: bool) -> void {
-    if zoom_unsaved[0] == 0 or (not closing and now() - zoom_unsaved[0] < ZOOM_SAVE_MS) { give back }
-    zoom_unsaved[0] = 0
+    if zoom_unsaved[0] == 0 or (not closing and (zoom_unsaved[0] < 0 or now() - zoom_unsaved[0] < ZOOM_SAVE_MS)) { give back }
+    zoom_unsaved[0] = 0 - 1
     pilot path = settings_path()
     if path == "" { give back }
     pilot mut text = prefs_template()
@@ -7633,8 +7695,11 @@ task zoom_save_tick(closing: bool) -> void {
     if not found and not missing { give back }
     if missing { make_config_dir() }
     pilot w = fs::write_checked(path, prefs_with(text, "zoom", word_from_int(zoom_percent())))
-    if not fs::result_ok(w) { status("The zoom wasn't saved: " + fs::result_error(w)) }
+    pilot fine = fs::result_ok(w)
+    if not fine { status("The zoom wasn't saved: " + fs::result_error(w)) }
     fs::result_release(w)
+    if not fine { give back }
+    zoom_unsaved[0] = 0
     if not closing { load_prefs() }
 }
 
@@ -9801,7 +9866,7 @@ task menu_enabled(act: word) -> bool {
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" }
-    if act == "stop" { give back hq_busy(0) or kj[0] > 0 }
+    if act == "stop" { give back hq_busy(0) or press_busy() }
     if act == "stop_terminal" { give back hq_term_live(ap[73]) and tm_has(ap[73]) }
     if act == "kill_terminal" { give back tm_open.length() > 0 }
     if act == "split_terminal" { give back tm_open.length() < 4 }

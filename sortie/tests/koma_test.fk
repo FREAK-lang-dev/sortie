@@ -40,6 +40,17 @@ task t1() -> void {
     test_assert_int("so does a comment", 4, km_state_after())
 }
 
+-- lines are counted through comments, and stray braces are cheap
+task t8() -> void {
+    test_assert("a comment's line counts", found("@koma a\n<p>\n@-- hi\n\{missing}\n</p>").starts_with("4 "))
+    test_assert("a hole after a stray brace", found("@koma a\n\{x\{gone}").contains("Unknown name gone"))
+    pilot stray: List<word> = List::filled("\{", 20000)
+    pilot began = time::monotonic_ns()
+    km_check("@koma a\n" + stray.join(" "))
+    test_assert_int("each stray brace is told", 20000, km_problem_count())
+    test_assert("quickly", time::monotonic_ns() - began < 5000000000)
+}
+
 -- kamishibai's own examples are fine
 task t2() -> void {
     km_forget_offers()
@@ -77,8 +88,14 @@ task t4() -> void {
     test_assert_word("the folder", "komas", call[0])
     test_assert_word("the module", "src/komas.fk", call[1])
     test_assert_int("a program that doesn't press", 0, km_press_call("task main() \{ }").length())
-    test_assert("pressed", km_pressed(["press: 3 koma(s) from 3 file(s) -> src/komas.fk"]))
-    test_assert("not pressed", not km_pressed(["komas/a.koma:3: a '}' with no open @if"]))
+    test_assert("pressed", km_pressed(["press: 3 koma(s) from 3 file(s) -> src/komas.fk"], "src/komas.fk"))
+    test_assert("not pressed", not km_pressed(["komas/a.koma:3: an '}' with no open @if"], "src/komas.fk"))
+    test_assert("another module isn't this one", not km_pressed(["press: 3 koma(s) from 3 file(s) -> src/other.fk"], "src/komas.fk"))
+    pilot two = "task spare() \{ press_dir(\"other\", \"src/other.fk\") }\n"
+    pilot right = km_press_call(two + "task main() \{\n  if process::env(\"KS_PRESS\") == \"1\" \{\n    press_dir(\"komas\", \"src/komas.fk\")\n  }\n}")
+    test_assert_word("the call main makes, not a spare one", "src/komas.fk", right[1])
+    test_assert_word("a helper above main", "src/other.fk", km_press_call(two + "if process::env(\"KS_PRESS\") == \"1\" \{ spare() }")[1])
+    test_assert_int("two helpers: can't tell", 0, km_press_call(two + two + "if process::env(\"KS_PRESS\") == \"1\" \{ spare() }").length())
     pilot p = km_press_problems(["komas/a.koma:3: unknown directive @x: y"])
     test_assert_word("the message", "press error: unknown directive @x: y", p[0])
     test_assert_word("the place", " --> komas/a.koma:3:1", p[1])
@@ -86,6 +103,7 @@ task t4() -> void {
 
 task main() {
     t1()
+    t8()
     t2()
     t3()
     t4()
