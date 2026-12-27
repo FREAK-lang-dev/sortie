@@ -54,6 +54,12 @@ Script lines: `frame kind key char button pressed x y dy` (kinds 1 quit, 2 key,
 damage plan (moved rect, repainted rows). `SUMI_FULL_REPAINT=1` turns damage
 repaint off.
 
+## Discord
+
+`CL_APP` in `sortie/src/callsign.fk` is Sortie's application ID on
+discord.com/developers (public, not a secret). `SORTIE_DISCORD_APP=<id>` uses
+another one, for trying a change without touching Sortie's.
+
 ## Windows (cross-compiled from Linux)
 
 ```

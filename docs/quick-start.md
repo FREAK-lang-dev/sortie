@@ -118,6 +118,13 @@ cwd = "."
 Run > Select Run Configuration... picks what F5 runs; Run > Run Task...
 starts a task in the output panel.
 
+## Discord
+
+With the Discord desktop app running, your profile shows the open file, the
+line and column, and the project. In settings.txt (File > Settings and Keys),
+`discord = private` only says that you're writing FREAK, and `discord = off`
+shows nothing.
+
 ## kamishibai templates
 
 In a project whose `main()` presses its templates when `KS_PRESS=1` is set

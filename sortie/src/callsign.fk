@@ -1,0 +1,209 @@
+-- sortie::callsign: Discord rich presence. Discord on this computer listens
+-- on a local pipe (discord-ipc-0); a program that says hello there with its
+-- application id may set what the person's profile shows.
+--
+-- This module decides what to say and when. The host (examples/window) has
+-- the pipe, because only it can call the platform: it asks cl_turn what to
+-- do, once per frame, and tells what came of it. Nothing here waits.
+--
+-- A frame is two little-endian 32-bit numbers, the opcode and the length,
+-- then that many bytes of JSON.
+
+-- Sortie's application on discord.com/developers. Its name there is the
+-- name profiles show. "" turns the whole thing off.
+fixed pilot CL_APP = "1586824139442888807"
+-- Discord fetches the picture itself, so nothing is uploaded there.
+fixed pilot CL_PICTURE = "https://raw.githubusercontent.com/FREAK-lang-dev/sortie/main/docs/sortie-logo.png"
+
+-- what cl_turn asks the host for
+fixed pilot CL_NOTHING = 0
+fixed pilot CL_OPEN = 1
+fixed pilot CL_SEND = 2
+fixed pilot CL_LISTEN = 3
+fixed pilot CL_CLOSE = 4
+
+-- opcodes
+fixed pilot OP_HELLO = 0
+fixed pilot OP_FRAME = 1
+fixed pilot OP_CLOSE = 2
+fixed pilot OP_PING = 3
+fixed pilot OP_PONG = 4
+
+-- Between two tries to find a Discord that isn't running.
+fixed pilot CL_RETRY_MS = 15000
+-- After Discord itself hung up (it doesn't know the id, for example).
+fixed pilot CL_REFUSED_MS = 300000
+-- Discord takes about five changes in 20 seconds and drops the rest.
+fixed pilot CL_CHANGE_MS = 4000
+fixed pilot CL_LISTEN_MS = 250
+-- For the answer to hello.
+fixed pilot CL_PATIENCE_MS = 10000
+-- Discord refuses longer lines.
+fixed pilot CL_LINE_MAX = 128
+-- Its answers are a few KB; anything bigger isn't Discord.
+fixed pilot CL_FRAME_MAX = 65536
+
+-- [0 no pipe, 1 said hello, 2 ready; next try; last change sent; last
+--  listen; when the pipe opened; hang up now; frames sent]
+pilot mut cl: List<int> = [0, 0, 0, 0, 0, 0, 0]
+-- [activity Discord has, activity to show]
+pilot mut cl_w: List<word> = ["", ""]
+-- bytes to send, and bytes that came in and aren't a whole frame yet
+pilot mut cl_out: List<int> = []
+pilot mut cl_in: List<int> = []
+
+task cl_app() -> word {
+    -- for trying it with an application of your own
+    pilot other = process::env("SORTIE_DISCORD_APP")
+    if other != "" { give back other }
+    give back CL_APP
+}
+
+-- What the profile shows. mode is the `discord` setting: "on" says which
+-- file, the line and column, and the project; anything else only what kind
+-- of file. file is "" when none is open, spot ("Ln 4, Col 2") when it has no
+-- cursor, project on the start page. since is in seconds.
+task cl_activity(mode: word, file: word, spot: word, project: word, since: int) -> word {
+    pilot mut doing = "Looking around"
+    pilot mut place = ""
+    if file != "" {
+        if mode == "on" { doing = "Editing " + file }
+        else if file.ends_with(".fk") { doing = "Writing FREAK" }
+        else if file.ends_with(".koma") { doing = "Writing a .koma template" }
+        else { doing = "Editing a file" }
+    }
+    if mode == "on" {
+        place = spot
+        if project != "" and spot != "" { place = spot + " in " + project }
+        else if project != "" { place = "In " + project }
+    }
+    pilot mut out = "\{\"details\":" + cl_quote(cl_cut(doing))
+    if place != "" { out = out + ",\"state\":" + cl_quote(cl_cut(place)) }
+    out = out + ",\"timestamps\":\{\"start\":" + word_from_int(since) + "\}"
+    out = out + ",\"assets\":\{\"large_image\":" + cl_quote(CL_PICTURE) + ",\"large_text\":\"Sortie, the FREAK IDE\"\}"
+    give back out + ",\"instance\":false\}"
+}
+
+-- The text in at most CL_LINE_MAX bytes, never half a character.
+task cl_cut(text: word) -> word {
+    if text.length() <= CL_LINE_MAX { give back text }
+    pilot mut n = CL_LINE_MAX - 3
+    repeat while n > 0 and text.byte_at(n) >= 128 and text.byte_at(n) < 192 { n -= 1 }
+    give back text.substring(0, n) + "..."
+}
+
+task cl_quote(text: word) -> word {
+    pilot mut out = text.replace("\\", "\\\\").replace("\"", "\\\"")
+    for each b in 0..32 {
+        pilot c = char_to_word(b)
+        if b > 0 and out.contains(c) { out = out.replace(c, " ") }
+    }
+    give back "\"" + out + "\""
+}
+
+task cl_u32(out: List<int>, n: int) -> void {
+    out.push(n % 256)
+    out.push(n / 256 % 256)
+    out.push(n / 65536 % 256)
+    out.push(n / 16777216 % 256)
+}
+
+task cl_say(op: int, text: word) -> void {
+    cl_u32(cl_out, op)
+    cl_u32(cl_out, text.length())
+    for each i in 0..text.length() { cl_out.push(text.byte_at(i)) }
+}
+
+-- What to show from now on ("" = nothing, and no pipe either).
+task cl_show(activity: word) -> void { cl_w[1] = activity }
+
+-- What the host does now. at is a clock in ms.
+task cl_turn(at: int) -> int {
+    if cl[0] == 0 {
+        if cl_w[1] == "" or cl_app() == "" or at < cl[1] { give back CL_NOTHING }
+        cl[1] = at + CL_RETRY_MS
+        give back CL_OPEN
+    }
+    -- Discord clears the profile when the pipe closes
+    if cl_w[1] == "" or cl[5] == 1 { give back CL_CLOSE }
+    if cl[0] == 1 and at - cl[4] > CL_PATIENCE_MS { give back CL_CLOSE }
+    if cl_out.length() > 0 { give back CL_SEND }
+    if cl[0] == 2 and cl_w[0] != cl_w[1] and (cl[6] == 0 or at - cl[2] >= CL_CHANGE_MS) {
+        cl[2] = at
+        cl[6] = cl[6] + 1
+        cl_w[0] = cl_w[1]
+        cl_say(OP_FRAME, "\{\"cmd\":\"SET_ACTIVITY\",\"args\":\{\"pid\":" + word_from_int(process::pid()) + ",\"activity\":" + cl_w[1] + "\},\"nonce\":\"" + word_from_int(cl[6]) + "\"\}")
+        give back CL_SEND
+    }
+    if at - cl[3] >= CL_LISTEN_MS {
+        cl[3] = at
+        give back CL_LISTEN
+    }
+    give back CL_NOTHING
+}
+
+-- The pipe is open: hello goes first.
+task cl_opened(at: int) -> void {
+    cl_gone()
+    cl[0] = 1
+    cl[4] = at
+    cl_say(OP_HELLO, "\{\"v\":1,\"client_id\":" + cl_quote(cl_app()) + "\}")
+}
+
+-- The bytes for the pipe, once.
+task cl_take() -> List<int> {
+    pilot mut out: List<int> = []
+    for each i in 0..cl_out.length() { out.push(cl_out[i]) }
+    cl_out.clear()
+    give back out
+}
+
+-- The pipe is closed, by either side. When to try again stays as it is.
+task cl_gone() -> void {
+    cl[0] = 0
+    cl[5] = 0
+    cl[6] = 0
+    cl_w[0] = ""
+    cl_out.clear()
+    cl_in.clear()
+}
+
+-- Bytes that came in, in pieces of any size.
+task cl_heard(bytes: List<int>, at: int) -> void {
+    for each i in 0..bytes.length() { cl_in.push(bytes[i]) }
+    pilot mut from = 0
+    repeat while cl_in.length() - from >= 8 and cl[5] == 0 {
+        pilot op = cl_number(from)
+        pilot n = cl_number(from + 4)
+        if n > CL_FRAME_MAX {
+            cl_refused(at)
+            give back
+        }
+        if cl_in.length() - from - 8 < n { break }
+        pilot mut text = ""
+        for each i in 0..n { text = text + char_to_word(cl_in[from + 8 + i]) }
+        from += 8 + n
+        if op == OP_CLOSE { cl_refused(at) }
+        else if op == OP_PING {
+            -- the same bytes back; text isn't them past ASCII
+            cl_u32(cl_out, OP_PONG)
+            cl_u32(cl_out, n)
+            for each i in 0..n { cl_out.push(cl_in[from - n + i]) }
+        }
+        else if cl[0] == 1 and text.replace(" ", "").contains("\"evt\":\"READY\"") { cl[0] = 2 }
+    }
+    if from == 0 { give back }
+    pilot mut rest: List<int> = []
+    for each i in from..cl_in.length() { rest.push(cl_in[i]) }
+    cl_in.clear()
+    for each i in 0..rest.length() { cl_in.push(rest[i]) }
+}
+
+task cl_number(i: int) -> int {
+    give back cl_in[i] + cl_in[i + 1] * 256 + cl_in[i + 2] * 65536 + cl_in[i + 3] * 16777216
+}
+
+task cl_refused(at: int) -> void {
+    cl[5] = 1
+    cl[1] = at + CL_REFUSED_MS
+}

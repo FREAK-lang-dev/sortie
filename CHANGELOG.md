@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Discord rich presence: while Sortie is open, your Discord profile shows
+  the open file, the line and column, the project, and for how long. In
+  settings.txt, `discord = private` keeps those to yourself and only says
+  "Writing FREAK", and `discord = off` turns it off. Needs the Discord
+  desktop app on the same computer.
 - Sortie finds FREAK when it is started from the desktop or Start menu. It
   used to look only on its own PATH, but on Linux the installer adds FREAK to
   the PATH in `.bashrc` / `.zshrc`, which only terminals read. Now it also

@@ -18,6 +18,7 @@ use self::tabkey::{tk_folder, tk_finish, tk_cd}
 use self::koma::{km_tokens, km_state_after, km_check, km_problem_count, km_problem_line, km_problem_msg, km_offer, km_forget_offers}
 use self::press::{press_busy, press_folder, press_stale, press_start, press_stop, press_poll, press_problems, press_project}
 use self::disk::{disk_list, disk_list_take, disk_entry_names, disk_entry_kinds, disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
+use self::callsign::{cl_show, cl_activity, cl_turn}
 use self::prefs::{prefs_parse, prefs_get, prefs_with, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
@@ -4907,9 +4908,7 @@ task paint_status() -> void {
         zoom_text(w - 16 - zoom_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
         give back
     }
-    pilot l = sh_cursor_line() + 1
-    pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
-    pilot mut right = "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
+    pilot mut right = cursor_spot()
     if sh_has_selection() { right = right + " (" + word_from_int(sh_selected_text().length()) + " selected)" }
     pilot mut eol = "LF"
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
@@ -11500,6 +11499,11 @@ task file_key(key: int) -> bool {
     give back false
 }
 
+-- How often the open file is compared with what Discord shows.
+fixed pilot DISCORD_LOOK_MS = 500
+-- [when Sortie started (seconds since 1970), last look]
+pilot mut dc: List<int> = [0, 0 - DISCORD_LOOK_MS]
+
 task sortie_open_root(root: word) -> void {
     open_tree(root)
 }
@@ -11608,6 +11612,32 @@ task sortie_run(target: word) -> void {
 -- system clipboard): sortie_begin, then sortie_step until it says false,
 -- then sortie_end.
 task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
+
+-- "Ln 4, Col 2", or "" when no text is open.
+task cursor_spot() -> word {
+    if ap[1] < 0 or tab_is_image() { give back "" }
+    pilot l = sh_cursor_line() + 1
+    pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
+    give back "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
+}
+
+-- What the host does about Discord now (callsign.fk): 0 nothing, 1 open its
+-- pipe, 2 send sortie_discord_take(), 3 listen, 4 close the pipe.
+task sortie_discord_turn(at: int) -> int {
+    if at - dc[1] >= DISCORD_LOOK_MS {
+        dc[1] = at
+        if dc[0] == 0 { dc[0] = now() / 1000 }
+        pilot mode = prefs_get("discord")
+        if mode == "on" or mode == "private" {
+            pilot mut file = ""
+            if ap[1] >= 0 { file = tb_name[ap[1]] }
+            pilot mut project = ""
+            if tree_root() != "" { project = tree_base(root_canon()) }
+            cl_show(cl_activity(mode, file, cursor_spot(), project, dc[0]))
+        } else { cl_show("") }
+    }
+    give back cl_turn(at)
+}
 
 -- Closing the window stops any running job, so no child outlives Sortie
 -- unwatched.
