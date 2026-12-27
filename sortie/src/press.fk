@@ -1,0 +1,182 @@
+-- sortie::press: runs kamishibai's press when a .koma template changes.
+--
+-- A project presses itself: its main() calls press_dir when KS_PRESS=1, so
+-- the program has to build before it can press. It includes the module the
+-- last press wrote, and a mistake in a {hole} lands there as FREAK that
+-- doesn't build. So the press runs with an empty module in its place. That
+-- also leaves the program's source the same each time, and freak run then
+-- starts it again without building. When the press fails, the module gets
+-- its old text back.
+
+use self::hq::{hq_start_env, hq_stop, hq_busy, hq_press_lines, hq_exit_of, hq_status_of, hq_absolute}
+use self::koma::{km_press_call, km_stub, km_pressed, km_press_problems}
+use self::tree::{tree_join}
+
+fixed pilot PX_SLOT = 6
+fixed pilot PX_IDLE = 0
+-- with the empty module, then once more with the old one (a program that
+-- uses more of the module than press_stage doesn't build without it)
+fixed pilot PX_EMPTY = 1
+fixed pilot PX_OLD = 2
+
+-- [state, whether the module was there before, whether the last press failed]
+pilot mut px: List<int> = [0, 0, 0]
+-- [project, module's path, its text before, templates' folder]
+pilot mut px_w: List<word> = ["", "", "", ""]
+-- the problems the last press found, as freak check prints them
+pilot mut px_out: List<word> = []
+
+task press_busy() -> bool { give back px[0] != PX_IDLE }
+task press_project() -> word { give back px_w[0] }
+task press_problems() -> List<word> { give back px_out }
+
+task px_read(path: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot t = fs::read_ticket(path)
+    if fs::result_ok(t) { out.push(fs::result_word(t)) }
+    fs::result_release(t)
+    give back out
+}
+
+task px_write(path: word, text: word) -> bool {
+    pilot t = fs::write_checked(path, text)
+    pilot fine = fs::result_ok(t)
+    fs::result_release(t)
+    give back fine
+}
+
+task px_path(dir: word, sub: word) -> word {
+    if hq_absolute(sub) { give back sub }
+    give back tree_join(dir, sub)
+}
+
+-- When a file last changed, in ms (-1 when it isn't there).
+task px_changed(path: word) -> int {
+    pilot mut out = 0 - 1
+    pilot t = fs::stat_checked(path)
+    if fs::result_ok(t) { out = fs::result_modified_ms(t) }
+    fs::result_release(t)
+    give back out
+}
+
+-- The folder of templates proj's program presses ("" none); `entry` is its
+-- main file, from hangar.toml.
+task press_folder(proj: word, entry: word) -> word {
+    if proj == "" or entry == "" { give back "" }
+    pilot main_text = px_read(px_path(proj, entry))
+    if main_text.length() == 0 { give back "" }
+    pilot call = km_press_call(main_text[0])
+    if call.length() < 2 { give back "" }
+    give back px_path(proj, call[0])
+}
+
+-- Whether a template is newer than the module pressed from it, or the last
+-- press of proj failed (its module's old text was written again since).
+task press_stale(proj: word, entry: word) -> bool {
+    pilot dir = press_folder(proj, entry)
+    if dir == "" { give back false }
+    if px[2] == 1 and px_w[0] == proj { give back true }
+    pilot main_text = px_read(px_path(proj, entry))
+    pilot made = px_changed(px_path(proj, km_press_call(main_text[0])[1]))
+    pilot mut stale = false
+    pilot t = fs::list_dir_checked(dir)
+    if fs::result_ok(t) {
+        for each i in 0..fs::result_count(t) {
+            pilot name = fs::result_entry(t, i)
+            if name.ends_with(".koma") and px_changed(tree_join(dir, name)) > made { stale = true }
+        }
+    }
+    fs::result_release(t)
+    give back stale
+}
+
+-- Starts pressing proj. False when its program doesn't press.
+task press_start(proj: word, entry: word) -> bool {
+    if press_busy() { press_stop() }
+    if press_folder(proj, entry) == "" { give back false }
+    pilot call = km_press_call(px_read(px_path(proj, entry))[0])
+    px[2] = 1
+    px_out.clear()
+    px_w[0] = proj
+    px_w[1] = px_path(proj, call[1])
+    px_w[3] = call[0]
+    pilot old = px_read(px_w[1])
+    px[1] = 0
+    px_w[2] = ""
+    if old.length() > 0 {
+        px[1] = 1
+        px_w[2] = old[0]
+    }
+    if not px_write(px_w[1], km_stub()) {
+        px_out.push("press error: Couldn't write " + call[1] + ", so the templates weren't pressed.")
+        px_out.push(" --> " + px_w[1] + ":1:1")
+        give back false
+    }
+    px[0] = PX_EMPTY
+    px_run()
+    give back true
+}
+
+task px_run() -> void {
+    pilot args: List<word> = ["run", "--c", "--O0"]
+    pilot env: List<word> = ["KS_PRESS=1"]
+    pilot started = hq_start_env(PX_SLOT, 9, args, px_w[0], env)
+}
+
+-- The module as it was before the press.
+task px_restore() -> void {
+    if px[1] == 0 { give back }
+    pilot now_text = px_read(px_w[1])
+    if now_text.length() > 0 and now_text[0] != km_stub() { give back }
+    pilot fine = px_write(px_w[1], px_w[2])
+}
+
+-- Gives up a press that is running.
+task press_stop() -> void {
+    if not press_busy() { give back }
+    hq_stop(PX_SLOT)
+    px_restore()
+    px[0] = PX_IDLE
+}
+
+-- Moves a press along: 0 nothing new, 1 it pressed, 2 it failed
+-- (press_problems says why).
+task press_poll() -> int {
+    if not press_busy() or hq_busy(PX_SLOT) { give back 0 }
+    pilot lines = hq_press_lines()
+    px_out.clear()
+    if hq_status_of(PX_SLOT) == 2 and hq_exit_of(PX_SLOT) == 0 and km_pressed(lines) {
+        px[0] = PX_IDLE
+        px[2] = 0
+        give back 1
+    }
+    px_restore()
+    pilot said = km_press_problems(lines)
+    if said.length() == 0 and px[0] == PX_EMPTY and px[1] == 1 and hq_exit_of(PX_SLOT) != 0 {
+        px[0] = PX_OLD
+        px_run()
+        give back 0
+    }
+    px[0] = PX_IDLE
+    for each i in 0..said.length() { px_out.push(said[i]) }
+    if said.length() == 0 { px_why(lines) }
+    give back 2
+}
+
+-- A press that failed without naming a template: what freak said about the
+-- program, or that it ended early.
+task px_why(lines: List<word>) -> void {
+    pilot mut located = false
+    for each i in 0..lines.length() {
+        px_out.push(lines[i])
+        if lines[i].starts_with(" --> ") { located = true }
+    }
+    if located { give back }
+    px_out.clear()
+    pilot mut last = "it ended without pressing"
+    for each i in 0..lines.length() {
+        pilot t = lines[i].trim()
+        if t.contains("error") or t.starts_with("Sortie can't") or t.starts_with("Couldn't start") { last = t }
+    }
+    px_out.push("Project error: KS_PRESS=1 freak run --c --O0 failed, so the templates weren't pressed: " + last)
+}

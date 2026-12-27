@@ -14,6 +14,8 @@ use self::search::{sr_hit_still_there, sr_replace_count, sr_clear, sr_scan, sr_s
 use self::deck::{deck_ask, deck_warning, deck_poll, deck_busy, deck_kind, deck_answer, deck_target, deck_failed, deck_reveal, deck_browse, deck_opens, deck_next_open, deck_bad_name, deck_path, deck_new_file, deck_new_folder, deck_move, deck_copy, deck_delete, deck_free_name, deck_inside}
 use self::fold::{fold_sync, fold_end, fold_toggle, fold_all, unfold_all, fold_rows, fold_row_of, fold_line_at, fold_hidden, fold_reveal, fold_is_folded, fold_count, fold_forget}
 use self::tabkey::{tk_folder, tk_finish, tk_cd}
+use self::koma::{km_tokens, km_state_after, km_check, km_problem_count, km_problem_line, km_problem_msg, km_offer, km_forget_offers}
+use self::press::{press_busy, press_folder, press_stale, press_start, press_stop, press_poll, press_problems, press_project}
 use self::disk::{disk_list, disk_list_take, disk_entry_names, disk_entry_kinds, disk_stamp, disk_has_worker, disk_look, disk_poll, disk_found_count, disk_found_path, disk_found_stamp, disk_sync_start, disk_syncing, disk_sync_take, disk_end}
 use self::prefs::{prefs_parse, prefs_get, prefs_with, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
@@ -385,6 +387,7 @@ task save_active() -> void {
         plan_saved(path)
         git_refresh()
         check_file(path)
+        press_saved(path)
         if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     } else {
         status("Couldn't save " + path + ": " + fs::result_error(t))
@@ -3468,6 +3471,252 @@ task tab_is_freak() -> bool {
     give back path.ends_with(".fk")
 }
 
+-- ── .koma templates ─────────────────────────────────────────────────────
+
+task tab_is_koma() -> bool {
+    if ap[1] < 0 { give back false }
+    pilot path: word = tb_path[ap[1]]
+    give back path.ends_with(".koma")
+}
+
+-- What each line of the open template starts in (km_tokens), for
+-- [tab id, changes].
+pilot mut ks_of: List<int> = [0 - 1, 0 - 1]
+pilot mut ks_state: List<int> = []
+
+task koma_states() -> void {
+    pilot id = tb_id[ap[1]]
+    if ks_of[0] == id and ks_of[1] == sh_changes() { give back }
+    ks_of[0] = id
+    ks_of[1] = sh_changes()
+    ks_state.clear()
+    pilot mut state = 0
+    for each i in 0..sh_line_count() {
+        ks_state.push(state)
+        pilot toks = km_tokens(sh_line(i), state)
+        state = km_state_after()
+    }
+}
+
+-- Line i of the open template; text between its tokens is plain.
+task paint_koma_line(i: int, line: word, x: int, baseline: int) -> void {
+    paint_guides(line, x, baseline)
+    pilot mut state = 0
+    if i < ks_state.length() { state = ks_state[i] }
+    pilot toks = km_tokens(line, state)
+    pilot mut all: List<int> = []
+    pilot mut at = 0
+    pilot mut k = 0
+    repeat while k < toks.length() {
+        if toks[k] > at {
+            all.push(at)
+            all.push(toks[k])
+            all.push(0)
+        }
+        all.push(toks[k])
+        all.push(toks[k + 1])
+        all.push(toks[k + 2])
+        at = toks[k + 1]
+        k += 3
+    }
+    if at < line.length() {
+        all.push(at)
+        all.push(line.length())
+        all.push(0)
+    }
+    paint_tokens(line, all, x, baseline)
+}
+
+-- What the last press said, by template: its canonical path and two lines
+-- of freak check's form per problem. An edit of the template drops them.
+pilot mut kp_path: List<word> = []
+pilot mut kp_line: List<int> = []
+pilot mut kp_msg: List<word> = []
+-- [tab id, changes seen, when they changed, changes checked]
+pilot mut kc: List<int> = [0 - 1, 0 - 1, 0, 0 - 1]
+-- what starts once the press is done: 0 nothing, else start_job's kind
+pilot mut kj: List<int> = [0]
+fixed pilot KOMA_CHECK_MS = 300
+
+-- Checks a template's text; what is wrong with it becomes problems, along
+-- with what the last press said about it.
+task koma_problems(path: word, text: word) -> void {
+    km_check(text)
+    pilot mut lines: List<word> = []
+    pilot mut at: List<int> = []
+    for each i in 0..km_problem_count() {
+        lines.push("template error: " + km_problem_msg(i))
+        lines.push(" --> " + path + ":" + word_from_int(km_problem_line(i)) + ":1")
+        at.push(km_problem_line(i))
+    }
+    for each j in 0..kp_path.length() {
+        pilot mut told = not same_path(kp_path[j], path)
+        for each a in 0..at.length() { if at[a] == kp_line[j] { told = true } }
+        if not told {
+            lines.push("press error: " + kp_msg[j])
+            lines.push(" --> " + path + ":" + word_from_int(kp_line[j]) + ":1")
+        }
+    }
+    hq_merge_problems(path, lines, "")
+}
+
+-- Notes the komas and gifts of every template in path's folder, for
+-- <koma:name gift="..."> (unsaved tabs count as they are).
+task koma_offers(path: word) -> void {
+    km_forget_offers()
+    pilot dir = dir_of(path)
+    pilot t = fs::list_dir_checked(dir)
+    if fs::result_ok(t) {
+        for each i in 0..fs::result_count(t) {
+            pilot name = fs::result_entry(t, i)
+            if name.ends_with(".koma") { km_offer(tree_join(dir, name), file_now(tree_join(dir, name))) }
+        }
+    }
+    fs::result_release(t)
+}
+
+-- A template was opened or saved.
+task koma_file(path: word) -> void {
+    pilot file = canon(path)
+    koma_offers(file)
+    koma_problems(file, file_now(path))
+}
+
+-- Forgets what the press said about a template.
+task koma_unpress(path: word) -> void {
+    pilot mut i = 0
+    repeat while i < kp_path.length() {
+        if same_path(kp_path[i], path) {
+            drop_w(kp_path, i)
+            drop_i(kp_line, i)
+            drop_w(kp_msg, i)
+        } else { i += 1 }
+    }
+}
+
+-- A moment after typing stops in a template, checks its text (it is all in
+-- memory). live_checks = off leaves that to saving.
+task koma_tick() -> void {
+    if not tab_is_koma() or prefs_get("live_checks") == "off" { give back }
+    pilot a = ap[1]
+    if kc[0] != tb_id[a] {
+        kc[0] = tb_id[a]
+        kc[1] = sh_changes()
+        kc[3] = sh_changes()
+        give back
+    }
+    if kc[1] != sh_changes() {
+        kc[1] = sh_changes()
+        kc[2] = now()
+        give back
+    }
+    if kc[3] == kc[1] or now() - kc[2] < KOMA_CHECK_MS or tb_canon[a] == "" { give back }
+    kc[3] = kc[1]
+    koma_unpress(tb_canon[a])
+    km_offer(tb_canon[a], sh_text())
+    koma_problems(tb_canon[a], sh_text())
+    sumi_redraw()
+}
+
+task entry_of(proj: word) -> word {
+    if proj == "" { give back "" }
+    fp_manifest(disk_text(tree_join(proj, "hangar.toml")))
+    give back fp_project_entry()
+}
+
+-- Saving a template presses its project (press_on_save = off waits for the
+-- next run). Not while a program runs: Windows can't replace it then.
+task press_saved(path: word) -> void {
+    if not path.ends_with(".koma") or prefs_get("press_on_save") == "off" { give back }
+    pilot proj = project_of(path)
+    pilot entry = entry_of(proj)
+    pilot folder = press_folder(proj, entry)
+    if folder == "" or not same_path(canon_or(folder), dir_of(canon(path))) { give back }
+    if hq_busy(0) {
+        status("Saved " + tree_base(path) + "; it is pressed at the next run.")
+        give back
+    }
+    if press_start(proj, entry) { status("Saved " + tree_base(path) + ", pressing...") } else { press_told(proj) }
+}
+
+-- Before a build, run or test (kind, as start_job has it): templates newer
+-- than what was pressed from them are pressed first. True when the job has
+-- to wait for that.
+task press_first(proj: word, kind: int) -> bool {
+    if press_busy() and same_path(press_project(), proj) {
+        kj[0] = kind
+        give back true
+    }
+    pilot entry = entry_of(proj)
+    if not press_stale(proj, entry) { give back false }
+    hq_stop(0)
+    if not press_start(proj, entry) {
+        press_told(proj)
+        give back true
+    }
+    kj[0] = kind
+    status("Pressing the templates first...")
+    give back true
+}
+
+-- Puts what the press said into the Problems panel.
+task press_told(proj: word) -> void {
+    pilot mut files: List<word> = []
+    for each i in 0..kp_path.length() { files.push(kp_path[i]) }
+    kp_path.clear()
+    kp_line.clear()
+    kp_msg.clear()
+    pilot said = press_problems()
+    pilot mut other: List<word> = []
+    pilot mut i = 0
+    repeat while i < said.length() {
+        pilot mut mine = false
+        if i + 1 < said.length() and said[i + 1].contains(".koma:") and said[i].starts_with("press error: ") {
+            pilot parts = said[i + 1].split(".koma:")
+            pilot at = said[i + 1].substring(5, parts[0].length() - 5) + ".koma"
+            pilot mut file = at
+            if not hq_absolute(at) { file = tree_join(proj, at) }
+            file = canon_or(file)
+            kp_path.push(file)
+            kp_line.push(parts[1].split(":")[0].to_int())
+            kp_msg.push(said[i].substring(13, said[i].length() - 13))
+            files.push(file)
+            mine = true
+        }
+        if mine { i += 2 } else {
+            other.push(said[i])
+            i += 1
+        }
+    }
+    hq_merge_problems(tree_join(proj, "hangar.toml"), other, proj)
+    for each f in 0..files.length() {
+        if tree_kind_of(files[f]) == 1 { koma_problems(files[f], file_now(files[f])) }
+    }
+    sumi_redraw()
+}
+
+-- Follows the press; what waited for it starts once it is done.
+task press_tick() -> void {
+    pilot ended = press_poll()
+    if ended == 0 { give back }
+    pilot next = kj[0]
+    kj[0] = 0
+    press_told(press_project())
+    if ended == 1 {
+        status("Pressed the templates.")
+        if next > 0 { start_job(next) }
+        give back
+    }
+    pilot mut msg = "The templates didn't press; see Problems."
+    if next > 0 {
+        msg = "The templates didn't press, so nothing was started; see Problems."
+        ap[30] = 1
+        ap[32] = 1
+        ap[33] = 0
+    }
+    status(msg)
+}
+
 -- ── bracket matching ────────────────────────────────────────────────────
 
 -- [tab, line, col, changes] the match was found for, then the match:
@@ -3599,20 +3848,29 @@ task paint_word_boxes(line: word, w: word, tx: int, y: int) -> void {
 -- One line of code: indent guides, then the coloured tokens (FREAK files)
 -- or the whole line as plain text.
 task paint_code_line(line: word, x: int, baseline: int, freak: bool) -> void {
-    pilot cw = cell_w()
-    pilot lead = sh_cells(line, sh_leading_ws(line).length())
-    pilot mut g = 4
-    repeat while g < lead {
-        zoom_rect(x + g * cw, baseline - 15, 1, LH, 0, C_GUIDE, 255)
-        g += 4
-    }
+    paint_guides(line, x, baseline)
     if not freak {
         pilot mut plain = line
         if plain.contains("\t") { plain = plain.replace("\t", "    ") }
         zoom_text(x, baseline, plain, FS, MONO, C_TEXT, 255)
         give back
     }
-    pilot toks = iro_tokens(line)
+    paint_tokens(line, iro_tokens(line), x, baseline)
+}
+
+-- The faint lines at every fourth column of a line's indentation.
+task paint_guides(line: word, x: int, baseline: int) -> void {
+    pilot lead = sh_cells(line, sh_leading_ws(line).length())
+    pilot mut g = 4
+    repeat while g < lead {
+        zoom_rect(x + g * cell_w(), baseline - 15, 1, LH, 0, C_GUIDE, 255)
+        g += 4
+    }
+}
+
+-- A line's tokens, as (start, end, kind) triples.
+task paint_tokens(line: word, toks: List<int>, x: int, baseline: int) -> void {
+    pilot cw = cell_w()
     pilot mut k = 0
     repeat while k < toks.length() {
         pilot a = toks[k]
@@ -4322,6 +4580,8 @@ task paint_editor() -> void {
     pilot has_sel = sh_has_selection()
     pilot sel = sh_selection()
     pilot freak = tab_is_freak()
+    pilot koma = tab_is_koma()
+    if koma { koma_states() }
     find_bracket_match(freak)
     update_change_marks()
     update_conflicts()
@@ -4382,7 +4642,7 @@ task paint_editor() -> void {
         paint_find_boxes(line, tx, y)
         paint_word_boxes(line, here_word, tx, y)
         paint_bracket_box(i, line, tx, y)
-        if line != "" { paint_code_line(line, tx, y + 15, freak) }
+        if koma { paint_koma_line(i, line, tx, y + 15) } else if line != "" { paint_code_line(line, tx, y + 15, freak) }
         if role == 1 {
             pilot k = cf_block_at(i)
             if k >= 0 { paint_conflict_actions(k, tx + (sh_cells(line, line.length()) + 3) * cw, y) }
@@ -4652,6 +4912,16 @@ task save_all(auto: bool) -> word {
     give back failed
 }
 
+-- Stops the running job, or the press a job waits for.
+task stop_job() -> void {
+    if kj[0] > 0 {
+        kj[0] = 0
+        press_stop()
+        status("Stopped.")
+    }
+    hq_stop(0)
+}
+
 -- Runs freak in the panel: 2 build, 3 run, 4 test. The project is the
 -- hangar.toml folder above the active file (or the explorer's folder); a
 -- lone .fk file runs on its own.
@@ -4668,6 +4938,7 @@ task start_job(kind: int) -> void {
         give back
     }
     pilot proj = project_of(target)
+    if press_first(proj, kind) { give back }
     if kind == 3 and run_pick() != "" {
         run_config(run_pick(), proj)
         give back
@@ -5439,8 +5710,10 @@ task press_hangar(x: int, y: int) -> void {
     open_at(man, at)
 }
 
--- Checks a .fk file in the background; its errors become problems.
+-- Checks a .fk file in the background (a .koma template at once); its
+-- errors become problems.
 task check_file(path: word) -> void {
+    if path.ends_with(".koma") { koma_file(path) }
     if not path.ends_with(".fk") { give back }
     pilot file = canon(path)
     pilot proj = project_of(file)
@@ -5663,7 +5936,7 @@ task key_global(key: int) -> bool {
         give back true
     }
     if key == K_F5 {
-        if s { hq_stop(0) } else { start_job(3) }
+        if s { stop_job() } else { start_job(3) }
         give back true
     }
     if key == K_F7 or (c and s and key == 2) {
@@ -9324,7 +9597,7 @@ task menu_enabled(act: word) -> bool {
     if act == "next_tab" or act == "prev_tab" { give back tb_path.length() > 1 }
     if act == "new_file" or act == "new_folder" or act == "close_folder" or act == "goto_file" or act == "copy_path" or act == "copy_rel" or act == "reveal" or act == "open_term" or act == "refresh" or act == "rename" or act == "delete" or act == "fcut" or act == "fcopy" { give back folder_open() }
     if act == "fpaste" { give back folder_open() and ap_w[9] != "" }
-    if act == "stop" { give back hq_busy(0) }
+    if act == "stop" { give back hq_busy(0) or kj[0] > 0 }
     if act == "stop_terminal" { give back hq_term_live(ap[73]) and tm_has(ap[73]) }
     if act == "kill_terminal" { give back tm_open.length() > 0 }
     if act == "split_terminal" { give back tm_open.length() < 4 }
@@ -9843,6 +10116,7 @@ task save_to(path: word) -> bool {
         status(msg)
     }
     check_file(path)
+    press_saved(path)
     if path.ends_with(".fk") { radar_note(tb_canon[a], sh_text()) }
     refresh_tree()
     refresh_files()
@@ -10279,7 +10553,7 @@ task do_action(act: word) -> void {
         if n > 1 { activate((ap[1] + n - 1) % n) }
     }
     else if act == "run" { start_job(3) }
-    else if act == "stop" { hq_stop(0) }
+    else if act == "stop" { stop_job() }
     else if act == "build" { start_job(2) }
     else if act == "test" { start_job(4) }
     else if act == "testing" { open_tests() }
@@ -10834,6 +11108,8 @@ task sortie_frame(p: Cockpit) -> bool {
     zoom_save_tick(false)
     term_tab_tick()
     live_tick()
+    koma_tick()
+    press_tick()
     settle_scroll()
     pilot t1 = time::monotonic_ns()
     sumi_ink_begin()
@@ -10893,6 +11169,7 @@ task sortie_end() -> void {
     zoom_save_tick(true)
     hq_stop(0)
     hq_stop(1)
+    press_stop()
     for each s in 2..6 { hq_term_stop(s) }
     -- drops queued git jobs and stops the running one
     git_open("", "")
