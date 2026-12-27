@@ -20,7 +20,8 @@ use self::disk::{disk_list, disk_list_take, disk_entry_names, disk_entry_kinds, 
 use self::prefs::{prefs_parse, prefs_get, prefs_with, prefs_action_for, prefs_error_count, prefs_error, prefs_template}
 use self::fixes::{fx_clear, fx_count, fx_label_of, fx_edit_count, fx_edit_fix, fx_edit_line, fx_edit_col, fx_edit_len, fx_edit_text, fx_operator, fx_binding_type, fx_unknown, fx_close_names, fx_rename_on_line, fx_import, fx_module_key}
 use self::live::{lv_sync, lv_mirror, lv_put, lv_is_module, lv_error, lv_cleanup}
-use kagami::{Kagami, gaze_limit, kagami_ok, kagami_curse, kagami_release, width_of, height_of, format_of, resize, from_rgba}
+use self::logo::{logo_hex}
+use kagami::{Kagami, gaze_limit, gaze_bytes, kagami_ok, kagami_curse, kagami_release, width_of, height_of, format_of, resize, from_rgba}
 use self::md::{md_parse, md_count, md_kind, md_level, md_text, md_line, md_num, md_inline, md_runs, md_run_style, md_run_text, md_run_url, md_has, MD_HEADING, MD_PARA, MD_CODE, MD_BULLET, MD_NUMBER, MD_QUOTE, MD_RULE, MD_TABLE, MS_BOLD, MS_ITALIC, MS_CODE, MS_LINK, MS_STRIKE}
 use self::diff::{dl_diff, dl_lines, dl_marks, dl_hunk_at, dl_conflicts, dl_diff_eof, dl_ends_line}
 use self::git::{git_blame, git_blame_rel, git_blame_at, git_blame_time, git_uncommitted, git_age, git_log, git_log_rows, git_log_row_hash, git_log_row_text, git_log_row_path, git_log_row_old, git_log_for, git_tag_req, GK_BLAME, GK_LOG, git_show, git_shown_text, git_shown_ok, GK_SHOW, git_ready, git_top, git_branch, git_upstream, git_ahead, git_behind, git_busy, git_unborn, git_detached, git_root_problem, git_status_problem, git_file_count, git_entry_count, git_entry_rel, git_entry_xy, git_entry_orig, git_is_staged, git_is_unstaged, git_is_conflict, git_abs, git_stage, git_init, git_stage_then_commit_as, git_stop, git_running, git_unstage, git_discard, git_commit_as, git_push, git_pull, git_fetch, git_run, git_list_branches, git_branch_count, git_branch_name, git_branch_is_remote, git_switch_to, git_create_branch, git_branch_name_ok, git_stash, git_stash_pop, GK_BRANCHES, git_want_base, git_base_ready, git_base_text, git_base_gen, git_base_fresh, git_rel, git_stage_hunk, git_open, git_poll, git_tick, git_refresh, git_take_event, git_event_tag, git_state, git_letter, git_status_of, git_letter_of, git_last_exit, git_last_output, git_last_command, GK_RUN, GK_ROOT}
@@ -4165,9 +4166,79 @@ task iv_make_ready(x0: int, y0: int, w: int, h: int) -> void {
     iv_shown_zoom[0] = z
 }
 
+-- ── the logo ────────────────────────────────────────────────────────────
+
+fixed pilot LOGO_H = 72
+
+-- the logo as decoded, and as the picture shown (0 or 1 of each)
+pilot mut lg_img: List<Kagami> = []
+pilot mut lg_pic: List<Kagami> = []
+-- [shown this frame, height the picture was made for, its generation,
+--  x, y, clip x, clip y, clip w, clip h], in real pixels
+pilot mut lg: List<int> = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+task lg_hex(b: int) -> int {
+    if b >= 97 { give back b - 87 }
+    give back b - 48
+}
+
+-- The logo's width at a height.
+task logo_width(h: int) -> int {
+    if lg_img.length() == 0 {
+        pilot hex = logo_hex()
+        pilot mut png = ByteBuffer::with_capacity(hex.length() / 2)
+        for each i in 0..hex.length() / 2 { png.write_byte(lg_hex(hex.byte_at(i * 2)) * 16 + lg_hex(hex.byte_at(i * 2 + 1))) }
+        lg_img.push(gaze_bytes(png))
+        png.release()
+    }
+    if not kagami_ok(lg_img[0]) { give back 0 }
+    give back h * width_of(lg_img[0]) / height_of(lg_img[0])
+}
+
+-- Puts the logo, h high, at x, y inside a rectangle of the editor's colour
+-- (sumi has no image op: like an image tab, it goes on after the frame).
+task paint_logo(x: int, y: int, h: int, x0: int, y0: int, w0: int, h0: int) -> void {
+    if logo_width(h) == 0 { give back }
+    pilot ph = zoom_px(h)
+    if lg_pic.length() == 0 or lg[1] != ph {
+        iv_drop(lg_pic)
+        pilot small = resize(lg_img[0], logo_width(ph), ph)
+        pilot mut px = small.px
+        pilot mut out = ByteBuffer::with_capacity(width_of(small) * ph * 4)
+        px.seek(0)
+        for each i in 0..width_of(small) * ph {
+            pilot r = px.read_byte()
+            pilot g = px.read_byte()
+            pilot b = px.read_byte()
+            pilot al = px.read_byte()
+            out.write_byte((r * al + C_EDITOR / 65536 * (255 - al)) / 255)
+            out.write_byte((g * al + C_EDITOR / 256 % 256 * (255 - al)) / 255)
+            out.write_byte((b * al + C_EDITOR % 256 * (255 - al)) / 255)
+            out.write_byte(255)
+        }
+        lg_pic.push(from_rgba(width_of(small), ph, out))
+        kagami_release(small)
+        lg[1] = ph
+        iv[3] = iv[3] + 1
+        lg[2] = iv[3]
+    }
+    lg[0] = 1
+    lg[3] = zoom_px(x)
+    lg[4] = zoom_px(y)
+    lg[5] = zoom_px(x0)
+    lg[6] = zoom_px(y0)
+    lg[7] = zoom_px(w0)
+    lg[8] = zoom_px(h0)
+}
+
 -- The picture is laid on top only while nothing sumi draws could be over it.
 task iv_showing() -> bool {
     if ap[1] < 0 or df[0] > 0 or not tab_is_image() or iv_pic.length() == 0 or iv[8] == 0 { give back false }
+    give back picture_clear()
+}
+
+-- Whether no menu, command bar or tip may lie over a picture.
+task picture_clear() -> bool {
     if ap[49] != 0 or ap[35] > 0 { give back false }
     -- an activity bar tip reaching past the sidebar
     if ap[20] < ACT_W and ap[19] != 1 and now() - ap[40] >= HOVER_MS and act_tip(act_slot(ap[21])) != "" {
@@ -4715,6 +4786,7 @@ task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
     pilot cx = x0 + w / 2
     pilot cy = y0 + h / 2 - 60
     pilot title = "SORTIE"
+    if cy - 40 - LOGO_H > y0 { paint_logo(cx - logo_width(LOGO_H) / 2, cy - 40 - LOGO_H, LOGO_H, x0, y0, w, h) }
     zoom_text(cx - zoom_text_width(title, 32, 1) / 2, cy, title, 32, 1, C_ACCENT, 255)
     pilot sub = "FREAK IDE  -  " + sortie_version() + " developer preview"
     zoom_text(cx - zoom_text_width(sub, 14, 0) / 2, cy + 28, sub, 14, 0, C_DIM, 255)
@@ -10091,8 +10163,10 @@ task paint_start(x0: int, y0: int, w: int, h: int) -> void {
     pilot mut x = x0 + 80
     if w < 560 { x = x0 + 24 }
     pilot mut y = y0 + 70
-    zoom_text(x, y, "Sortie", 34, 1, C_TEXT, 255)
-    zoom_text(x, y + 30, "FREAK IDE  -  " + sortie_version() + " developer preview", 14, 0, C_DIM, 255)
+    pilot tx = x + logo_width(LOGO_H) + 20
+    paint_logo(x, y - 36, LOGO_H, x0, y0, w, h)
+    zoom_text(tx, y, "Sortie", 34, 1, C_TEXT, 255)
+    zoom_text(tx, y + 30, "FREAK IDE  -  " + sortie_version() + " developer preview", 14, 0, C_DIM, 255)
     y += 80
     zoom_text(x, y, "Start", 16, 1, C_TEXT, 255)
     y += 12
@@ -11251,6 +11325,7 @@ task sortie_frame(p: Cockpit) -> bool {
     paint_tabs()
     -- clamp the panel to the window before the editor sizes itself from it
     if ap[30] == 1 { settle_panel() }
+    lg[0] = 0
     paint_editor()
     paint_peek()
     paint_panel()
@@ -11267,6 +11342,9 @@ task sortie_frame(p: Cockpit) -> bool {
     if iv_showing() {
         pilot pic = iv_pic[0]
         sumi_over_picture(iv[6], iv[7], iv[8], iv[9], pic.px, iv[10], iv[11], iv[12], iv[13], iv[3], true)
+    } else if lg[0] == 1 and picture_clear() {
+        pilot mark = lg_pic[0]
+        sumi_over_picture(lg[3], lg[4], width_of(mark), height_of(mark), mark.px, lg[5], lg[6], lg[7], lg[8], lg[2], true)
     } else {
         sumi_over()
     }
