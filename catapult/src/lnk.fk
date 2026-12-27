@@ -1,0 +1,78 @@
+-- catapult::lnk: writes a Windows shortcut (.lnk, [MS-SHLLINK]) by hand, so
+-- names in any alphabet work. The target comes as the shell's own item list
+-- (ILCreateFromPathW), which the program fetches.
+
+task lk_u16(b: ByteBuffer, v: int) -> void {
+    pilot mut out = b
+    out.write_byte(v % 256)
+    out.write_byte(v / 256 % 256)
+}
+
+task lk_u32(b: ByteBuffer, v: int) -> void {
+    lk_u16(b, v % 65536)
+    lk_u16(b, v / 65536)
+}
+
+-- UTF-8 word -> UTF-16 code units.
+task lk_units(text: word) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = text.length()
+    pilot mut i = 0
+    repeat while i < n {
+        pilot b = text.byte_at(i)
+        pilot mut cp = b
+        pilot mut len = 1
+        if b >= 240 and i + 3 < n {
+            cp = (b - 240) * 262144 + (text.byte_at(i + 1) - 128) * 4096 + (text.byte_at(i + 2) - 128) * 64 + (text.byte_at(i + 3) - 128)
+            len = 4
+        } else if b >= 224 and i + 2 < n {
+            cp = (b - 224) * 4096 + (text.byte_at(i + 1) - 128) * 64 + (text.byte_at(i + 2) - 128)
+            len = 3
+        } else if b >= 192 and i + 1 < n {
+            cp = (b - 192) * 64 + (text.byte_at(i + 1) - 128)
+            len = 2
+        }
+        if cp >= 65536 {
+            out.push(55296 + (cp - 65536) / 1024)
+            out.push(56320 + (cp - 65536) % 1024)
+        } else { out.push(cp) }
+        i += len
+    }
+    give back out
+}
+
+-- A counted UTF-16 string.
+task lk_string(b: ByteBuffer, text: word) -> void {
+    pilot units = lk_units(text)
+    lk_u16(b, units.length())
+    for each i in 0..units.length() { lk_u16(b, units[i]) }
+}
+
+-- The shortcut's bytes. `items` is the target's item list with its
+-- terminator; args may be "".
+task lk_bytes(items: ByteBuffer, about: word, dir: word, args: word, icon: word) -> ByteBuffer {
+    pilot mut out = ByteBuffer::new()
+    lk_u32(out, 76)
+    -- the shell link class, 00021401-0000-0000-C000-000000000046
+    pilot class_id = [1, 20, 2, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]
+    for each i in 0..16 { out.write_byte(class_id[i]) }
+    -- has an item list 1, a name 4, a working folder 16, arguments 32, an
+    -- icon 64, and Unicode strings 128
+    pilot mut flags = 1 + 4 + 16 + 64 + 128
+    if args != "" { flags += 32 }
+    lk_u32(out, flags)
+    -- target attributes, three times and the size: not filled in
+    for each i in 0..8 { lk_u32(out, 0) }
+    -- icon 0, shown as a normal window (1), no hotkey, reserved
+    lk_u32(out, 0)
+    lk_u32(out, 1)
+    for each i in 0..3 { lk_u32(out, 0) }
+    lk_u16(out, items.length())
+    for each i in 0..items.length() { out.write_byte(items.byte_at(i)) }
+    lk_string(out, about)
+    lk_string(out, dir)
+    if args != "" { lk_string(out, args) }
+    lk_string(out, icon)
+    lk_u32(out, 0)
+    give back out
+}

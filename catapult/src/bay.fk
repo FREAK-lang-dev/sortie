@@ -1,0 +1,481 @@
+-- catapult::bay: where Sortie lives on this computer, and the careful part
+-- of putting it there. The folder looks like this:
+--
+--   <root>/app/            Sortie itself (what the release archive holds)
+--   <root>/SortieSetup.exe this program, for updates and uninstalling
+--                          (sortie-setup on Linux)
+--   <root>/installed.txt   the version, the choices made, and every file
+--                          Setup put in app/
+--   <root>/app.new, app.old  only while an update is being put in place
+--
+-- An update is unpacked into app.new while Sortie may still be running.
+-- Then app becomes app.old and app.new becomes app: two renames, undone if
+-- the second one fails, so there is always one whole Sortie.
+--
+-- Setup only ever deletes files it put there itself (installed.txt), and
+-- never installs into a folder that holds something else.
+
+use self::unpack::{up_count, up_name, up_bytes, up_program}
+
+-- by_swap's answer when a program is still using app/ (Windows).
+fixed pilot BY_BUSY = "busy"
+fixed pilot BY_HEADER = "sortie-setup 1"
+-- rwxr-xr-x
+fixed pilot BY_MODE_PROGRAM = 493
+-- Deeper than any folder in a release: stops a loop of links.
+fixed pilot BY_MAX_DEPTH = 16
+
+-- what installed.txt says: [version, preview on/off, desktop on/off]
+pilot mut by_said: List<word> = ["", "off", "off"]
+pilot mut by_files: List<word> = []
+pilot mut by_why: List<word> = [""]
+
+task by_error() -> word { give back by_why[0] }
+task by_windows() -> bool { give back process::env("OS") == "Windows_NT" }
+task by_platform() -> word { if by_windows() { give back "windows" } give back "linux" }
+
+-- ── paths ───────────────────────────────────────────────────────────────
+
+task by_join(dir: word, leaf: word) -> word {
+    if by_windows() { give back dir + "\\" + leaf.replace("/", "\\") }
+    give back dir + "/" + leaf
+}
+
+task by_slash(p: word, i: int) -> bool { give back p.byte_at(i) == 47 or (by_windows() and p.byte_at(i) == 92) }
+
+task by_parent(p: word) -> word {
+    pilot mut n = p.length() - 1
+    repeat while n > 0 and not by_slash(p, n) { n -= 1 }
+    if n == 2 and by_windows() and p.byte_at(1) == 58 { give back p.substring(0, 3) }
+    if n == 0 and p.starts_with("/") { give back "/" }
+    give back p.substring(0, n)
+}
+
+-- 0 nothing there, 1 a file, 2 a folder, 3 something else.
+task by_kind(p: word) -> int {
+    pilot t = fs::stat_checked(p)
+    pilot mut out = 0
+    if fs::result_ok(t) {
+        out = 3
+        if fs::result_kind(t) == 1 { out = 1 }
+        if fs::result_kind(t) == 2 { out = 2 }
+    } else if not fs::result_missing(t) { out = 3 }
+    fs::result_release(t)
+    give back out
+}
+
+task by_home() -> word {
+    if by_windows() { give back process::env("USERPROFILE") }
+    give back process::env("HOME")
+}
+
+task by_data_home() -> word {
+    pilot d = process::env("XDG_DATA_HOME")
+    if d.starts_with("/") { give back d }
+    give back by_home() + "/.local/share"
+}
+
+-- Where Sortie goes when nobody says otherwise: a folder of the user's own,
+-- so no administrator is needed.
+task by_default_root() -> word {
+    if by_windows() {
+        pilot mut local = process::env("LOCALAPPDATA")
+        if local == "" { local = by_home() + "\\AppData\\Local" }
+        give back local + "\\Programs\\Sortie"
+    }
+    give back by_data_home() + "/sortie"
+}
+
+-- Whether a folder can be given as --dir: a full path, not a drive or /.
+task by_root_fits(p: word) -> bool {
+    if by_windows() { give back p.length() > 3 and p.byte_at(1) == 58 and by_slash(p, 2) and not p.contains("\"") }
+    give back p.length() > 1 and p.starts_with("/")
+}
+
+task by_app(root: word) -> word { give back by_join(root, "app") }
+task by_note(root: word) -> word { give back by_join(root, "installed.txt") }
+
+task by_main_name() -> word { if by_windows() { give back "Sortie.exe" } give back "sortie" }
+task by_setup_name() -> word { if by_windows() { give back "SortieSetup.exe" } give back "sortie-setup" }
+task by_main(root: word) -> word { give back by_join(by_app(root), by_main_name()) }
+task by_setup(root: word) -> word { give back by_join(root, by_setup_name()) }
+
+-- ── small file work ─────────────────────────────────────────────────────
+
+-- Whether a checked call did its work ("" = yes). A change that landed but
+-- couldn't be flushed to the disk counts.
+task by_done(t: int, what: word) -> word {
+    pilot mut why = ""
+    if not fs::result_ok(t) and not fs::result_completed(t) { why = "couldn't " + what + ": " + fs::result_error(t) }
+    fs::result_release(t)
+    give back why
+}
+
+-- Makes a folder and the ones above it.
+task by_make_dir(dir: word) -> word {
+    if by_kind(dir) == 2 { give back "" }
+    pilot up = by_parent(dir)
+    if up != "" and up != dir {
+        pilot why = by_make_dir(up)
+        if why != "" { give back why }
+    }
+    pilot why = by_done(fs::mkdir_checked(dir), "make " + dir)
+    if by_kind(dir) == 2 { give back "" }
+    give back why
+}
+
+task by_write(path: word, data: ByteBuffer, program: bool) -> word {
+    pilot why = by_done(fs::write_bytes_checked(path, data), "write " + path)
+    if why != "" or not program or by_windows() { give back why }
+    pilot dir = by_parent(path)
+    pilot d = fs::open_dir_ticket(dir)
+    pilot name = path.substring(dir.length() + 1, path.length() - dir.length() - 1)
+    pilot out = by_done(fs::set_mode_relative_checked(d, name, BY_MODE_PROGRAM), "make " + path + " a program")
+    fs::result_release(d)
+    give back out
+}
+
+task by_write_text(path: word, text: word, program: bool) -> word {
+    pilot mut b = ByteBuffer::new()
+    b.write_word(text)
+    pilot why = by_write(path, b, program)
+    b.release()
+    give back why
+}
+
+task by_read_text(path: word) -> word {
+    pilot t = fs::read_bytes_limit_ticket(path, 4194304)
+    pilot mut out = ""
+    if fs::result_ok(t) {
+        pilot b = fs::result_bytes(t)
+        out = b.to_word()
+        b.release()
+    }
+    fs::result_release(t)
+    give back out.replace("\r", "")
+}
+
+task by_rename(from: word, to: word) -> word { give back by_done(fs::rename_checked(from, to), "move " + from) }
+
+task by_delete(path: word) -> word {
+    if by_kind(path) == 0 { give back "" }
+    give back by_done(fs::remove_checked(path), "delete " + path)
+}
+
+task by_entries(dir: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot t = fs::list_dir_checked(dir)
+    if fs::result_ok(t) { for each i in 0..fs::result_count(t) { out.push(fs::result_entry(t, i)) } }
+    fs::result_release(t)
+    give back out
+}
+
+-- Deletes a folder Setup made for itself (app.new), with everything in it.
+task by_clear(dir: word, depth: int) -> word {
+    if by_kind(dir) != 2 { give back by_delete(dir) }
+    if depth > BY_MAX_DEPTH { give back "couldn't clear " + dir }
+    pilot names = by_entries(dir)
+    for each i in 0..names.length() {
+        pilot why = by_clear(by_join(dir, names[i]), depth + 1)
+        if why != "" { give back why }
+    }
+    give back by_done(fs::rmdir_checked(dir), "delete " + dir)
+}
+
+-- Deletes the listed files below dir, then the folders that are empty now.
+-- What someone else put there stays.
+task by_clear_listed(dir: word, files: List<word>) -> word {
+    pilot mut why = ""
+    for each i in 0..files.length() {
+        pilot one = by_delete(by_join(dir, files[i]))
+        if one != "" and why == "" { why = one }
+    }
+    by_prune(dir, 0)
+    give back why
+}
+
+task by_prune(dir: word, depth: int) -> void {
+    if by_kind(dir) != 2 or depth > BY_MAX_DEPTH { give back }
+    pilot names = by_entries(dir)
+    for each i in 0..names.length() { by_prune(by_join(dir, names[i]), depth + 1) }
+    if by_entries(dir).length() == 0 { pilot gone = by_done(fs::rmdir_checked(dir), "delete " + dir) }
+}
+
+-- ── what is installed ───────────────────────────────────────────────────
+
+-- Reads installed.txt. "none": nothing there (or an empty folder), "sortie":
+-- an installed Sortie, "other": a folder with something else in it.
+task by_state(root: word) -> word {
+    by_said[0] = ""
+    by_said[1] = "off"
+    by_said[2] = "off"
+    by_files.clear()
+    pilot kind = by_kind(root)
+    if kind == 0 { give back "none" }
+    if kind != 2 { give back "other" }
+    pilot text = by_read_text(by_note(root))
+    pilot lines = text.split("\n")
+    if text == "" or lines[0] != BY_HEADER {
+        if by_kind(by_note(root)) != 0 { give back "other" }
+        pilot names = by_entries(root)
+        -- a first install that was cut short leaves only these
+        for each i in 0..names.length() { if names[i] != "app.new" and names[i] != "installed.txt.new" { give back "other" } }
+        give back "none"
+    }
+    for each i in 1..lines.length() {
+        pilot line: word = lines[i]
+        if line.starts_with("version ") { by_said[0] = line.substring(8, line.length() - 8) }
+        else if line.starts_with("preview ") { by_said[1] = line.substring(8, line.length() - 8) }
+        else if line.starts_with("desktop ") { by_said[2] = line.substring(8, line.length() - 8) }
+        else if line.starts_with("file ") and by_plain(line.substring(5, line.length() - 5)) { by_files.push(line.substring(5, line.length() - 5)) }
+    }
+    give back "sortie"
+}
+
+-- A listed file name that stays inside app/.
+task by_plain(name: word) -> bool {
+    if name == "" or name.starts_with("/") or name.contains("\\") or name.contains(":") { give back false }
+    pilot parts = name.split("/")
+    for each i in 0..parts.length() { if parts[i] == ".." or parts[i] == "" { give back false } }
+    give back true
+}
+
+-- What by_state found.
+task by_version() -> word { give back by_said[0] }
+task by_preview() -> bool { give back by_said[1] == "on" }
+task by_desktop() -> bool { give back by_said[2] == "on" }
+
+task by_note_text(version: word, preview: bool, desktop: bool, files: List<word>) -> word {
+    pilot mut out: List<word> = [BY_HEADER, "version " + version]
+    if preview { out.push("preview on") } else { out.push("preview off") }
+    if desktop { out.push("desktop on") } else { out.push("desktop off") }
+    for each i in 0..files.length() { out.push("file " + files[i]) }
+    give back out.join("\n") + "\n"
+}
+
+-- ── installing ──────────────────────────────────────────────────────────
+
+-- Puts the opened archive's files into app.new. "" or what went wrong.
+task by_place(root: word) -> word {
+    pilot mut main_there = false
+    for each i in 0..up_count() { if up_name(i) == by_main_name() { main_there = true } }
+    if not main_there { give back "the archive has no " + by_main_name() + " in it" }
+    pilot fresh = by_join(root, "app.new")
+    pilot mut why = by_make_dir(root)
+    if why == "" { why = by_clear(fresh, 0) }
+    if why == "" { why = by_make_dir(fresh) }
+    pilot mut i = 0
+    repeat while why == "" and i < up_count() {
+        pilot path = by_join(fresh, up_name(i))
+        if up_name(i).contains("/") { why = by_make_dir(by_parent(path)) }
+        if why == "" { why = by_write(path, up_bytes(i), up_program(i)) }
+        i += 1
+    }
+    give back why
+}
+
+-- Undoes a swap that was cut short: app.old is the Sortie that was there.
+task by_mend(root: word) -> word {
+    if by_kind(by_app(root)) == 0 and by_kind(by_join(root, "app.old")) == 2 { give back by_rename(by_join(root, "app.old"), by_app(root)) }
+    give back ""
+}
+
+-- Makes app.new the installed Sortie. "" when done, BY_BUSY while a program
+-- still uses the old one, else what went wrong.
+task by_swap(root: word, version: word, preview: bool, desktop: bool) -> word {
+    pilot app = by_app(root)
+    pilot fresh = by_join(root, "app.new")
+    pilot old = by_join(root, "app.old")
+    pilot before = by_state(root)
+    if before == "other" { give back "there is something else in " + root }
+    pilot mut why = by_mend(root)
+    if why != "" { give back why }
+    -- what is left of an earlier update (Windows keeps the files of a
+    -- program that was still running)
+    if by_kind(old) == 2 {
+        by_sweep(root)
+        if by_kind(old) != 0 {
+            why = by_rename(old, by_spare(root))
+            if why != "" { give back by_blocked(why) }
+        }
+    }
+    pilot had = by_kind(app) == 2
+    if had {
+        why = by_rename(app, old)
+        if why != "" { give back by_blocked(why) }
+    }
+    pilot mut files: List<word> = []
+    for each i in 0..up_count() { files.push(up_name(i)) }
+    pilot note = by_note(root)
+    pilot text = by_note_text(version, preview, desktop, files)
+    -- a first install writes its note first: cut short after that, the
+    -- folder is still known as Sortie's
+    if before == "none" {
+        why = by_write_text(note + ".new", text, false)
+        if why == "" { why = by_rename(note + ".new", note) }
+        if why != "" { give back why }
+    }
+    why = by_rename(fresh, app)
+    if why != "" {
+        if had { pilot back = by_rename(old, app) }
+        give back why
+    }
+    why = by_write_text(note + ".new", text, false)
+    if why == "" { why = by_rename(note + ".new", note) }
+    if why != "" {
+        -- without its note the new one can't be updated: go back
+        pilot out = by_rename(app, fresh)
+        if had { pilot back = by_rename(old, app) }
+        give back why
+    }
+    if had {
+        by_carry(old, app)
+        pilot swept = by_clear_listed(old, by_files)
+    }
+    pilot told = by_state(root)
+    give back by_take_setup(root)
+}
+
+-- On Windows a folder can't be moved while a program in it runs.
+task by_blocked(why: word) -> word {
+    if by_windows() { give back BY_BUSY }
+    give back why
+}
+
+-- A free name for a folder that can't be cleared.
+task by_spare(root: word) -> word {
+    pilot mut n = 1
+    repeat while by_kind(by_join(root, "app.old" + word_from_int(n))) != 0 { n += 1 }
+    give back by_join(root, "app.old" + word_from_int(n))
+}
+
+-- Deletes what earlier updates had to leave behind.
+task by_sweep(root: word) -> void {
+    pilot names = by_entries(root)
+    for each i in 0..names.length() {
+        if names[i].starts_with("app.old") { pilot left = by_clear_listed(by_join(root, names[i]), by_files) }
+    }
+}
+
+-- Files someone else put next to Sortie move along to the new folder.
+task by_carry(old: word, app: word) -> void {
+    pilot names = by_entries(old)
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        pilot mut ours = false
+        for each k in 0..by_files.length() { if by_files[k] == name or by_files[k].starts_with(name + "/") { ours = true } }
+        if not ours and by_kind(by_join(app, name)) == 0 { pilot moved = by_rename(by_join(old, name), by_join(app, name)) }
+    }
+}
+
+-- Keeps a copy of Setup next to app/: the one the archive brought, else this
+-- program. A running program's file can be renamed, not overwritten.
+task by_take_setup(root: word) -> word {
+    pilot target = by_setup(root)
+    pilot brought = by_join(by_app(root), by_setup_name())
+    pilot aside = by_join(root, "setup.old")
+    pilot swept = by_delete(aside)
+    if by_kind(brought) == 1 {
+        if by_kind(target) != 0 {
+            pilot why = by_rename(target, aside)
+            if why != "" { give back why }
+        }
+        pilot why = by_rename(brought, target)
+        pilot tidy = by_delete(aside)
+        give back why
+    }
+    pilot me = process::executable_path()
+    if by_kind(target) == 1 { give back "" }
+    pilot t = fs::read_bytes_ticket(me)
+    if not fs::result_ok(t) { give back by_done(t, "read " + me) }
+    pilot data = fs::result_bytes(t)
+    fs::result_release(t)
+    pilot why = by_write(target, data, true)
+    data.release()
+    give back why
+}
+
+-- ── uninstalling ────────────────────────────────────────────────────────
+
+-- Deletes what Setup installed, except Setup itself on Windows, which is
+-- running (the program moves it away and deletes it when it has ended).
+-- "" when done, BY_BUSY while Sortie is open.
+task by_remove(root: word) -> word {
+    if by_state(root) != "sortie" { give back "there is no Sortie in " + root }
+    pilot mut why = by_mend(root)
+    if why != "" { give back why }
+    pilot app = by_app(root)
+    pilot old = by_join(root, "app.old")
+    if by_kind(app) == 2 {
+        -- the move says whether a program still uses it, before anything
+        -- is deleted
+        by_sweep(root)
+        pilot mut away = old
+        if by_kind(old) != 0 { away = by_spare(root) }
+        why = by_rename(app, away)
+        if why != "" { give back by_blocked(why) }
+        why = by_clear_listed(away, by_files)
+        if by_kind(away) == 2 { pilot back = by_rename(away, app) }
+        if why != "" { give back why }
+    }
+    pilot fresh = by_clear(by_join(root, "app.new"), 0)
+    pilot aside = by_delete(by_join(root, "setup.old"))
+    why = by_delete(by_join(root, "sortie.png"))
+    if why == "" and not by_windows() { why = by_delete(by_setup(root)) }
+    if why == "" { why = by_delete(by_note(root)) }
+    if by_entries(root).length() == 0 { pilot gone = by_done(fs::rmdir_checked(root), "delete " + root) }
+    give back why
+}
+
+-- ── the Linux desktop ───────────────────────────────────────────────────
+
+fixed pilot BY_MARK = "Made by Sortie Setup"
+
+task by_menu_file() -> word { give back by_data_home() + "/applications/sortie.desktop" }
+task by_command_file() -> word { give back by_home() + "/.local/bin/sortie" }
+
+-- A path in a .desktop file's Exec line.
+task by_exec_word(p: word) -> word {
+    give back "\"" + p.replace("\\", "\\\\\\\\").replace("\"", "\\\\\"").replace("`", "\\\\`").replace("$", "\\\\$").replace("%", "%%") + "\""
+}
+
+-- The menu entry and the `sortie` command. A `sortie` command that isn't
+-- Setup's stays as it is.
+task by_link_linux(root: word, icon: ByteBuffer) -> word {
+    pilot mut why = by_write(by_join(root, "sortie.png"), icon, false)
+    if why != "" { give back why }
+    pilot menu = by_menu_file()
+    pilot mut lines: List<word> = ["[Desktop Entry]", "# " + BY_MARK, "Type=Application", "Name=Sortie", "GenericName=IDE"]
+    lines.push("Comment=The FREAK IDE")
+    lines.push("Exec=" + by_exec_word(by_main(root)) + " %f")
+    lines.push("Icon=" + by_join(root, "sortie.png").replace("\\", "\\\\"))
+    lines.push("Terminal=false")
+    lines.push("Categories=Development;IDE;")
+    lines.push("StartupWMClass=Sortie")
+    lines.push("Actions=update;uninstall;")
+    lines.push("")
+    lines.push("[Desktop Action update]")
+    lines.push("Name=Check for Updates")
+    lines.push("Exec=" + by_exec_word(by_setup(root)))
+    lines.push("")
+    lines.push("[Desktop Action uninstall]")
+    lines.push("Name=Uninstall Sortie")
+    lines.push("Exec=" + by_exec_word(by_setup(root)) + " --uninstall")
+    why = by_make_dir(by_parent(menu))
+    if why == "" { why = by_write_text(menu, lines.join("\n") + "\n", false) }
+    if why != "" { give back why }
+    pilot command = by_command_file()
+    if by_kind(command) != 0 and not by_read_text(command).contains(BY_MARK) { give back "" }
+    why = by_make_dir(by_parent(command))
+    if why == "" { why = by_write_text(command, "#!/bin/sh\n# " + BY_MARK + "\nexec '" + by_main(root).replace("'", "'\\''") + "' \"$@\"\n", true) }
+    give back why
+}
+
+-- Takes them away again, if they are Setup's and for this folder.
+task by_unlink_linux(root: word) -> void {
+    pilot files: List<word> = [by_menu_file(), by_command_file()]
+    for each i in 0..files.length() {
+        pilot text = by_read_text(files[i])
+        if text.contains(BY_MARK) and text.contains(root) { pilot gone = by_delete(files[i]) }
+    }
+}
