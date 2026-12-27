@@ -85,6 +85,18 @@ says "  the sortie command stays" 0.1.0 "$HOME/.local/bin/sortie"
 run first --uninstall --quiet --dir "$odd"; ends "uninstalls the second" 0
 expect "  nothing left" "[]" "[$(find "$HOME" "$odd" -type f 2>/dev/null)]"
 
+# a menu entry you made stays, and a Setup that got lost comes back
+menu="$HOME/.local/share/applications/sortie.desktop"
+mkdir -p "$(dirname "$menu")"; echo mine > "$menu"
+run first --quiet; ends "installs next to your menu entry" 0
+says "  which stays" mine cat "$menu"
+mv "$root/sortie-setup" "$root/setup.old"
+run first --check; says "  a Setup put aside comes back" setup ls "$root"
+expect "  in its place" "yes" "$([ -x "$root/sortie-setup" ] && echo yes)"
+run first --uninstall --quiet; ends "  uninstalls" 0
+says "  your menu entry is still there" mine cat "$menu"
+rm "$menu"
+
 # releases in a folder: stable first, and no odd names
 mkdir "$work/disk"
 cp "$work/first/v0.1.0/sortie-0.1.0-linux-x64.tar.gz" "$work/disk/"

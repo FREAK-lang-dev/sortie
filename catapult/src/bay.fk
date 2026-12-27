@@ -240,8 +240,8 @@ task by_hold() -> bool {
     pilot mut name = "sortie-setup-lock"
     if not by_windows() {
         name = name + "-" + process::env("USER")
-        temp = process::env("XDG_RUNTIME_DIR")
-        if by_kind(temp) != 2 { temp = "/tmp" }
+        -- not XDG_RUNTIME_DIR: a login over ssh may have none
+        temp = "/tmp"
     }
     pilot above = fs::open_dir_ticket(temp)
     if fs::result_ok(above) { fs::result_release(fs::mkdir_relative_checked(above, name)) }
@@ -320,6 +320,11 @@ task by_state(root: word) -> word {
         }
     }
     if by_ours(by_app(root)) {
+        -- cut short while Setup itself was being replaced
+        if by_kind(by_setup(root)) == 0 and by_hold() {
+            pilot mended = by_mend(root)
+            by_let_go()
+        }
         by_take_note(by_app(root))
         give back "sortie"
     }
@@ -563,8 +568,11 @@ task by_exec_word(p: word) -> word {
 -- A path in a shell script.
 task by_shell_word(p: word) -> word { give back "'" + p.replace("'", "'\\''") + "'" }
 
--- The menu entry and the `sortie` command. A `sortie` command that isn't
--- Setup's stays as it is.
+-- Whether Setup may write this file: it isn't there, or Setup made it.
+task by_may_write(path: word) -> bool { give back by_kind(path) == 0 or by_read_text(path).contains(BY_MARK) }
+
+-- The menu entry and the `sortie` command. One that isn't Setup's stays as
+-- it is.
 task by_link_linux(root: word, icon: ByteBuffer) -> word {
     pilot mut why = by_write(by_join(root, "sortie.png"), icon, false)
     if why != "" { give back why }
@@ -585,11 +593,13 @@ task by_link_linux(root: word, icon: ByteBuffer) -> word {
     lines.push("[Desktop Action uninstall]")
     lines.push("Name=Uninstall Sortie")
     lines.push("Exec=" + by_exec_word(by_setup(root)) + " --dir " + by_exec_word(root) + " --uninstall")
-    why = by_make_dir(by_parent(menu))
-    if why == "" { why = by_write_text(menu, lines.join("\n") + "\n", false) }
+    if by_may_write(menu) {
+        why = by_make_dir(by_parent(menu))
+        if why == "" { why = by_write_text(menu, lines.join("\n") + "\n", false) }
+    }
     if why != "" { give back why }
     pilot command = by_command_file()
-    if by_kind(command) != 0 and not by_read_text(command).contains(BY_MARK) { give back "" }
+    if not by_may_write(command) { give back "" }
     why = by_make_dir(by_parent(command))
     if why == "" { why = by_write_text(command, "#!/bin/sh\n# " + BY_MARK + "\nexec " + by_shell_word(by_main(root)) + " \"$@\"\n", true) }
     give back why
