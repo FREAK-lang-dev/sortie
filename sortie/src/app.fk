@@ -11034,6 +11034,8 @@ fixed pilot UPDATE_EVERY_MS = 3600000
 -- [handing over (0 no, 1 asked, 2 Setup was started), didn't start, when
 --  the day was last checked]
 pilot mut up_go: List<int> = [0, 0, 0]
+-- [the version that was said yes to]
+pilot mut up_yes: List<word> = [""]
 
 task update_note_path() -> word {
     pilot dir = config_dir()
@@ -11078,7 +11080,7 @@ task update_asked() -> void {
         give back
     }
     if tk_newer() != "" {
-        ask_box(ASK_UPDATE, "", "Update to Sortie " + tk_newer() + " now? Sortie closes, and opens again when it's done.")
+        ask_box(ASK_UPDATE, tk_newer(), "Update to Sortie " + tk_newer() + " now? Sortie closes, and opens again when it's done.")
         give back
     }
     status("Looking for a newer Sortie...")
@@ -11087,7 +11089,10 @@ task update_asked() -> void {
 
 -- Yes: Setup takes over and Sortie closes, at the start of the next frame:
 -- what is typed until then still counts as unsaved.
-task update_now() -> void { up_go[0] = 1 }
+task update_now(version: word) -> void {
+    up_yes[0] = version
+    up_go[0] = 1
+}
 
 -- Hands over to Setup. True when Sortie has to skip this frame, so that
 -- nothing gets typed into a Sortie that is about to close.
@@ -11107,7 +11112,7 @@ task update_leaves() -> bool {
     }
     pilot mut folder = ""
     if tree_root() != "" { folder = canon(tree_root()) }
-    pilot why = tk_update(folder)
+    pilot why = tk_update(up_yes[0], folder)
     if why != "" {
         status("The update didn't start: " + why)
         give back false
@@ -11292,7 +11297,7 @@ task ask_accept() -> void {
     pilot target = ap_w[7]
     pl_close()
     if kind == ASK_UPDATE {
-        update_now()
+        update_now(target)
         give back
     }
     if kind == ASK_PUBLISH {
