@@ -117,6 +117,12 @@ cwd = "."
 Run > Select Run Configuration... picks what F5 runs; Run > Run Task...
 starts a task in the output panel.
 
+## Discord
+
+With the Discord desktop app running, your profile shows that you're using
+Sortie. In settings.txt (File > Settings and Keys), `discord = names` also
+shows the open file and project, and `discord = off` shows nothing.
+
 ## kamishibai templates
 
 In a project whose `main()` presses its templates when `KS_PRESS=1` is set
