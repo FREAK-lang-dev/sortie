@@ -1,0 +1,84 @@
+# Builds the five files of a Sortie release. Run it by hand (Actions >
+# Release > Run workflow) with "publish" ticked to put them on GitHub as
+# v<version in sortie/hangar.toml>. Nothing else publishes: pull requests
+# that change the build only try it out.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (off = only build and check)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/**
+      - patches/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          version="$(tools/version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [ "$PUBLISH" = true ] || exit 0
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases come from main."; exit 1; }
+          [ -f "docs/releases/v$version.md" ] || { echo "::error::Write docs/releases/v$version.md first."; exit 1; }
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')"
+          if grep -qxF "refs/tags/v$version" <<< "$tags"; then
+            echo "::error::v$version is out already. Raise the version first."; exit 1
+          fi
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang gcc-mingw-w64-x86-64 libx11-dev patch
+      - run: tools/build-release.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sortie-${{ steps.version.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: sortie-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          notes="docs/releases/v$VERSION.md"
+          title="$(sed -n '1s/^# //p' "$notes")"
+          tail -n +3 "$notes" > notes.md
+          pre=(); case "$VERSION" in *-*) pre=(--prerelease);; esac
+          # gh uploads to a draft first, so nobody sees half a release
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "${title:-Sortie $VERSION}" --notes-file notes.md "${pre[@]}" dist/*
