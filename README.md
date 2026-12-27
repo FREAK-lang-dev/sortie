@@ -8,19 +8,17 @@ under your eye.
 
 Plan: https://claude.ai/artifact/BpVEdawPsNrYamioZzkNgY
 
-## Status: S0 "Hangar day"
+## Status: 0.1.0 Developer Preview
 
-- Window painted by **sumi** (antialiased, JetBrains Mono + Inter baked in),
-  shown through cockpit's window with damage repaint: a scroll moves the
-  pixels already on screen and paints only the new strip.
-- Explorer (folder tree), tabs with unsaved dots, status bar.
-- **shiranui** editor core: multi-line buffer, cursor and selection, word
-  jumps, undo/redo groups, indent/outdent, duplicate line, CRLF kept on save.
-- **iro** FREAK highlighter: keywords, types, strings with `{interpolation}`,
-  numbers, comments, annotations, module paths.
+- Editor (**shiranui**) with FREAK highlighting (**iro**), several cursors,
+  folding, completion, signature help, rename and quick fixes.
+- Errors as you type, build, run and test, up to four terminals, source
+  control with git, search across files, and Hangar packages.
+- Colours and checks for kamishibai's `.koma` templates.
+- Window painted by **sumi** (JetBrains Mono and Inter baked in), native on
+  Windows (Direct3D 11) and Linux (X11).
 
-Next milestones: S1 language server client (freak-lsp), S2 build/run/test,
-S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
+Not there yet: a language server, a debugger and the wingmen.
 
 ## Layout
 
