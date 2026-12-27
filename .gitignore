@@ -5,3 +5,4 @@ hangar_modules/
 dist/
 *.fk.c
 *.fk.ll
+*.exe
