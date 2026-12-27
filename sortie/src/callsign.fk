@@ -11,7 +11,7 @@
 
 -- Sortie's application on discord.com/developers. Its name there is the
 -- name profiles show. "" turns the whole thing off.
-fixed pilot CL_APP = ""
+fixed pilot CL_APP = "1586824139442888807"
 -- Discord fetches the picture itself, so nothing is uploaded there.
 fixed pilot CL_PICTURE = "https://raw.githubusercontent.com/FREAK-lang-dev/sortie/main/docs/sortie-logo.png"
 
