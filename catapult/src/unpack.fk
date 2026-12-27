@@ -1,0 +1,402 @@
+-- catapult::unpack: opens Sortie's release archives in memory: .zip
+-- (Windows) and .tar.gz (Linux), with its own DEFLATE decoder. The archive
+-- has one folder at the top (Sortie/ or sortie/), which is dropped.
+
+fixed pilot UP_MAX_BITS = 15
+-- Far more than a release needs; a broken archive can't fill the memory.
+fixed pilot UP_MAX_OUT = 268435456
+
+-- (a list can't hold a ByteBuffer by itself)
+shape UpFile {
+    data: ByteBuffer
+}
+
+pilot mut up_why: List<word> = [""]
+pilot mut up_names: List<word> = []
+pilot mut up_data: List<UpFile> = []
+pilot mut up_exec: List<int> = []
+
+-- the bit reader: [position, end, bits held, how many, output limit]
+pilot mut ub: List<int> = [0, 0, 0, 0, 0]
+pilot mut ub_pow: List<int> = []
+
+task up_error() -> word { give back up_why[0] }
+task up_count() -> int { give back up_names.length() }
+task up_name(i: int) -> word { give back up_names[i] }
+task up_bytes(i: int) -> ByteBuffer { give back up_data[i].data }
+-- Whether the archive marks the file as a program (tar only).
+task up_program(i: int) -> bool { give back up_exec[i] == 1 }
+
+task up_fail(why: word) -> bool {
+    if up_why[0] == "" { up_why[0] = why }
+    give back false
+}
+
+task up_drop() -> void {
+    for each i in 0..up_data.length() {
+        pilot b = up_data[i].data
+        b.release()
+    }
+    up_data.clear()
+    up_names.clear()
+    up_exec.clear()
+    up_why[0] = ""
+}
+
+-- ── DEFLATE (RFC 1951) ──────────────────────────────────────────────────
+
+-- Reads n bits (at most 16).
+task ub_bits(src: ByteBuffer, n: int) -> int {
+    repeat while ub[3] < n {
+        if ub[0] >= ub[1] {
+            pilot bad = up_fail("the archive is cut short")
+            give back 0
+        }
+        ub[2] = ub[2] + src.byte_at(ub[0]) * ub_pow[ub[3]]
+        ub[0] = ub[0] + 1
+        ub[3] = ub[3] + 8
+    }
+    pilot v = ub[2] % ub_pow[n]
+    ub[2] = ub[2] / ub_pow[n]
+    ub[3] = ub[3] - n
+    give back v
+}
+
+-- A canonical Huffman code: 16 counts per length, then the symbols in order.
+-- [] when the lengths don't make a code.
+task up_code(lens: List<int>, from: int, n: int) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot mut none: List<int> = []
+    pilot mut offs: List<int> = []
+    for each i in 0..16 { out.push(0) offs.push(0) }
+    for each i in 0..n { out[lens[from + i]] = out[lens[from + i]] + 1 }
+    pilot mut left = 1
+    for each len in 1..16 {
+        left = left * 2 - out[len]
+        if left < 0 { give back none }
+    }
+    for each len in 1..15 { offs[len + 1] = offs[len] + out[len] }
+    for each i in 0..n { out.push(0) }
+    for each i in 0..n {
+        pilot l = lens[from + i]
+        if l > 0 {
+            out[16 + offs[l]] = i
+            offs[l] = offs[l] + 1
+        }
+    }
+    give back out
+}
+
+-- The next symbol, -1 when the bits match none.
+task up_symbol(src: ByteBuffer, code: List<int>) -> int {
+    pilot mut value = 0
+    pilot mut first = 0
+    pilot mut index = 0
+    pilot mut held = ub[2]
+    pilot mut have = ub[3]
+    for each len in 1..16 {
+        if have == 0 {
+            if ub[0] >= ub[1] {
+                pilot bad = up_fail("the archive is cut short")
+                give back 0 - 1
+            }
+            held = src.byte_at(ub[0])
+            ub[0] = ub[0] + 1
+            have = 8
+        }
+        value += held % 2
+        held = held / 2
+        have -= 1
+        pilot count = code[len]
+        if value - count < first {
+            ub[2] = held
+            ub[3] = have
+            give back code[16 + index + value - first]
+        }
+        index += count
+        first = (first + count) * 2
+        value = value * 2
+    }
+    pilot bad = up_fail("the archive is damaged")
+    give back 0 - 1
+}
+
+task up_codes(src: ByteBuffer, lit: List<int>, dist: List<int>, into: ByteBuffer) -> void {
+    pilot len_base = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+    pilot len_more = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+    pilot dist_base = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+    pilot dist_more = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+    pilot mut out = into
+    pilot mut going = true
+    repeat while going {
+        pilot s = up_symbol(src, lit)
+        if s < 0 or s == 256 { going = false }
+        else if s < 256 {
+            out.write_byte(s)
+            if out.length() > ub[4] {
+                pilot bad = up_fail("the archive holds more than it says")
+                going = false
+            }
+        } else if s > 285 {
+            pilot bad = up_fail("the archive is damaged")
+            going = false
+        } else {
+            pilot count = len_base[s - 257] + ub_bits(src, len_more[s - 257])
+            pilot d = up_symbol(src, dist)
+            if d < 0 or d > 29 {
+                pilot bad = up_fail("the archive is damaged")
+                going = false
+            } else {
+                pilot back = dist_base[d] + ub_bits(src, dist_more[d])
+                pilot at = out.length() - back
+                if at < 0 or up_why[0] != "" {
+                    pilot bad = up_fail("the archive is damaged")
+                    going = false
+                } else if out.length() + count > ub[4] {
+                    pilot bad = up_fail("the archive holds more than it says")
+                    going = false
+                } else {
+                    for each i in 0..count { out.write_byte(out.byte_at(at + i)) }
+                }
+            }
+        }
+    }
+}
+
+task up_dynamic(src: ByteBuffer, into: ByteBuffer) -> void {
+    pilot order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    pilot nlen = ub_bits(src, 5) + 257
+    pilot ndist = ub_bits(src, 5) + 1
+    pilot ncode = ub_bits(src, 4) + 4
+    pilot mut small: List<int> = []
+    for each i in 0..19 { small.push(0) }
+    for each i in 0..ncode { small[order[i]] = ub_bits(src, 3) }
+    pilot clc = up_code(small, 0, 19)
+    pilot mut lens: List<int> = []
+    if clc.length() == 0 or nlen > 286 or ndist > 30 {
+        pilot bad = up_fail("the archive is damaged")
+        give back
+    }
+    repeat while lens.length() < nlen + ndist and up_why[0] == "" {
+        pilot s = up_symbol(src, clc)
+        if s >= 0 and s < 16 { lens.push(s) }
+        else if s >= 16 {
+            pilot mut value = 0
+            pilot mut often = 0
+            if s == 16 {
+                if lens.length() == 0 { pilot bad = up_fail("the archive is damaged") }
+                else { value = lens[lens.length() - 1] }
+                often = 3 + ub_bits(src, 2)
+            } else if s == 17 { often = 3 + ub_bits(src, 3) }
+            else { often = 11 + ub_bits(src, 7) }
+            for each i in 0..often { lens.push(value) }
+        }
+    }
+    if up_why[0] != "" { give back }
+    if lens.length() != nlen + ndist or lens[256] == 0 {
+        pilot bad = up_fail("the archive is damaged")
+        give back
+    }
+    pilot lit = up_code(lens, 0, nlen)
+    pilot dist = up_code(lens, nlen, ndist)
+    if lit.length() == 0 or dist.length() == 0 {
+        pilot bad = up_fail("the archive is damaged")
+        give back
+    }
+    up_codes(src, lit, dist, into)
+}
+
+task up_fixed(src: ByteBuffer, into: ByteBuffer) -> void {
+    pilot mut lens: List<int> = []
+    for each i in 0..288 {
+        if i < 144 { lens.push(8) } else if i < 256 { lens.push(9) } else if i < 280 { lens.push(7) } else { lens.push(8) }
+    }
+    for each i in 0..30 { lens.push(5) }
+    up_codes(src, up_code(lens, 0, 288), up_code(lens, 288, 30), into)
+}
+
+-- Inflates the bytes [from, from + count) of src into `into`, at most
+-- `limit` bytes. False with up_error() when the data is damaged.
+task up_inflate(src: ByteBuffer, from: int, count: int, into: ByteBuffer, limit: int) -> bool {
+    if ub_pow.length() == 0 {
+        pilot mut p = 1
+        for each i in 0..33 { ub_pow.push(p) p = p * 2 }
+    }
+    pilot mut out = into
+    ub[0] = from
+    ub[1] = from + count
+    ub[2] = 0
+    ub[3] = 0
+    ub[4] = limit
+    pilot mut last = 0
+    repeat while last == 0 and up_why[0] == "" {
+        last = ub_bits(src, 1)
+        pilot kind = ub_bits(src, 2)
+        if up_why[0] == "" {
+            if kind == 0 {
+                -- stored: starts at the next whole byte
+                ub[2] = 0
+                ub[3] = 0
+                if ub[0] + 4 > ub[1] { give back up_fail("the archive is cut short") }
+                pilot n = up_u16(src, ub[0])
+                if n + up_u16(src, ub[0] + 2) != 65535 or ub[0] + 4 + n > ub[1] or out.length() + n > limit { give back up_fail("the archive is damaged") }
+                for each i in 0..n { out.write_byte(src.byte_at(ub[0] + 4 + i)) }
+                ub[0] = ub[0] + 4 + n
+            } else if kind == 1 { up_fixed(src, out) }
+            else if kind == 2 { up_dynamic(src, out) }
+            else { give back up_fail("the archive is damaged") }
+        }
+    }
+    give back up_why[0] == ""
+}
+
+-- ── archives ────────────────────────────────────────────────────────────
+
+task up_u16(b: ByteBuffer, at: int) -> int { give back b.byte_at(at) + b.byte_at(at + 1) * 256 }
+task up_u32(b: ByteBuffer, at: int) -> int { give back up_u16(b, at) + up_u16(b, at + 2) * 65536 }
+
+task up_text(b: ByteBuffer, at: int, count: int) -> word {
+    pilot part = b.slice(at, count)
+    pilot text = part.to_word()
+    part.release()
+    give back text
+}
+
+-- An entry's path below the archive's top folder, "" for the folder itself.
+-- A path that could land outside it (.., a drive, an absolute path) is "!".
+task up_safe_name(raw: word) -> word {
+    if raw.starts_with("/") or raw.contains("\\") or raw.contains(":") { give back "!" }
+    pilot parts = raw.split("/")
+    pilot mut out: List<word> = []
+    for each i in 0..parts.length() {
+        pilot p: word = parts[i]
+        if p == ".." { give back "!" }
+        for each k in 0..p.length() { if p.byte_at(k) < 32 { give back "!" } }
+        if i > 0 and p != "" and p != "." { out.push(p) }
+    }
+    give back out.join("/")
+}
+
+task up_keep(raw: word, data: ByteBuffer, program: bool) -> bool {
+    pilot name = up_safe_name(raw)
+    if name == "!" or name == "" {
+        data.release()
+        give back up_fail("the archive has a file with a bad name: " + raw)
+    }
+    up_names.push(name)
+    up_data.push(UpFile { data: data })
+    if program { up_exec.push(1) } else { up_exec.push(0) }
+    give back true
+}
+
+task up_open_zip(b: ByteBuffer) -> bool {
+    pilot n = b.length()
+    -- the end record is in the last 64 KB (a comment may follow it)
+    pilot mut at = n - 22
+    pilot low = n - 22 - 65535
+    repeat while at >= 0 and at >= low and up_u32(b, at) != 101010256 { at -= 1 }
+    if at < 0 or at < low { give back up_fail("this isn't a zip file") }
+    pilot count = up_u16(b, at + 10)
+    pilot mut p = up_u32(b, at + 16)
+    for each i in 0..count {
+        if p + 46 > n { give back up_fail("the archive is cut short") }
+        if up_u32(b, p) != 33639248 { give back up_fail("the archive is damaged") }
+        pilot method = up_u16(b, p + 10)
+        pilot packed = up_u32(b, p + 20)
+        pilot size = up_u32(b, p + 24)
+        pilot name_n = up_u16(b, p + 28)
+        pilot local = up_u32(b, p + 42)
+        if p + 46 + name_n > n or local + 30 > n { give back up_fail("the archive is cut short") }
+        pilot name = up_text(b, p + 46, name_n)
+        pilot data_at = local + 30 + up_u16(b, local + 26) + up_u16(b, local + 28)
+        if data_at + packed > n or size > UP_MAX_OUT { give back up_fail("the archive is cut short") }
+        if not name.ends_with("/") {
+            pilot data = ByteBuffer::with_capacity(size + 1)
+            if method == 0 and packed == size {
+                for each k in 0..size { data.write_byte(b.byte_at(data_at + k)) }
+            } else if method == 8 {
+                pilot so_far = up_inflate(b, data_at, packed, data, size)
+            } else { pilot bad = up_fail("the archive is packed in a way Setup doesn't know") }
+            if up_why[0] == "" and data.length() != size { pilot bad = up_fail("the archive is damaged") }
+            if up_why[0] != "" {
+                data.release()
+                give back false
+            }
+            if not up_keep(name, data, false) { give back false }
+        }
+        p += 46 + name_n + up_u16(b, p + 30) + up_u16(b, p + 32)
+    }
+    give back true
+}
+
+task up_octal(b: ByteBuffer, at: int, count: int) -> int {
+    pilot mut v = 0
+    for each i in 0..count {
+        pilot c = b.byte_at(at + i)
+        if c >= 48 and c <= 55 { v = v * 8 + c - 48 }
+    }
+    give back v
+}
+
+task up_cstr(b: ByteBuffer, at: int, most: int) -> word {
+    pilot mut n = 0
+    repeat while n < most and b.byte_at(at + n) != 0 { n += 1 }
+    give back up_text(b, at, n)
+}
+
+task up_open_tar(b: ByteBuffer) -> bool {
+    pilot n = b.length()
+    pilot mut p = 0
+    repeat while p + 512 <= n and b.byte_at(p) != 0 {
+        pilot mut name = up_cstr(b, p, 100)
+        pilot prefix = up_cstr(b, p + 345, 155)
+        if prefix != "" and up_text(b, p + 257, 5) == "ustar" and b.byte_at(p + 263) == 48 { name = prefix + "/" + name }
+        pilot mode = up_octal(b, p + 100, 8)
+        pilot size = up_octal(b, p + 124, 12)
+        pilot kind = b.byte_at(p + 156)
+        if p + 512 + size > n { give back up_fail("the archive is cut short") }
+        if kind == 48 or kind == 0 {
+            if not up_keep(name, b.slice(p + 512, size), mode / 64 % 2 == 1) { give back false }
+        } else if kind != 53 {
+            -- links and the like: a release has none
+            give back up_fail("the archive has something that isn't a file: " + name)
+        }
+        p += 512 + (size + 511) / 512 * 512
+    }
+    give back true
+}
+
+task up_open_gz(b: ByteBuffer) -> bool {
+    pilot n = b.length()
+    if n < 18 or b.byte_at(2) != 8 { give back up_fail("the archive is damaged") }
+    pilot flags = b.byte_at(3)
+    pilot mut p = 10
+    if flags / 4 % 2 == 1 { p += 2 + up_u16(b, p) }
+    for each bit in 0..2 {
+        -- a name (8) and a comment (16), each ending in 0
+        if (flags / (8 * (bit + 1))) % 2 == 1 {
+            repeat while p < n and b.byte_at(p) != 0 { p += 1 }
+            p += 1
+        }
+    }
+    if flags / 2 % 2 == 1 { p += 2 }
+    if p + 8 > n { give back up_fail("the archive is cut short") }
+    pilot size = up_u32(b, n - 4)
+    if size > UP_MAX_OUT { give back up_fail("the archive is too big") }
+    pilot tar = ByteBuffer::with_capacity(size + 1)
+    pilot mut good = up_inflate(b, p, n - 8 - p, tar, size)
+    if good and tar.length() != size { good = up_fail("the archive is damaged") }
+    if good { good = up_open_tar(tar) }
+    tar.release()
+    give back good
+}
+
+-- Opens an archive; its files are then up_count(), up_name(i) and
+-- up_bytes(i). False with up_error() when it can't be read whole.
+task up_open(b: ByteBuffer) -> bool {
+    up_drop()
+    if b.length() < 22 { give back up_fail("the archive is cut short") }
+    if b.byte_at(0) == 80 and b.byte_at(1) == 75 { give back up_open_zip(b) }
+    if b.byte_at(0) == 31 and b.byte_at(1) == 139 { give back up_open_gz(b) }
+    give back up_fail("this isn't a Sortie archive")
+}

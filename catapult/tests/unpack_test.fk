@@ -1,0 +1,65 @@
+-- Archives made by Python's zipfile and tarfile, opened by catapult::unpack.
+use self::unpack::{up_open, up_error, up_count, up_name, up_bytes, up_program, up_safe_name}
+
+fixed pilot ZIP = "504b03041400000008000000215c01ea81a70a0000000800000011000000536f727469652f536f727469652e657865f38d52c848cdc9c90700504b03041400000008000000215c0000000002000000000000000c000000536f727469652f646f63732f0300504b03041400000008000000215c46b0080952020000bc12000014000000536f727469652f646f63732f6c6f6e672e74787495575b4e03410cfbcf29f60c880bf5a3408544a596fb0bc43e268eedcc52556af7319924769cccf3fef8be5d97787edc1ef7f7cbd775797b5c2f9fcbb87e7d19dfe7fa363cac6f06dcd8ac4d7751ffd0d26603768c71f36fe7f50af61c6f88c0d20eb8b6f819643ddda798c1295815a77c88c3d99a5ef22b22a1b227b982b43f48d90af0e7d82fa2b8c62b05bac7e358432e46135cbf9fe321c75d774b0bcfd0a5cd94815781eafcda82152b72ccb077f502806d099732cafe08b2d14b07339321aac2c1049f32dac0630159ac5c63501986eca5ac2983508ed47054558fa0e81c72ef4caaabe4cf84b498642c61909ac8579aaf28b63a97c269c927532f98c751f99a04525566fc910c310e5b0d71cd4aa59b3a9816c769aff0210d535ada15331dac83b5a5b7fae66778a2538ae52aa217821ae21ecabe65bcd02d16c393ba5f345971803a49684a746d214225d9554284b2a905c2ea4a9116ad7124536ecc70cdc607bf6f4a312ad4f6b712977506605642996bc4331ade83ec502392d6c40855853e2a168421f4325b67ae7bf9e9b1369be49351b850dad16522775039844f75a5695ae4b5999328a67f9e0fec8c51fdc01ba6bf14851d8a4b85273952ea7e078540c08c95b12cbb716e1612d5d4cd5cb5bcb5ec83518e3159562dcb346d775019014b66f5b37ac57ccdb0d65698a5324e4a9154bfe3c4fad1de1dc7b27c7053809f42c866ec6fea4620eb4f167a08737a63fa64d7e3b5cab956a98049393b1387a9755f0076501115178a099edf3335a39567eaa9d1889c6c71803081061d7c824f1274c8f412d1d7c364a610ff7e00504b010214031400000008000000215c01ea81a70a00000008000000110000000000000000000000800100000000536f727469652f536f727469652e657865504b010214031400000008000000215c0000000002000000000000000c0000000000000000000000800139000000536f727469652f646f63732f504b010214031400000008000000215c46b0080952020000bc120000140000000000000000000000800165000000536f727469652f646f63732f6c6f6e672e747874504b05060000000003000300bb000000e90200000000"
+fixed pilot STORED = "504b03041400000000000000215cb3244e9608000000080000000c000000536f727469652f612e7478746173206974206973504b010214031400000000000000215cb3244e9608000000080000000c0000000000000000000000800100000000536f727469652f612e747874504b050600000000010001003a000000320000000000"
+fixed pilot UP = "504b03041400000008000000215c8316dc8c030000000100000015000000536f727469652f2e2e2f2e2e2f6576696c2e747874ab0000504b010214031400000008000000215c8316dc8c0300000001000000150000000000000000000000800100000000536f727469652f2e2e2f2e2e2f6576696c2e747874504b0506000000000100010043000000360000000000"
+fixed pilot TGZ = "1f8b08000000000002ffedd4310ac23018c5f11c2527d03424cd2c18275dbc41c18042a5904470f3ea063b59c42d15e9ffb7bc6cdff0784943cc97b01635a9c259fbca629a1fde4e5b2da41533b8a5dcc572522c531afb1fe357fd37fabdff4619d70aa9e8bfba87dfefe439f4fd20b0dcfd1ffd667bf0ab7ccf95f6df1af3e5ff77d3fd3b63d9ff1c62e84ef21a180200000000000000000000007fec0982b47e3400280000"
+fixed pilot LINK = "1f8b08000000000002ffedceb10d83300004408fc206c69190e7410945aa20db888c1f8b126a8a4877cd7ff75f3fa5bd97f80d371abb9cf391dd39af3da529e5303ce2d29e719d6bdd5fb79ddb6a9b4b9f0f000000000000000000f03f7e0ca8085500280000"
+
+pilot mut bad: List<int> = [0]
+task same(what: word, came: word, want: word) -> void {
+    if came != want {
+        bad[0] = bad[0] + 1
+        say "FAIL {what}: came out as '{came}', want '{want}'"
+    }
+}
+
+task digit(b: int) -> int { if b >= 97 { give back b - 87 } give back b - 48 }
+task bytes(hex: word) -> ByteBuffer {
+    pilot mut out = ByteBuffer::new()
+    for each i in 0..hex.length() / 2 { out.write_byte(digit(hex.byte_at(i * 2)) * 16 + digit(hex.byte_at(i * 2 + 1))) }
+    give back out
+}
+task opens(hex: word) -> word {
+    if up_open(bytes(hex)) { give back "yes" }
+    give back up_error()
+}
+
+task main() {
+    same("zip", opens(ZIP), "yes")
+    same("zip files", word_from_int(up_count()), "2")
+    same("name without the top folder", up_name(0), "Sortie.exe")
+    same("bytes", up_bytes(0).to_word(), "MZ hello")
+    same("name in a folder", up_name(1), "docs/long.txt")
+    same("a packed file", fs::sha256_bytes(up_bytes(1)), "3edd02f86678d79cd36aa98b5d2137d5fe856defaa8729cdd2b31c4f8c369304")
+    same("stored", opens(STORED), "yes")
+    same("stored bytes", up_bytes(0).to_word(), "as it is")
+    same("tar.gz", opens(TGZ), "yes")
+    same("tar files", word_from_int(up_count()), "2")
+    same("tar bytes", up_bytes(1).to_word(), "read me")
+    if not up_program(0) or up_program(1) { same("which is a program", "wrong", "sortie") }
+
+    -- nothing leaves the folder, nothing broken gets through
+    same("a path that climbs out", opens(UP), "the archive has a file with a bad name: Sortie/../../evil.txt")
+    same("a link", opens(LINK), "the archive has something that isn't a file: sortie/x")
+    same("safe name", up_safe_name("Sortie/a/./b"), "a/b")
+    same("absolute", up_safe_name("/etc/x"), "!")
+    same("a drive", up_safe_name("Sortie/C:/x"), "!")
+    same("a backslash", up_safe_name("Sortie\\..\\x"), "!")
+    same("not an archive", opens("00".repeated(64)), "this isn't a Sortie archive")
+    -- cut anywhere or with a byte changed: an error, never a crash
+    pilot mut n = 0
+    for each i in 0..TGZ.length() / 2 {
+        if opens(TGZ.substring(0, i * 2)) == "yes" { same("cut at {i}", "opened", "refused") }
+        n += 1
+    }
+    for each i in 0..ZIP.length() / 2 {
+        pilot mut other = "00"
+        if ZIP.substring(i * 2, 2) == "00" { other = "ff" }
+        pilot answer = opens(ZIP.substring(0, i * 2) + other + ZIP.substring(i * 2 + 2, ZIP.length() - i * 2 - 2))
+        n += 1
+    }
+    if bad[0] > 0 { process::exit(1) }
+    say "unpack ok ({n} broken archives)"
+}
