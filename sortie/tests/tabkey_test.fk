@@ -91,6 +91,18 @@ task t6() -> void {
     test_assert_word("a drive's top", "C:\\", tk_cd("C:\\a", "cd ..\\..", "", true))
 }
 
+-- quoting that Tab can't follow: the line stays as it is
+task t7() -> void {
+    pilot bad: List<word> = ["b';pwd;'", "b;pwd"]
+    pilot files: List<int> = [1, 1]
+    pilot lines: List<word> = ["cat 'b", "cat 'a b", "cat 'a'b", "echo `cat b", "cat $'a\\' b", "echo \"$(cat \"a b", "echo \"$\{x:-\"a b"]
+    for each i in 0..lines.length() { test_assert_word(lines[i], lines[i], tk_finish(lines[i], bad, files, false)[0]) }
+    test_assert_word("a caret in cmd", "echo ^\"x\" b", tk_finish("echo ^\"x\" b", ["b&pwd"], [1], true)[0])
+    test_assert_word("a finished single quote is fine", "cat 'a b' \"b;pwd\" ", tk_finish("cat 'a b' b", ["b;pwd"], [1], false)[0])
+    test_assert_word("one in double quotes as well", "cat \"it's\" ", tk_finish("cat \"it'", ["it's"], [1], false)[0])
+    test_assert_word("just a letter in cmd", "type \"it's\" ", tk_finish("type it'", ["it's"], [1], true)[0])
+}
+
 task main() {
     t1()
     t2()
@@ -98,4 +110,5 @@ task main() {
     t4()
     t5()
     t6()
+    t7()
 }
