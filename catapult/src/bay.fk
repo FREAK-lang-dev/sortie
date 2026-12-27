@@ -155,7 +155,23 @@ task by_read_text(path: word) -> word {
     give back out.replace("\r", "")
 }
 
-task by_rename(from: word, to: word) -> word { give back by_done(fs::rename_checked(from, to), "move " + from) }
+task by_rename_once(from: word, to: word) -> word { give back by_done(fs::rename_checked(from, to), "move " + from) }
+
+-- Windows' virus scanner reads new files as soon as they are written, and
+-- nothing can be moved while it does: try for a few seconds.
+fixed pilot BY_TRIES = 20
+fixed pilot BY_TRY_MS = 200
+
+task by_rename(from: word, to: word) -> word {
+    pilot mut why = by_rename_once(from, to)
+    pilot mut n = 1
+    repeat while why != "" and by_windows() and n < BY_TRIES {
+        time::sleep(BY_TRY_MS)
+        why = by_rename_once(from, to)
+        n += 1
+    }
+    give back why
+}
 
 task by_delete(path: word) -> word {
     if by_kind(path) == 0 { give back "" }
@@ -301,7 +317,8 @@ task by_swap(root: word, version: word, preview: bool, desktop: bool) -> word {
     }
     pilot had = by_kind(app) == 2
     if had {
-        why = by_rename(app, old)
+        -- once: the caller says that Sortie is open, and tries again
+        why = by_rename_once(app, old)
         if why != "" { give back by_blocked(why) }
     }
     pilot mut files: List<word> = []
@@ -412,7 +429,7 @@ task by_remove(root: word) -> word {
         by_sweep(root)
         pilot mut away = old
         if by_kind(old) != 0 { away = by_spare(root) }
-        why = by_rename(app, away)
+        why = by_rename_once(app, away)
         if why != "" { give back by_blocked(why) }
         why = by_clear_listed(away, by_files)
         if by_kind(away) == 2 { pilot back = by_rename(away, app) }
