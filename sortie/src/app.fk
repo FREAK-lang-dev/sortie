@@ -6878,9 +6878,11 @@ task term_send(line: word) -> void {
 -- say, and the one before that
 pilot mut tm_at: List<word> = ["", "", "", "", "", ""]
 pilot mut tm_was: List<word> = ["", "", "", "", "", ""]
--- the line Tab was pressed on
-pilot mut tt_line: List<word> = [""]
--- [slot Tab was pressed in (0 = no Tab waiting), folders tried for it]
+-- [the line Tab was pressed on, the folder its names come from]
+pilot mut tt_line: List<word> = ["", ""]
+-- [slot Tab was pressed in (0 = no Tab waiting), what is being listed: 1 the
+--  word's folder, 2 the shell's own (is it there?), 3 the word's folder
+--  again, from where the shell was before its last cd]
 pilot mut tt: List<int> = [0, 0]
 -- names listed under the line at most
 fixed pilot TT_SHOWN = 60
@@ -6888,7 +6890,8 @@ fixed pilot TT_SHOWN = 60
 task term_tab(slot: int) -> void {
     if tt[0] != 0 { give back }
     tt_line[0] = ap_w[6]
-    if disk_list(tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())) {
+    tt_line[1] = tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())
+    if disk_list(tt_line[1]) {
         tt[0] = slot
         tt[1] = 1
     }
@@ -6902,17 +6905,26 @@ task term_tab_tick() -> void {
     tt[0] = 0
     -- typed on, sent or switched away since: that Tab is over
     if ap[73] != slot or ap_w[6] != tt_line[0] { give back }
-    if got_it == "gone" and tt[1] == 1 and tm_at[slot] != tm_was[slot] {
-        -- the last cd didn't work: the shell is still where it was
-        pilot again = tk_folder(ap_w[6], tm_was[slot], home_dir(), hq_windows())
-        pilot failed = tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())
-        if again != failed and disk_list(again) {
-            tm_at[slot] = tm_was[slot]
+    if tt[1] < 3 and tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows()) != tt_line[1] { give back }
+    -- no such folder: a mistyped name, or the last cd didn't work and the
+    -- shell is still where it was
+    if got_it == "gone" and tt[1] == 1 and tm_at[slot] != tm_was[slot] and tt_line[1] != tm_at[slot] {
+        if disk_list(tm_at[slot]) {
             tt[0] = slot
             tt[1] = 2
-            give back
         }
+        give back
     }
+    if got_it == "gone" and tt[1] < 3 and tm_at[slot] != tm_was[slot] {
+        tm_at[slot] = tm_was[slot]
+        tt_line[1] = tk_folder(ap_w[6], tm_at[slot], home_dir(), hq_windows())
+        if disk_list(tt_line[1]) {
+            tt[0] = slot
+            tt[1] = 3
+        }
+        give back
+    }
+    if tt[1] == 2 { give back }
     pilot done_line = tk_finish(ap_w[6], disk_entry_names(), disk_entry_kinds(), hq_windows())
     if done_line[0] == ap_w[6] and done_line.length() > 1 {
         -- nothing to add: show what fits, like a shell does

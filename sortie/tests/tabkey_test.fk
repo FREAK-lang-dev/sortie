@@ -46,7 +46,7 @@ task t3() -> void {
     test_assert_word("then files", "freak run main", done_with("freak run ma", false))
     test_assert_word("hangar", "hangar outdated ", done_with("hangar o", false))
     test_assert_word("git", "git status ", done_with("git statu", false))
-    test_assert_word("only right after the program", "", tk_commands("freak run bu"))
+    test_assert_word("only right after the program", "", tk_commands("freak run bu", false))
 }
 
 -- where cd goes
@@ -58,9 +58,37 @@ task t4() -> void {
     test_assert_word("not a cd", "/p", tk_cd("/p", "echo cd src", "/h", false))
     test_assert_word("a variable stays unknown", "/p", tk_cd("/p", "cd $HOME", "/h", false))
     test_assert_word("cd alone prints on Windows", "C:\\p", tk_cd("C:\\p", "cd", "C:\\h", true))
-    test_assert_word("no space needed there", "C:\\p\\..", tk_cd("C:\\p", "cd..", "", true))
+    test_assert_word("no space needed there", "C:\\", tk_cd("C:\\p", "cd..", "", true))
     test_assert_word("another drive needs /d", "C:\\p", tk_cd("C:\\p", "cd D:\\x", "", true))
     test_assert_word("with /d", "D:\\x", tk_cd("C:\\p", "CD /D D:\\x", "", true))
+}
+
+-- names the shell would read as something else
+task t5() -> void {
+    pilot bad: List<word> = ["rep;ls", "a$(b)", "q\"q", "100%A%", "x\ny"]
+    pilot files: List<int> = [1, 1, 1, 1, 1]
+    test_assert_word("a semicolon", "cat \"rep;ls\" ", tk_finish("cat rep", bad, files, false)[0])
+    test_assert_word("also for cmd", "type \"rep;ls\" ", tk_finish("type rep", bad, files, true)[0])
+    test_assert_word("a dollar", "cat \"a\\$(b)\" ", tk_finish("cat a", bad, files, false)[0])
+    test_assert_word("a quote", "cat \"q\\\"q\" ", tk_finish("cat \"q", bad, files, false)[0])
+    test_assert_word("percent is left alone by cmd's Tab", "type 1", tk_finish("type 1", bad, files, true)[0])
+    test_assert_word("and a line break by both", "cat x", tk_finish("cat x", bad, files, false)[0])
+    test_assert_word("an escaped word is read back", "/p/a$b/", tk_folder("cat \"a\\$b/\"x", "/p", "/h", false))
+    test_assert_word("a backslashed space", "/p/My Files/", tk_folder("cat My\\ Files/m", "/p", "/h", false))
+    test_assert_word("home stays outside the quotes", "cd ~/\"My Files/\"", tk_finish("cd ~/My", names(), kinds(), false)[0])
+    test_assert_word("and is found again", "/h/My Files", tk_cd("/p", "cd ~/\"My Files\"", "/h", false))
+    test_assert_word("CD skips files too", "CD ma", tk_finish("CD ma", ["main.fk"], [1], true)[0])
+    test_assert_word("chdir /D", "chdir /D ma", tk_finish("chdir /D ma", ["main.fk"], [1], true)[0])
+}
+
+-- .. goes back by name, as the shell's own cd does
+task t6() -> void {
+    test_assert_word("up", "/p", tk_cd("/p/link", "cd ..", "/h", false))
+    test_assert_word("up and over", "/p/b", tk_cd("/p/a", "cd ../b/.", "/h", false))
+    test_assert_word("the root is the top", "/", tk_cd("/p", "cd ../../..", "/h", false))
+    test_assert_word("cd's own Tab as well", "/p", tk_folder("cd ../l", "/p/link", "/h", false))
+    test_assert_word("other programs follow the link", "/p/link/../", tk_folder("cat ../l", "/p/link", "/h", false))
+    test_assert_word("a drive's top", "C:\\", tk_cd("C:\\a", "cd ..\\..", "", true))
 }
 
 task main() {
@@ -68,4 +96,6 @@ task main() {
     t2()
     t3()
     t4()
+    t5()
+    t6()
 }
