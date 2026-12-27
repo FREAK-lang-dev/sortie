@@ -36,8 +36,8 @@ S3 first wingman, S4 squadron + ghost text, S5 advanced IDE, S6 ship.
 ## Try it
 
 The easy way is Sortie Setup, one file from the
-[releases](https://github.com/FREAK-lang-dev/sortie/releases) (from the
-first release that has it): `SortieSetup.exe` on Windows,
+[releases](https://github.com/FREAK-lang-dev/sortie/releases):
+`SortieSetup.exe` on Windows,
 `sortie-setup-linux-x64` on Linux (`chmod +x` it first). It installs Sortie,
 and Sortie then tells you about updates. How it works:
 [catapult/README.md](catapult/README.md).
