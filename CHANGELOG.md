@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 Developer Preview
 
 - Discord rich presence: while Sortie is open, your Discord profile shows
   the open file, the line and column, the project, and for how long. In

@@ -1,6 +1,6 @@
 [project]
 name = "catapult"
-version = "0.1.0"
+version = "0.1.1"
 kind = "lib"
 description = "Sortie Setup: installs, updates and uninstalls Sortie from its GitHub releases, in pure FREAK."
 readme = "README.md"

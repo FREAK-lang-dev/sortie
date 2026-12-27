@@ -1,4 +1,4 @@
-Sortie 0.1.0 Developer Preview (Windows x64)
+Sortie 0.1.1 Developer Preview (Windows x64)
 ============================================
 
 The FREAK IDE: file explorer, tabs, editor with FREAK colours, errors as you

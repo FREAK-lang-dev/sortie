@@ -34,12 +34,12 @@ Newer versions show up as a green "Update to ..." in the status bar.
 Windows may say it doesn't know the program, because it isn't code-signed:
 **More info**, then **Run anyway**.
 
-Without it: download the zip (Windows) or tarball (Linux) for Sortie 0.1.0.
+Without it: download the zip (Windows) or tarball (Linux) for Sortie 0.1.1.
 
-- Windows: unzip `sortie-0.1.0-windows-x64.zip` and run `Sortie.exe`. The
+- Windows: unzip `sortie-0.1.1-windows-x64.zip` and run `Sortie.exe`. The
   start page has **Open Folder** (or File > Open Folder, Ctrl+K Ctrl+O) and
   your recent folders. Dragging the folder onto `Sortie.exe` works too.
-- Linux: untar `sortie-0.1.0-linux-x64.tar.gz` and run `./sortie/sortie`
+- Linux: untar `sortie-0.1.1-linux-x64.tar.gz` and run `./sortie/sortie`
   for the start page, or `./sortie/sortie ~/hello` to open the folder.
 
 Press **F5**. Sortie saves, runs `freak run`, and shows the output in the
