@@ -1,0 +1,72 @@
+-- Installing, updating and uninstalling in a scratch folder.
+use self::unpack::{up_open}
+use self::bay::{by_state, by_version, by_place, by_swap, by_remove, by_app, by_setup, by_main, by_kind, by_write, by_entries, by_rename}
+
+fixed pilot V1 = "1f8b08000000000002ffedd3410a83301046e1394a4f60126c9af384ea42900692147afc0e7123ee15c5f76dfe309bac5e49b94ea3296d641f5605efdbaaedaa7ef5d6bbb3cff0928795037c4b8d59bf977b4a9f51705f4bf86648ef6262577ff514fd3be703fd1fd2ff3c10010000000000000000000000c085fd016aa1d28b00280000"
+fixed pilot V2 = "1f8b08000000000002ffedd3210e80300c85e11e850b10b68cc17910131846d611ae4f83227866f83ff39a9a8ae6692e754d83de21df70668ef14ef34e131eb3edbd1be7493a270d1c5a9762e7e59fea9905ffa5cffef79aeab1b7efbff7affefb2904fadfc296ceee9baf030000000000000000000000a0850b22b7db9d00280000"
+
+pilot mut bad: List<int> = [0]
+task same(what: word, came: word, want: word) -> void {
+    if came != want {
+        bad[0] = bad[0] + 1
+        say "FAIL {what}: came out as '{came}', want '{want}'"
+    }
+}
+task digit(b: int) -> int { if b >= 97 { give back b - 87 } give back b - 48 }
+task open(hex: word) -> void {
+    pilot mut out = ByteBuffer::new()
+    for each i in 0..hex.length() / 2 { out.write_byte(digit(hex.byte_at(i * 2)) * 16 + digit(hex.byte_at(i * 2 + 1))) }
+    if not up_open(out) { same("open", "no", "yes") }
+}
+task put(path: word, text: word) -> void {
+    pilot mut b = ByteBuffer::new()
+    b.write_word(text)
+    same("put " + path, by_write(path, b, false), "")
+}
+task has(path: word) -> word { if by_kind(path) == 0 { give back "no" } give back "yes" }
+
+task main() {
+    pilot t = fs::temp_dir("/tmp", "bay-test-")
+    pilot home = fs::result_word(t)
+    pilot root = home + "/deep/er/Sortie"
+    same("nothing yet", by_state(root), "none")
+    open(V1)
+    same("place", by_place(root), "")
+    same("half an install isn't something else", by_state(root), "none")
+    same("swap", by_swap(root, "0.1.0", false, true), "")
+    same("installed", by_state(root), "sortie")
+    same("version", by_version(), "0.1.0")
+    same("program", fs::read(by_main(root)), "one")
+    same("a file in a folder", fs::read(by_app(root) + "/docs/a.txt"), "old")
+    same("setup is kept", has(by_setup(root)), "yes")
+    same("no leftovers", word_from_int(by_entries(root).length()), "3")
+
+    -- a file of the user's own next to Sortie moves along
+    put(by_app(root) + "/mine.txt", "mine")
+    open(V2)
+    same("place the update", by_place(root), "")
+    same("still the old one", fs::read(by_main(root)), "one")
+    same("update", by_swap(root, "0.2.0", false, true), "")
+    same("new version", by_state(root) + " " + by_version(), "sortie 0.2.0")
+    same("new program", fs::read(by_main(root)), "two")
+    same("a file that is gone from the release", has(by_app(root) + "/docs/a.txt"), "no")
+    same("mine is still there", fs::read(by_app(root) + "/mine.txt"), "mine")
+    same("setup from the release", fs::read(by_setup(root)), "new setup")
+    same("no leftovers after the update", word_from_int(by_entries(root).length()), "3")
+
+    -- cut short between the two renames
+    same("cut", by_rename(by_app(root), root + "/app.old"), "")
+    open(V1)
+    same("place again", by_place(root), "")
+    same("and mended", by_swap(root, "0.1.0", false, true), "")
+    same("mine survived that too", fs::read(by_app(root) + "/mine.txt"), "mine")
+
+    same("uninstall", by_remove(root), "")
+    same("Sortie is gone", has(by_main(root)), "no")
+    same("mine isn't", fs::read(by_app(root) + "/mine.txt"), "mine")
+    same("then it isn't ours any more", by_state(root), "other")
+    open(V1)
+    same("and never installed into", by_swap(root, "0.1.0", false, true), "there is something else in " + root)
+    if bad[0] > 0 { process::exit(1) }
+    say "bay ok"
+}
