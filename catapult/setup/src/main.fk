@@ -3,7 +3,7 @@
 -- that outlives this one) is here, since a package can't declare extern
 -- blocks. load= finds each call on first use, so Linux never touches them.
 use std::ffi
-use catapult::{cw_parse, cw_what, cw_root, cw_wrong, cw_help, cw_wants_desktop, dh_tell, dh_check, dh_install, dh_installed, dh_uninstall, dh_uninstalled, dh_exit_code, by_main, by_setup, by_app, by_parent, by_kind, by_delete, by_entries, by_write, by_version, by_rename, lk_bytes, lk_units, br_open, br_fly, br_close, br_open_with}
+use catapult::{cw_parse, cw_what, cw_root, cw_wrong, cw_help, cw_wants_desktop, cw_is_worker, dh_tell, dh_check, dh_install, dh_installed, dh_uninstall, dh_uninstalled, dh_exit_code, by_main, by_setup, by_app, by_parent, by_kind, by_delete, by_entries, by_write, by_version, by_rename, lk_bytes, lk_units, br_open, br_fly, br_close, br_open_with}
 
 extern [C, load="shell32"] {
     task ShellExecuteW(owner: *mut c_void, verb: *const c_void, file: *const c_void, args: *const c_void, dir: *const c_void, show: c_int) -> isize
@@ -178,7 +178,7 @@ task link_windows(root: word) -> word {
 }
 
 -- Takes all of that away. Setup itself is running from the folder: it moves
--- to the temp folder, and a hidden command deletes it a moment later.
+-- to the temp folder, where tidy_windows gets it.
 task unlink_windows(root: word) -> void {
     pilot menu = special_folder(CSIDL_PROGRAMS)
     if menu != "" { pilot gone = by_delete(menu + "\\Sortie.lnk") }
@@ -189,14 +189,26 @@ task unlink_windows(root: word) -> void {
     ffi::free(key)
     pilot me = by_setup(root)
     if by_kind(me) == 1 {
-        pilot name = "sortie-setup-" + word_from_int(process::pid()) + ".exe"
-        pilot moved = by_rename(me, process::env("TEMP") + "\\" + name)
-        if moved == "" { pilot later = start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & del \"%TEMP%\\" + name + "\"", process::env("TEMP"), SW_HIDE) }
+        pilot moved = by_rename(me, process::env("TEMP") + "\\" + AWAY + word_from_int(process::pid()) + ".exe")
     }
     if by_entries(root).length() == 0 {
         pilot t = fs::rmdir_checked(root)
         fs::result_release(t)
     }
+}
+
+fixed pilot AWAY = "sortie-setup-"
+
+-- An uninstalled Setup, moved to the temp folder, goes a few seconds after
+-- this program has ended. Not for the working copy: Windows ends what it
+-- starts together with it.
+task tidy_windows() -> void {
+    if cw_is_worker() { give back }
+    pilot temp = process::env("TEMP")
+    pilot names = by_entries(temp)
+    pilot mut there = false
+    for each i in 0..names.length() { if names[i].starts_with(AWAY) and names[i].ends_with(".exe") { there = true } }
+    if there { pilot later = start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & del /q " + AWAY + "*.exe", temp, SW_HIDE) }
 }
 
 -- Starts Sortie so that it outlives this window.
@@ -242,11 +254,13 @@ task main() {
         if dh_uninstall() {
             if on_windows() { unlink_windows(cw_root()) }
             dh_uninstalled()
+            if on_windows() { tidy_windows() }
         }
     } else {
         br_open()
         repeat while br_fly() { }
         pilot next = br_close()
+        if on_windows() { tidy_windows() }
         if next != "" { start_sortie(next, br_open_with()) }
     }
     process::exit(dh_exit_code())
