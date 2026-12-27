@@ -111,16 +111,19 @@ pilot mut cw_news: List<word> = []
 
 task cw_busy() -> bool { give back cw_job[0] == 1 }
 
--- Starts the working copy on "find", "install" or "uninstall".
-task cw_start(what: word) -> void {
+-- Starts the working copy on "find", "install" or "uninstall". `version` is
+-- the one the window showed ("" = none yet), so that's what gets installed.
+task cw_start(what: word, version: word) -> void {
     cw_stop()
+    pilot mut only = cw_w[2]
+    if only == "" { only = version }
     pilot t = process::command_new(process::executable_path())
     process::command_arg(t, "--worker")
     process::command_arg(t, "--" + what)
     process::command_arg(t, "--dir")
     process::command_arg(t, cw_w[0])
     if cw_w[1] != "" { process::command_arg(t, "--from") process::command_arg(t, cw_w[1]) }
-    if cw_w[2] != "" { process::command_arg(t, "--version") process::command_arg(t, cw_w[2]) }
+    if only != "" { process::command_arg(t, "--version") process::command_arg(t, only) }
     if cw_on[0] == 1 { process::command_arg(t, "--preview") } else { process::command_arg(t, "--stable") }
     if cw_on[1] == 1 { process::command_arg(t, "--desktop") } else { process::command_arg(t, "--no-desktop") }
     pilot started = process::command_spawn(t, 0, CW_KEEP, CW_KEEP)
