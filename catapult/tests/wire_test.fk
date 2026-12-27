@@ -1,0 +1,38 @@
+-- Addresses, headers and chunked bodies (the network itself is tested by
+-- tools/test-setup.sh).
+use self::wire::{wr_url, wr_header, wr_dechunk}
+
+pilot mut bad: List<int> = [0]
+task same(what: word, came: word, want: word) -> void {
+    if came != want {
+        bad[0] = bad[0] + 1
+        say "FAIL {what}: came out as '{came}', want '{want}'"
+    }
+}
+
+task unchunk(text: word) -> word {
+    pilot mut b = ByteBuffer::new()
+    b.write_word(text)
+    pilot mut out = ByteBuffer::new()
+    if not wr_dechunk(b, 0, out) { give back "broken" }
+    give back out.to_word()
+}
+
+task main() {
+    same("address", wr_url("https://api.github.com/repos/a/b?x=1").join(" "), "api.github.com 443 /repos/a/b?x=1")
+    same("port", wr_url("https://localhost:8443/x").join(" "), "localhost 8443 /x")
+    same("no path", wr_url("https://a.test").join(" "), "a.test 443 /")
+    same("no path but a query", wr_url("https://a.test?q").join(" "), "a.test 443 /?q")
+    same("plain http is refused", wr_url("http://a.test/x").join(" "), "")
+    same("a name in it is refused", wr_url("https://me@a.test/x").join(" "), "")
+    same("a line break is refused", wr_url("https://a.test/x\r\nHost: b").join(" "), "")
+    pilot head = "HTTP/1.1 302 Found\r\nLOCATION:  https://b.test/y \r\nX-Location: no\r\n\r\n"
+    same("header", wr_header(head, "Location"), "https://b.test/y")
+    same("no header", wr_header(head, "content-length"), "")
+    same("chunks", unchunk("4\r\nSort\r\n2;note=1\r\nie\r\n0\r\n\r\n"), "Sortie")
+    same("a chunk cut short", unchunk("9\r\nSort"), "broken")
+    same("no last chunk", unchunk("4\r\nSort\r\n"), "broken")
+    same("no size", unchunk("zz\r\nSort\r\n0\r\n\r\n"), "broken")
+    if bad[0] > 0 { process::exit(1) }
+    say "wire ok"
+}
