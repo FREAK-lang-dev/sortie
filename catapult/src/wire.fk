@@ -1,0 +1,317 @@
+-- catapult::wire: a small HTTPS client for GitHub. One GET at a time, the
+-- certificate always checked, https addresses only, redirects followed.
+-- HTTPS_PROXY (http://host:port) is honoured.
+
+use std::tls::{tls_client_config, tls_config_release, tls_client, tls_handshake, tls_send_text, tls_receive, tls_error, tls_last_error, tls_release, TLS_VERIFY_FULL}
+
+fixed pilot WR_AGENT = "sortie-setup"
+-- GitHub sends a download through one redirect; five leaves room.
+fixed pilot WR_MAX_HOPS = 5
+-- A quiet connection is given up after this long.
+fixed pilot WR_TIMEOUT_MS = 30000
+fixed pilot WR_CHUNK = 65536
+-- A response's status line and headers never need more than this.
+fixed pilot WR_MAX_HEAD = 65536
+-- Progress lines are at least this far apart.
+fixed pilot WR_REPORT_MS = 40
+
+-- [status of the last answer, whether downloads print progress lines, when
+--  the last one was printed]
+pilot mut wr: List<int> = [0, 0, 0]
+pilot mut wr_why: List<word> = [""]
+
+-- Why the last wr_get failed.
+task wr_error() -> word { give back wr_why[0] }
+
+-- Whether wr_get prints "P <bytes so far> <bytes in all>" lines.
+task wr_report(on: bool) -> void { if on { wr[1] = 1 } else { wr[1] = 0 } }
+
+task wr_fail(why: word) -> bool {
+    wr_why[0] = why
+    give back false
+}
+
+-- An https address as [host, port, path], or [] when it isn't one.
+task wr_url(url: word) -> List<word> {
+    pilot mut out: List<word> = []
+    if not url.starts_with("https://") { give back out }
+    pilot rest = url.substring(8, url.length() - 8)
+    pilot mut cut = 0
+    repeat while cut < rest.length() and rest.byte_at(cut) != 47 and rest.byte_at(cut) != 63 { cut += 1 }
+    pilot mut host = rest.substring(0, cut)
+    pilot mut path = rest.substring(cut, rest.length() - cut)
+    if not path.starts_with("/") { path = "/" + path }
+    pilot mut port = "443"
+    pilot parts = host.split(":")
+    if parts.length() == 2 {
+        host = parts[0]
+        port = parts[1]
+    }
+    if host == "" or parts.length() > 2 or host.contains("@") or port.to_int() < 1 or port.to_int() > 65535 { give back out }
+    -- nothing that could break out of the request line
+    for each i in 0..url.length() { if url.byte_at(i) <= 32 or url.byte_at(i) == 127 { give back out } }
+    out.push(host)
+    out.push(port)
+    out.push(path)
+    give back out
+}
+
+-- A header's value from the head of an answer ("" when it isn't there).
+task wr_header(head: word, name: word) -> word {
+    pilot lines = head.replace("\r", "").split("\n")
+    pilot want = name.to_lower() + ":"
+    for each i in 1..lines.length() {
+        pilot line: word = lines[i]
+        if line.to_lower().starts_with(want) { give back line.substring(want.length(), line.length() - want.length()).trim() }
+    }
+    give back ""
+}
+
+task wr_status_of(head: word) -> int {
+    pilot parts = head.split(" ")
+    if parts.length() < 2 or not head.starts_with("HTTP/1.") { give back 0 }
+    pilot code: word = parts[1]
+    give back code.substring(0, 3).to_int()
+}
+
+-- Where the body starts in the bytes so far (after the blank line), or -1.
+task wr_body_start(b: ByteBuffer) -> int {
+    pilot n = b.length()
+    pilot mut i = 3
+    repeat while i < n {
+        if b.byte_at(i) == 10 and b.byte_at(i - 1) == 13 and b.byte_at(i - 2) == 10 and b.byte_at(i - 3) == 13 { give back i + 1 }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task wr_hex(c: int) -> int {
+    if c >= 48 and c <= 57 { give back c - 48 }
+    if c >= 97 and c <= 102 { give back c - 87 }
+    if c >= 65 and c <= 70 { give back c - 55 }
+    give back 0 - 1
+}
+
+-- Adds the bytes [from, from + count) of a buffer to another.
+task wr_add(into: ByteBuffer, b: ByteBuffer, from: int, count: int) -> void {
+    pilot mut out = into
+    for each i in from..from + count { out.write_byte(b.byte_at(i)) }
+}
+
+-- Undoes chunked transfer: the body from `from` on goes to `into`. False
+-- when a chunk is cut short or malformed.
+task wr_dechunk(b: ByteBuffer, from: int, into: ByteBuffer) -> bool {
+    pilot n = b.length()
+    pilot mut i = from
+    repeat while i < n {
+        pilot mut size = 0
+        pilot mut digits = 0
+        repeat while i < n and wr_hex(b.byte_at(i)) >= 0 {
+            size = size * 16 + wr_hex(b.byte_at(i))
+            digits += 1
+            if digits > 8 { give back false }
+            i += 1
+        }
+        if digits == 0 { give back false }
+        repeat while i < n and b.byte_at(i) != 10 { i += 1 }
+        i += 1
+        if size == 0 { give back true }
+        if i + size + 2 > n { give back false }
+        wr_add(into, b, i, size)
+        i += size + 2
+    }
+    give back false
+}
+
+task wr_now() -> int { give back time::monotonic_ns() / 1000000 }
+
+task wr_progress(so_far: int, total: int) -> void {
+    if wr[1] == 0 { give back }
+    if so_far < total and wr_now() - wr[2] < WR_REPORT_MS { give back }
+    wr[2] = wr_now()
+    say "P\t{so_far}\t{total}"
+}
+
+-- The proxy for https as [host, port], or [] for a direct connection.
+task wr_proxy() -> List<word> {
+    pilot mut out: List<word> = []
+    pilot mut p = process::env("HTTPS_PROXY")
+    if p == "" { p = process::env("https_proxy") }
+    if not p.starts_with("http://") { give back out }
+    p = p.substring(7, p.length() - 7)
+    if p.contains("/") { p = p.split("/")[0] }
+    pilot parts = p.split(":")
+    -- a proxy with a name and password isn't supported: try without it
+    if parts.length() != 2 or p.contains("@") { give back out }
+    give back parts
+}
+
+-- A socket to the server, through the proxy when there is one; 0 = failed.
+-- (a ticket can be a negative number)
+task wr_connect(host: word, port: int) -> int {
+    pilot via = wr_proxy()
+    if via.length() == 0 or host == "localhost" or host == "127.0.0.1" {
+        pilot s = tcp::socket_connect(host, port)
+        if tcp::socket_status(s) != 0 {
+            tcp::socket_close(s)
+            wr_why[0] = "couldn't reach " + host
+            give back 0
+        }
+        tcp::socket_set_timeout(s, WR_TIMEOUT_MS, WR_TIMEOUT_MS)
+        give back s
+    }
+    pilot proxy: word = via[0]
+    pilot door: word = via[1]
+    pilot s = tcp::socket_connect(proxy, door.to_int())
+    if tcp::socket_status(s) != 0 {
+        tcp::socket_close(s)
+        wr_why[0] = "couldn't reach the proxy " + proxy
+        give back 0
+    }
+    tcp::socket_set_timeout(s, WR_TIMEOUT_MS, WR_TIMEOUT_MS)
+    pilot target = host + ":" + word_from_int(port)
+    pilot mut ask = ByteBuffer::new()
+    ask.write_word("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n")
+    pilot sent = tcp::socket_send_all(s, ask, 0, ask.length())
+    ask.release()
+    -- a byte at a time: what follows the blank line belongs to TLS
+    pilot mut come = ByteBuffer::new()
+    pilot mut open = true
+    repeat while open and wr_body_end(come) == 0 and come.length() < WR_MAX_HEAD { open = tcp::socket_receive(s, come, 1) > 0 }
+    pilot code = wr_status_of(come.to_word())
+    come.release()
+    if code != 200 {
+        tcp::socket_close(s)
+        wr_why[0] = "the proxy refused " + host
+        give back 0
+    }
+    give back s
+}
+
+-- 1 once the bytes end in a blank line.
+task wr_body_end(b: ByteBuffer) -> int {
+    pilot n = b.length()
+    if n < 4 { give back 0 }
+    if b.byte_at(n - 1) == 10 and b.byte_at(n - 2) == 13 and b.byte_at(n - 3) == 10 { give back 1 }
+    give back 0
+}
+
+-- Fetches one address without following a redirect: its head, "" on failure.
+-- The body goes to `into`.
+task wr_fetch(url: word, accept: word, into: ByteBuffer, limit: int) -> word {
+    pilot at = wr_url(url)
+    if at.length() == 0 {
+        wr_why[0] = "not an https address: " + url
+        give back ""
+    }
+    pilot host: word = at[0]
+    pilot port: word = at[1]
+    pilot path: word = at[2]
+    pilot config = tls_client_config("http/1.1", TLS_VERIFY_FULL, "")
+    if config == 0 {
+        wr_why[0] = "no TLS: " + tls_last_error()
+        give back ""
+    }
+    pilot socket = wr_connect(host, port.to_int())
+    if socket == 0 {
+        tls_config_release(config)
+        give back ""
+    }
+    pilot session = tls_client(config, socket, host)
+    pilot mut head = ""
+    if session == 0 { wr_why[0] = "no TLS: " + tls_last_error() }
+    else if tls_handshake(session) != 0 { wr_why[0] = "no safe connection to " + host + ": " + tls_error(session) }
+    else {
+        pilot mut ask = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: " + WR_AGENT
+        ask = ask + "\r\nAccept: " + accept + "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        if tls_send_text(session, ask) { head = wr_read(session, host, into, limit) }
+        else { wr_why[0] = "the connection to " + host + " broke: " + tls_error(session) }
+    }
+    if session != 0 { tls_release(session) }
+    tcp::socket_close(socket)
+    tls_config_release(config)
+    give back head
+}
+
+-- Reads an answer: its head, with the body in `into`.
+task wr_read(session: int, host: word, into: ByteBuffer, limit: int) -> word {
+    pilot mut raw = ByteBuffer::new()
+    pilot mut start = 0 - 1
+    repeat while start < 0 {
+        if tls_receive(session, raw, WR_CHUNK) <= 0 {
+            raw.release()
+            wr_why[0] = host + " didn't answer: " + tls_error(session)
+            give back ""
+        }
+        start = wr_body_start(raw)
+        if start < 0 and raw.length() > WR_MAX_HEAD {
+            raw.release()
+            wr_why[0] = host + " sent something that isn't a web answer"
+            give back ""
+        }
+    }
+    pilot top = raw.slice(0, start)
+    pilot head = top.to_word()
+    top.release()
+    pilot chunked = wr_header(head, "transfer-encoding").to_lower().contains("chunked")
+    pilot said = wr_header(head, "content-length")
+    pilot mut total = 0 - 1
+    if said != "" and not chunked { total = said.to_int() }
+    pilot mut why = ""
+    if total > limit { why = host + " wants to send more than expected" }
+    pilot mut open = why == ""
+    if total >= 0 and raw.length() - start >= total { open = false }
+    repeat while open {
+        open = tls_receive(session, raw, WR_CHUNK) > 0
+        pilot have = raw.length() - start
+        if total > 0 { wr_progress(have, total) }
+        if have > limit + WR_CHUNK {
+            why = host + " sent more than expected"
+            open = false
+        }
+        if total >= 0 and have >= total { open = false }
+    }
+    if why == "" {
+        if chunked {
+            if not wr_dechunk(raw, start, into) { why = "the download from " + host + " broke off" }
+        } else if total >= 0 and raw.length() - start < total { why = "the download from " + host + " broke off" }
+        else if total >= 0 { wr_add(into, raw, start, total) }
+        else { wr_add(into, raw, start, raw.length() - start) }
+    }
+    raw.release()
+    if why != "" {
+        wr_why[0] = why
+        give back ""
+    }
+    give back head
+}
+
+-- Gets an https address into `into`, following redirects. False with
+-- wr_error() when it can't, or when the answer isn't 200.
+task wr_get(url: word, accept: word, into: ByteBuffer, limit: int) -> bool {
+    pilot mut at = url
+    pilot mut out = into
+    for each hop in 0..WR_MAX_HOPS {
+        out.clear()
+        pilot head = wr_fetch(at, accept, out, limit)
+        if head == "" { give back false }
+        wr[0] = wr_status_of(head)
+        if wr[0] == 200 { give back true }
+        if wr[0] == 301 or wr[0] == 302 or wr[0] == 303 or wr[0] == 307 or wr[0] == 308 {
+            pilot next = wr_header(head, "location")
+            pilot from = wr_url(at)
+            if next.starts_with("/") and not next.starts_with("//") { at = "https://" + from[0] + ":" + from[1] + next }
+            else { at = next }
+        } else {
+            pilot host: word = wr_url(at)[0]
+            if (wr[0] == 403 or wr[0] == 429) and wr_header(head, "x-ratelimit-remaining") == "0" {
+                give back wr_fail("GitHub is getting too many requests from your network. Try again in an hour.")
+            }
+            give back wr_fail(host + " answered " + word_from_int(wr[0]))
+        }
+    }
+    give back wr_fail("too many redirects")
+}
+
+-- The last answer's status code.
+task wr_status() -> int { give back wr[0] }
