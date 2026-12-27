@@ -62,12 +62,12 @@ fixed pilot PG_ASK_REMOVE = 7
 fixed pilot PG_REMOVED = 8
 
 -- [page, when it came up, mouse x, mouse y, mouse went down on button,
---  focused button (-1 = none), leave, what the worker does (1 look,
---  2 install, 3 uninstall), step of the work, progress shown (1/100 %),
+--  focused button (-1 = none), leave, what "Try again" does (1 look,
+--  2 install, 3 uninstall, 4 open Sortie), step of the work, progress shown (1/100 %),
 --  progress reached, notes scrolled by, Shift held, last frame's time]
 pilot mut br: List<int> = [0, 0, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0]
--- [version found, version installed, what went wrong, what to open at the
---  end, where the release is]
+-- [version found, version installed, what went wrong, the program to
+--  start now, where the release is]
 pilot mut br_w: List<word> = ["", "", "", "", ""]
 pilot mut br_size: List<int> = [0, 0, 0]
 pilot mut br_notes: List<word> = []
@@ -180,32 +180,39 @@ task br_byte(v: int) -> int {
 
 -- ── words ───────────────────────────────────────────────────────────────
 
--- Text cut to a width, with ... at the end when something is missing.
+-- The first byte of the character that byte n is in.
+task br_edge(text: word, n: int) -> int {
+    pilot mut i = n
+    repeat while i > 0 and i < text.length() and text.byte_at(i) >= 128 and text.byte_at(i) < 192 { i -= 1 }
+    give back i
+}
+
+-- Text cut to a width, with ... at the end when something is missing. Halves
+-- the search each time: a word in the release notes can be any length.
 task br_fit(text: word, size: int, weight: int, room: int) -> word {
     if sumi_text_width(text, size, weight) <= room { give back text }
-    pilot mut n = text.length()
-    repeat while n > 0 {
-        n -= 1
-        -- never inside a character
-        if text.byte_at(n) < 128 or text.byte_at(n) >= 192 {
-            pilot short = text.substring(0, n) + "..."
-            if sumi_text_width(short, size, weight) <= room { give back short }
-        }
+    pilot mut fits = 0
+    pilot mut over = text.length()
+    repeat while over - fits > 1 {
+        pilot mid = (fits + over) / 2
+        if sumi_text_width(text.substring(0, br_edge(text, mid)) + "...", size, weight) <= room { fits = mid } else { over = mid }
     }
-    give back ""
+    give back text.substring(0, br_edge(text, fits)) + "..."
 }
 
 -- A path keeps its end, which says the most.
 task br_fit_path(text: word, size: int, room: int) -> word {
     if sumi_text_width(text, size, 0) <= room { give back text }
     pilot n = text.length()
-    for each i in 1..n {
-        if text.byte_at(i) < 128 or text.byte_at(i) >= 192 {
-            pilot short = "..." + text.substring(i, n - i)
-            if sumi_text_width(short, size, 0) <= room { give back short }
-        }
+    pilot mut over = 0
+    pilot mut fits = n
+    repeat while fits - over > 1 {
+        pilot mid = (fits + over) / 2
+        pilot at = br_edge(text, mid)
+        if sumi_text_width("..." + text.substring(at, n - at), size, 0) <= room { fits = mid } else { over = mid }
     }
-    give back ""
+    pilot at = br_edge(text, fits)
+    give back "..." + text.substring(at, n - at)
 }
 
 -- Text in lines no wider than room.
@@ -266,7 +273,7 @@ task br_begin_look() -> void {
     br[7] = 1
     br_notes.clear()
     br_kinds.clear()
-    cw_start("find")
+    cw_start("find", "")
 }
 
 task br_begin_work() -> void {
@@ -276,7 +283,7 @@ task br_begin_work() -> void {
     br[9] = 0
     br[10] = 0
     br_size[1] = 0
-    cw_start("install")
+    cw_start("install", br_w[0])
 }
 
 task br_begin_remove() -> void {
@@ -285,7 +292,7 @@ task br_begin_remove() -> void {
     br[8] = 4
     br[9] = 0
     br[10] = 0
-    cw_start("uninstall")
+    cw_start("uninstall", "")
 }
 
 task br_step_of(name: word) -> int {
@@ -349,7 +356,7 @@ task br_do(act: word) -> void {
     if act == "close" { br[6] = 1 }
     if act == "install" { br_begin_work() }
     if act == "again" {
-        if br[7] == 2 { br_begin_work() } else if br[7] == 3 { br_begin_remove() } else { br_begin_look() }
+        if br[7] == 4 { br_do("open") } else if br[7] == 2 { br_begin_work() } else if br[7] == 3 { br_begin_remove() } else { br_begin_look() }
     }
     if act == "ask_remove" { br_page(PG_ASK_REMOVE) }
     if act == "remove" { br_begin_remove() }
@@ -359,7 +366,6 @@ task br_do(act: word) -> void {
     if act == "desktop" { cw_set_desktop(not cw_wants_desktop()) }
     if act == "open" {
         br_w[3] = by_main(cw_root())
-        br[6] = 1
     }
 }
 
@@ -767,11 +773,27 @@ task br_fly() -> bool {
     give back true
 }
 
--- Closes the window; what to start now ("" = nothing).
-task br_close() -> word {
+task br_close() -> void {
     cw_stop()
     sumi_land(br_plane[0])
-    give back br_w[3]
+}
+
+-- The program to start now, "" for none. The window stays until br_started
+-- says how that went.
+task br_wanted() -> word {
+    pilot out = br_w[3]
+    br_w[3] = ""
+    give back out
+}
+
+task br_started(good: bool) -> void {
+    if good {
+        br[6] = 1
+        give back
+    }
+    br[7] = 4
+    br_w[2] = "Sortie is installed, but it didn't start: " + by_main(cw_root())
+    br_page(PG_FAILED)
 }
 
 -- The folder or file Sortie should open with.

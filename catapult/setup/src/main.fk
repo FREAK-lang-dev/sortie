@@ -3,7 +3,7 @@
 -- that outlives this one) is here, since a package can't declare extern
 -- blocks. load= finds each call on first use, so Linux never touches them.
 use std::ffi
-use catapult::{cw_parse, cw_what, cw_root, cw_wrong, cw_help, cw_wants_desktop, cw_is_worker, dh_tell, dh_check, dh_install, dh_installed, dh_uninstall, dh_uninstalled, dh_exit_code, by_main, by_setup, by_app, by_parent, by_kind, by_delete, by_entries, by_write, by_version, by_rename, lk_bytes, lk_units, br_open, br_fly, br_close, br_open_with}
+use catapult::{cw_parse, cw_what, cw_root, cw_wrong, cw_help, cw_wants_desktop, cw_is_worker, dh_tell, dh_check, dh_install, dh_installed, dh_uninstall, dh_uninstalled, dh_exit_code, by_main, by_setup, by_app, by_parent, by_kind, by_delete, by_entries, by_write, by_version, by_rename, lk_bytes, lk_units, br_open, br_fly, br_close, br_open_with, br_wanted, br_started}
 
 extern [C, load="shell32"] {
     task ShellExecuteW(owner: *mut c_void, verb: *const c_void, file: *const c_void, args: *const c_void, dir: *const c_void, show: c_int) -> isize
@@ -16,6 +16,7 @@ extern [C, load="shell32"] {
 
 extern [C, load="advapi32"] {
     task RegSetKeyValueW(key: isize, sub: *const c_void, name: *const c_void, kind: c_uint, data: *const c_void, bytes: c_uint) -> c_int
+    task RegGetValueW(key: isize, sub: *const c_void, name: *const c_void, kinds: c_uint, kind: *mut c_void, data: *mut c_void, bytes: *mut c_void) -> c_int
     task RegDeleteTreeW(key: isize, sub: *const c_void) -> c_int
 }
 
@@ -28,6 +29,9 @@ fixed pilot MAX_PATH = 260
 -- HKEY_CURRENT_USER is 0x80000001, sign-extended to a pointer.
 fixed pilot HKEY_CURRENT_USER = -2147483647
 fixed pilot REG_SZ = 1
+fixed pilot RRF_RT_REG_SZ = 2
+-- Room for a folder path in bytes, longer than any that fits a shortcut.
+fixed pilot REG_ROOM = 8192
 fixed pilot REG_DWORD = 4
 fixed pilot UNINSTALL_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sortie"
 
@@ -125,6 +129,22 @@ task reg_text(name: word, value: word) -> bool {
     give back code == 0
 }
 
+-- Which folder the entry in Settings > Apps is for ("" without one).
+task reg_folder() -> word {
+    pilot key = wide(UNINSTALL_KEY)
+    pilot n = wide("InstallLocation")
+    pilot room = ffi::alloc(REG_ROOM)
+    pilot size = ffi::alloc(4)
+    ffi::write_u32(size, REG_ROOM)
+    pilot mut out = ""
+    if RegGetValueW(HKEY_CURRENT_USER, key, n, RRF_RT_REG_SZ, 0, room, size) == 0 { out = from_wide(room) }
+    ffi::free(size)
+    ffi::free(room)
+    ffi::free(n)
+    ffi::free(key)
+    give back out
+}
+
 task reg_number(name: word, value: int) -> bool {
     pilot key = wide(UNINSTALL_KEY)
     pilot n = wide(name)
@@ -148,6 +168,25 @@ task app_bytes(dir: word) -> int {
     give back sum
 }
 
+-- Deletes a shortcut if it starts this program: another installation's, or
+-- one the user made, stays.
+task drop_shortcut(path: word, target: word) -> void {
+    pilot t = fs::read_bytes_limit_ticket(path, 1048576)
+    pilot mut ours = false
+    if fs::result_ok(t) {
+        pilot b = fs::result_bytes(t)
+        pilot units = lk_units(target)
+        for each i in 0..b.length() - units.length() * 2 + 1 {
+            pilot mut k = 0
+            repeat while k < units.length() and b.byte_at(i + k * 2) + b.byte_at(i + k * 2 + 1) * 256 == units[k] { k += 1 }
+            if k == units.length() { ours = true }
+        }
+        b.release()
+    }
+    fs::result_release(t)
+    if ours { pilot gone = by_delete(path) }
+}
+
 -- Start menu, desktop, and the entry in Settings > Apps.
 task link_windows(root: word) -> word {
     pilot main = by_main(root)
@@ -158,7 +197,7 @@ task link_windows(root: word) -> word {
     pilot desk = special_folder(CSIDL_DESKTOPDIRECTORY)
     if desk != "" {
         if cw_wants_desktop() { why = shortcut(desk + "\\Sortie.lnk", main, "The FREAK IDE") }
-        else { pilot gone = by_delete(desk + "\\Sortie.lnk") }
+        else { drop_shortcut(desk + "\\Sortie.lnk", main) }
     }
     pilot setup = "\"" + by_setup(root) + "\" --dir \"" + root + "\""
     pilot mut listed = reg_text("DisplayName", "Sortie")
@@ -177,16 +216,18 @@ task link_windows(root: word) -> word {
     give back why
 }
 
--- Takes all of that away. Setup itself is running from the folder: it moves
+-- Takes all of that away where it is this folder's. Setup itself is running from the folder: it moves
 -- to the temp folder, where tidy_windows gets it.
 task unlink_windows(root: word) -> void {
     pilot menu = special_folder(CSIDL_PROGRAMS)
-    if menu != "" { pilot gone = by_delete(menu + "\\Sortie.lnk") }
+    if menu != "" { drop_shortcut(menu + "\\Sortie.lnk", by_main(root)) }
     pilot desk = special_folder(CSIDL_DESKTOPDIRECTORY)
-    if desk != "" { pilot gone = by_delete(desk + "\\Sortie.lnk") }
-    pilot key = wide(UNINSTALL_KEY)
-    pilot code = RegDeleteTreeW(HKEY_CURRENT_USER, key)
-    ffi::free(key)
+    if desk != "" { drop_shortcut(desk + "\\Sortie.lnk", by_main(root)) }
+    if reg_folder() == root {
+        pilot key = wide(UNINSTALL_KEY)
+        pilot code = RegDeleteTreeW(HKEY_CURRENT_USER, key)
+        ffi::free(key)
+    }
     pilot me = by_setup(root)
     if by_kind(me) == 1 {
         pilot moved = by_rename(me, process::env("TEMP") + "\\" + AWAY + word_from_int(process::pid()) + ".exe")
@@ -211,25 +252,28 @@ task tidy_windows() -> void {
     if there { pilot later = start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & del /q " + AWAY + "*.exe", temp, SW_HIDE) }
 }
 
--- Starts Sortie so that it outlives this window.
-task start_sortie(program: word, with: word) -> void {
+-- Starts Sortie so that it outlives this window; false when it can't.
+task start_sortie(program: word, with: word) -> bool {
     if on_windows() {
         pilot mut args = ""
-        if with != "" and not with.contains("\"") { args = "\"" + with + "\"" }
-        pilot going = start(program, args, by_parent(program), SW_SHOWNORMAL)
-        give back
+        -- a \ right before the closing quote has to be doubled
+        if with.ends_with("\\") { args = "\"" + with + "\\\"" }
+        else if with != "" { args = "\"" + with + "\"" }
+        give back start(program, args, by_parent(program), SW_SHOWNORMAL)
     }
     -- setsid gives it a process group of its own; ours closes with us. The
     -- variable is how FREAK's runtime ties a program to its parent: with it,
     -- Sortie couldn't start any program once Setup has closed.
     pilot t = process::command_new("/bin/sh")
     process::command_arg(t, "-c")
-    process::command_arg(t, "unset FREAK_INTERNAL_COMMAND_FAMILY; if command -v setsid >/dev/null 2>&1; then setsid \"$@\" >/dev/null 2>&1 </dev/null & else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi")
+    process::command_arg(t, "[ -f \"$1\" ] && [ -x \"$1\" ] || exit 1; unset FREAK_INTERNAL_COMMAND_FAMILY; if command -v setsid >/dev/null 2>&1; then setsid \"$@\" >/dev/null 2>&1 </dev/null & else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi")
     process::command_arg(t, "sh")
     process::command_arg(t, program)
     if with != "" { process::command_arg(t, with) }
     pilot going = process::command_run_inherit(t, 10000)
+    pilot code = process::command_exit_code(t)
     process::command_release(t)
+    give back code == 0
 }
 
 task main() {
@@ -258,10 +302,12 @@ task main() {
         }
     } else {
         br_open()
-        repeat while br_fly() { }
-        pilot next = br_close()
+        repeat while br_fly() {
+            pilot next = br_wanted()
+            if next != "" { br_started(start_sortie(next, br_open_with())) }
+        }
+        br_close()
         if on_windows() { tidy_windows() }
-        if next != "" { start_sortie(next, br_open_with()) }
     }
     process::exit(dh_exit_code())
 }
