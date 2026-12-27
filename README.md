@@ -49,7 +49,7 @@ five-minute tour for C# developers, and [CHANGELOG.md](CHANGELOG.md) lists
 what's in the release.
 
 Tests: `cd sortie && freak test`, `cd catapult && freak test`, and
-`tools/test-setup.sh` for Setup against a pretend GitHub.
+`tools/test-setup.sh dist/sortie-setup-linux-x64` for Setup against a pretend GitHub.
 
 ## Logo
 
