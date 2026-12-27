@@ -903,10 +903,13 @@ task km_press_call(text: word) -> List<word> {
         pilot line = lines[i].trim()
         pilot code = not line.starts_with("--")
         if code and line.contains("KS_PRESS") { asked = true }
-        if code and out.length() == 0 and line.contains("press_dir(\"") {
+        if code and line.contains("press_dir(\"") {
             pilot parts = line.split("press_dir(")[1].split("\"")
             if parts.length() >= 5 and parts[1] != "" and parts[3] != "" {
-                if asked {
+                if asked and out.length() == 2 {
+                    -- two branches that press different things: can't tell
+                    if out[0] != parts[1] or out[1] != parts[3] { give back [] }
+                } else if asked {
                     out.push(parts[1])
                     out.push(parts[3])
                 } else {

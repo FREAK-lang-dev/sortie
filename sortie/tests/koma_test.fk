@@ -95,6 +95,8 @@ task t4() -> void {
     pilot right = km_press_call(two + "task main() \{\n  if process::env(\"KS_PRESS\") == \"1\" \{\n    press_dir(\"komas\", \"src/komas.fk\")\n  }\n}")
     test_assert_word("the call main makes, not a spare one", "src/komas.fk", right[1])
     test_assert_word("a helper above main", "src/other.fk", km_press_call(two + "if process::env(\"KS_PRESS\") == \"1\" \{ spare() }")[1])
+    pilot branch = "if process::env(\"KS_PRESS\") == \"0\" \{\n  press_dir(\"old\", \"src/old.fk\")\n}\nif process::env(\"KS_PRESS\") == \"1\" \{\n  press_dir(\"komas\", \"src/komas.fk\")\n}"
+    test_assert_int("two branches: can't tell", 0, km_press_call(branch).length())
     test_assert_int("two helpers: can't tell", 0, km_press_call(two + two + "if process::env(\"KS_PRESS\") == \"1\" \{ spare() }").length())
     pilot p = km_press_problems(["komas/a.koma:3: unknown directive @x: y"])
     test_assert_word("the message", "press error: unknown directive @x: y", p[0])
