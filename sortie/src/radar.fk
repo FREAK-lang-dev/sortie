@@ -177,6 +177,28 @@ task radar_path(i: int) -> word { give back rd_path[i] }
 task radar_line(i: int) -> int { give back rd_line[i] }
 task radar_kind(i: int) -> int { give back rd_kind[i] }
 
+-- Whether a task's signature takes arguments: 1 yes, 0 no, -1 when it has
+-- no parameter list. The self of a method is written before the dot, so it
+-- isn't one.
+task radar_takes_args(sig: word) -> int {
+    pilot n = sig.length()
+    pilot mut at = 0
+    repeat while at < n and sig.byte_at(at) != 40 { at += 1 }
+    if at >= n { give back 0 - 1 }
+    pilot mut b = at + 1
+    pilot mut depth = 1
+    repeat while b < n and depth > 0 {
+        if sig.byte_at(b) == 40 { depth += 1 }
+        if sig.byte_at(b) == 41 { depth -= 1 }
+        b += 1
+    }
+    pilot mut inner = sig.substring(at + 1, b - at - 1)
+    if inner.ends_with(")") { inner = inner.substring(0, inner.length() - 1) }
+    inner = inner.trim()
+    if inner == "" or inner == "self" or inner == "mut self" or inner == "me" { give back 0 }
+    give back 1
+}
+
 -- The definition of a name (-1 if radar doesn't know it). Definitions in
 -- prefer_path win, then tasks and shapes over pilots.
 task radar_find(name: word, prefer_path: word) -> int {

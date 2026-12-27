@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::disk::{disk_stamp, disk_answer, disk_field, disk_unfield, disk_use, disk_look, disk_poll, disk_found_count, disk_has_worker}
+use self::disk::{disk_stamp, disk_answer, disk_field, disk_unfield, disk_use, disk_look, disk_poll, disk_found_count, disk_has_worker, disk_list, disk_list_take, disk_entry_names, disk_entry_kinds}
 use self::live::{lv_mirror, lv_put, lv_sync, lv_take_unsaved, lv_cleanup}
 use self::tree::{tree_join}
 
@@ -94,6 +94,24 @@ task t4() -> void {
     disk_use("")
 }
 
+-- a folder's entries, asked for and taken once
+task t21() -> void {
+    pilot dir = temp_folder()
+    test_assert_word("empty", "L\tok", disk_answer("list\t" + dir))
+    test_assert_word("missing", "L\tgone", disk_answer("list\t" + tree_join(dir, "no")))
+    fs::make_dir(tree_join(dir, "src"))
+    test_assert_word("a folder", "E\t2\tsrc\nL\tok", disk_answer("list\t" + dir))
+    test_assert("asked", disk_list(dir))
+    test_assert("one at a time", not disk_list(dir))
+    test_assert_word("here", "ok", disk_list_take())
+    test_assert_word("only once", "", disk_list_take())
+    pilot names = disk_entry_names()
+    pilot kinds = disk_entry_kinds()
+    test_assert_int("one entry", 1, names.length())
+    test_assert_word("its name", "src", names[0])
+    test_assert_int("a folder", 2, kinds[0])
+}
+
 task main() {
     t1()
     t2()
@@ -101,4 +119,5 @@ task main() {
     t4()
     t5()
     t6()
+    t21()
 }

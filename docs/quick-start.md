@@ -64,6 +64,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U comment, Ctrl+/ toggle | same |
 | Ctrl+Enter / Ctrl+Shift+Enter new line below / above | same |
 | Ctrl+Shift+[ / Ctrl+Shift+] fold / unfold, Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J fold / unfold all | Ctrl+K Ctrl+L toggles the fold at the caret (or click the gutter arrow); Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J the same |
+| Ctrl+wheel zoom | same, for the whole window; also Ctrl and + or -, View > Actual Size for 100% |
 | Ctrl+G go to line | same |
 | Ctrl+Shift+O go to symbol, Ctrl+T in workspace | same |
 | F12 go to definition | same, or Ctrl+click |
@@ -85,7 +86,7 @@ cut / copy / paste of files, Copy Path and Open Containing Folder.
 | launchSettings.json / run configurations | `sortie.toml` `[run.NAME]` tables; Run > Select Run Configuration... |
 | Tasks (tasks.json) | `sortie.toml` `[task.NAME]` tables; Run > Run Task... |
 | Test Explorer | Testing view (flask icon): Run All, run one test, a gutter arrow on `main()` |
-| NuGet package manager | Hangar view (crate icon): add, update, remove, search |
+| NuGet package manager | Hangar view (crate icon): add, update, remove, search, sign in, publish |
 | Several terminals, Ctrl+Shift+5 split | + in the terminal tabs, Alt+Left / Alt+Right switch; Ctrl+Shift+5 splits |
 | Markdown preview (Ctrl+K V) | same, or Ctrl+Shift+V |
 
@@ -109,6 +110,13 @@ cwd = "."
 
 Run > Select Run Configuration... picks what F5 runs; Run > Run Task...
 starts a task in the output panel.
+
+## kamishibai templates
+
+In a project whose `main()` presses its templates when `KS_PRESS=1` is set
+(as kamishibai's README shows), saving a `.koma` file presses it, and F5
+presses changed ones first. Mistakes show in the template as you type.
+`press_on_save = off` in settings.txt leaves pressing to F5.
 
 ## FREAK for C# developers
 

@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::prefs::{prefs_parse, prefs_get, prefs_chord, prefs_action_for, prefs_binding_count, prefs_error_count, prefs_error, prefs_template}
+use self::prefs::{prefs_parse, prefs_get, prefs_chord, prefs_action_for, prefs_binding_count, prefs_error_count, prefs_error, prefs_template, prefs_with}
 
 task actions() -> List<word> { give back ["save", "goto_file", "run"] }
 
@@ -29,7 +29,9 @@ task t2() -> void {
     test_assert_word("page down spelling", "ctrl+pagedown", prefs_chord("ctrl+PgDn"))
     test_assert_word("slash", "ctrl+/", prefs_chord("ctrl+/"))
     test_assert_word("digit", "alt+1", prefs_chord("alt+1"))
-    test_assert_word("no symbols but slash", "", prefs_chord("ctrl+;"))
+    test_assert_word("no other symbols", "", prefs_chord("ctrl+;"))
+    test_assert_word("minus", "ctrl+-", prefs_chord("ctrl+-"))
+    test_assert_word("plus by name", "ctrl+=", prefs_chord("ctrl+plus"))
 }
 
 -- key lines bind commands; mistakes are reported with their line
@@ -45,6 +47,14 @@ task t3() -> void {
     test_assert_word("no equals", "line 5: no \"=\" in \"just words\"", prefs_error(3))
 }
 
+-- = is a key as well
+task t23() -> void {
+    prefs_parse("key ctrl+= = save\nkey = = save\nkey ctrl+plus=goto_file\n", actions())
+    test_assert_int("no errors", 0, prefs_error_count())
+    test_assert_word("the later line wins", "goto_file", prefs_action_for("ctrl+="))
+    test_assert_word("on its own", "save", prefs_action_for("="))
+}
+
 -- the template parses clean
 task t4() -> void {
     prefs_parse(prefs_template(), actions())
@@ -54,9 +64,21 @@ task t4() -> void {
     test_assert_word("live check delay in the template", "800", prefs_get("live_checks_delay_ms"))
 }
 
+-- changing one setting leaves the rest of the file as it was
+task t22() -> void {
+    test_assert_word("new file", "zoom = 125\n", prefs_with("", "zoom", "125"))
+    test_assert_word("added at the end", "# mine\nauto_save = off\nzoom = 125\n", prefs_with("# mine\nauto_save = off", "zoom", "125"))
+    test_assert_word("changed in place", "zoom = 150   # big\nauto_save = off\n", prefs_with("zoom=100 # big\nauto_save = off\n", "zoom", "150"))
+    test_assert_word("the one that counts", "zoom = 1\r\nzoom = 150\r\n", prefs_with("zoom = 1\r\nzoom = 100\r\n", "zoom", "150"))
+    prefs_parse(prefs_with(prefs_template(), "zoom", "175"), actions())
+    test_assert_word("read back", "175", prefs_get("zoom"))
+}
+
 task main() {
     t1()
     t2()
     t3()
+    t23()
     t4()
+    t22()
 }

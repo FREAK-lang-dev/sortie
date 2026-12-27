@@ -13,7 +13,7 @@ pilot mut pf_errors: List<word> = []
 
 -- The names settings.txt understands, with their defaults.
 task prefs_known() -> List<word> {
-    give back ["auto_save", "auto_save_delay_ms", "live_checks", "live_checks_delay_ms", "auto_close"]
+    give back ["auto_save", "auto_save_delay_ms", "live_checks", "live_checks_delay_ms", "auto_close", "press_on_save", "zoom"]
 }
 
 task prefs_default(name: word) -> word {
@@ -22,6 +22,8 @@ task prefs_default(name: word) -> word {
     if name == "live_checks" { give back "on" }
     if name == "live_checks_delay_ms" { give back "800" }
     if name == "auto_close" { give back "on" }
+    if name == "press_on_save" { give back "on" }
+    if name == "zoom" { give back "100" }
     give back ""
 }
 
@@ -41,6 +43,12 @@ task prefs_template() -> word {
     out.push("")
     out.push("# on or off: typing ( [ \{ or a quote also types its closer")
     out.push("auto_close = on")
+    out.push("")
+    out.push("# on or off: saving a .koma template runs the project's press (KS_PRESS=1 freak run)")
+    out.push("press_on_save = on")
+    out.push("")
+    out.push("# the size of the whole window in percent, 88 to 200 (Ctrl+wheel, Ctrl and + or -)")
+    out.push("zoom = 100")
     out.push("")
     out.push("# Keys: \"key <keys> = <command>\". Keys are like ctrl+shift+p, alt+f5 or f6;")
     out.push("# commands are the menu commands' names, for example:")
@@ -83,7 +91,7 @@ task prefs_chord(text: word) -> word {
 task prefs_key(name: word) -> word {
     if name.length() == 1 {
         pilot b = name.byte_at(0)
-        if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 47 { give back name }
+        if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 47 or b == 45 or b == 61 { give back name }
         give back ""
     }
     if name.length() <= 3 and name.starts_with("f") {
@@ -106,7 +114,33 @@ task prefs_key(name: word) -> word {
     if name == "pgup" { give back "pageup" }
     if name == "pgdn" or name == "pgdown" { give back "pagedown" }
     if name == "slash" { give back "/" }
+    if name == "plus" or name == "equals" { give back "=" }
+    if name == "minus" { give back "-" }
     give back ""
+}
+
+-- settings.txt with one setting changed: the last line that sets it (the
+-- one that counts), else a new line at the end. The rest stays as written.
+task prefs_with(text: word, name: word, value: word) -> word {
+    pilot mut lines = text.split("\n")
+    pilot mut at = 0 - 1
+    for each i in 0..lines.length() {
+        pilot line: word = lines[i]
+        pilot eq = prefs_find(line, "=")
+        if eq > 0 and line.substring(0, eq).trim() == name { at = i }
+    }
+    pilot fresh = name + " = " + value
+    if at < 0 {
+        if text != "" and not text.ends_with("\n") { give back text + "\n" + fresh + "\n" }
+        give back text + fresh + "\n"
+    }
+    pilot old: word = lines[at]
+    pilot mut tail = ""
+    pilot hash = prefs_find(old, "#")
+    if hash >= 0 { tail = "   " + old.substring(hash, old.length() - hash).replace("\r", "") }
+    if old.ends_with("\r") { tail = tail + "\r" }
+    lines[at] = fresh + tail
+    give back lines.join("\n")
 }
 
 -- Reads settings.txt text. prefs_errors() lists what it didn't understand.
@@ -126,7 +160,7 @@ task prefs_parse(text: word, actions: List<word>) -> void {
         line = line.trim()
         if line != "" {
             pilot where_at = "line " + word_from_int(i + 1) + ": "
-            pilot eq = prefs_find(line, "=")
+            pilot eq = prefs_split_at(line)
             if eq < 0 { pf_errors.push(where_at + "no \"=\" in \"" + line + "\"") }
             else {
                 pilot left = line.substring(0, eq).trim()
@@ -147,6 +181,18 @@ task prefs_parse(text: word, actions: List<word>) -> void {
             }
         }
     }
+}
+
+-- The = between a name and its value. In "key ctrl+= = zoom_in" the first
+-- one is a key.
+task prefs_split_at(line: word) -> int {
+    pilot first = prefs_find(line, "=")
+    if first < 0 or not line.starts_with("key ") { give back first }
+    pilot before = line.substring(0, first).trim()
+    if before != "key" and not before.ends_with("+") { give back first }
+    pilot more = prefs_find(line.substring(first + 1, line.length() - first - 1), "=")
+    if more < 0 { give back first }
+    give back first + 1 + more
 }
 
 task prefs_has(list: List<word>, w: word) -> bool {

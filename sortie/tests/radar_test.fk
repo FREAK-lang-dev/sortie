@@ -1,5 +1,5 @@
 use std::test::{test_assert, test_assert_int, test_assert_word}
-use self::radar::{radar_known, radar_starts, radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of}
+use self::radar::{radar_takes_args, radar_known, radar_starts, radar_scan, radar_find, radar_sig, radar_doc, radar_line, radar_kind, radar_complete, radar_name, radar_forget, radar_call_paren, radar_call_name, radar_param_span, radar_occurrences, radar_rename_spots, radar_name_ok, radar_block_of}
 
 task sample() -> word {
     pilot lb = char_to_word(123)
@@ -165,6 +165,16 @@ task t6() -> void {
     test_assert_word("a route's path", "0:6 1:12 1:30", rs(e, "Color", false))
 }
 
+-- whether completing a task leaves the cursor between its brackets
+task t23() -> void {
+    test_assert_int("arguments", 1, radar_takes_args("task add(a: int, b: int) -> int"))
+    test_assert_int("none", 0, radar_takes_args("task now() -> int"))
+    test_assert_int("spaces", 0, radar_takes_args("task now( ) -> List<(int, int)>"))
+    test_assert_int("a method's self", 0, radar_takes_args("task norm(self) -> num"))
+    test_assert_int("self and more", 1, radar_takes_args("task add(self, o: Vec) -> Vec"))
+    test_assert_int("not a task", 0 - 1, radar_takes_args("fixed pilot LH = 20"))
+}
+
 task main() {
     t1()
     t2()
@@ -172,4 +182,5 @@ task main() {
     t4()
     t5()
     t6()
+    t23()
 }

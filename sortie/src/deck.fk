@@ -224,33 +224,98 @@ task deck_target() -> word { give back dk_w[1] }
 -- why the helper failed ("" when it didn't; a cancelled picker isn't a failure)
 task deck_failed() -> word { give back dk_w[2] }
 
+-- ── opening things in other programs ────────────────────────────────────
+-- On Windows a child's own children are closed together with it, so a
+-- PowerShell that starts Explorer and ends takes Explorer along. The host
+-- (examples/window) asks Windows to open things instead: they wait here
+-- until it takes them.
+
+-- [the host opens things (1)]
+pilot mut dk_host: List<int> = [0]
+-- waiting: program or address, then its arguments, for each
+pilot mut dk_open: List<word> = []
+
+task deck_opens(on_now: bool) -> void { if on_now { dk_host[0] = 1 } else { dk_host[0] = 0 } }
+
+-- The first thing waiting: [program or address, arguments], or [].
+task deck_next_open() -> List<word> {
+    pilot mut out: List<word> = []
+    if dk_open.length() < 2 { give back out }
+    out.push(dk_open[0])
+    out.push(dk_open[1])
+    pilot mut rest: List<word> = []
+    for each i in 2..dk_open.length() { rest.push(dk_open[i]) }
+    dk_open.clear()
+    for each i in 0..rest.length() { dk_open.push(rest[i]) }
+    give back out
+}
+
+-- What Explorer is started with: a folder opens, a file is picked in its
+-- folder. Explorer only understands backslashes, and a quote can't be in a
+-- Windows name. A drive's own "C:\" ends in a backslash that would take the
+-- closing quote with it.
+task deck_explorer_args(path: word, is_dir: bool) -> word {
+    pilot mut p = path.replace("/", "\\")
+    if p.ends_with("\\") { p = p + "." }
+    if is_dir { give back "\"" + p + "\"" }
+    give back "/select,\"" + p + "\""
+}
+
 -- Opens the system file manager at a folder, or at a file's folder with the
--- file picked (Windows). Gives back false when there is no way to.
-task deck_reveal(path: word, is_dir: bool) -> bool {
-    pilot mut cmd: List<word> = []
-    pilot mut env_path = ""
+-- file picked (Windows). Gives back why it can't ("" when it was started).
+task deck_reveal(path: word, is_dir: bool) -> word {
     if hq_windows() {
-        pilot ps = deck_powershell()
-        if ps == "" { give back false }
-        cmd.push(ps)
-        cmd.push("-NoProfile")
-        cmd.push("-NonInteractive")
-        cmd.push("-Command")
-        if is_dir { cmd.push("Start-Process explorer.exe -ArgumentList ('\"' + $env:SORTIE_PATH + '\"')") }
-        else { cmd.push("Start-Process explorer.exe -ArgumentList ('/select,\"' + $env:SORTIE_PATH + '\"')") }
-        env_path = path
-    } else {
-        pilot opener = deck_which("xdg-open")
-        if opener == "" { give back false }
-        cmd.push(opener)
-        if is_dir { cmd.push(path) } else { cmd.push(deck_parent(path)) }
+        if dk_host[0] == 0 { give back "This build of Sortie can't open File Explorer." }
+        dk_open.push("explorer.exe")
+        dk_open.push(deck_explorer_args(path, is_dir))
+        give back ""
     }
-    pilot t = process::command_new(cmd[0])
-    for each i in 1..cmd.length() { process::command_arg(t, cmd[i]) }
-    process::command_env(t, "SORTIE_PATH", env_path)
+    if is_dir { give back deck_xdg_open(path) }
+    give back deck_xdg_open(deck_parent(path))
+}
+
+-- Only web addresses go to the system: anything else in a program's output
+-- could name a file or a program to run.
+task deck_web_address(url: word) -> bool {
+    pilot low = url.to_lower()
+    if not low.starts_with("http://") and not low.starts_with("https://") { give back false }
+    for each i in 0..url.length() {
+        pilot b = url.byte_at(i)
+        if b <= 32 or b == 34 or b == 127 { give back false }
+    }
+    give back true
+}
+
+-- Opens a web address in the browser; gives back why it can't.
+task deck_browse(url: word) -> word {
+    if not deck_web_address(url) { give back "Sortie only opens http and https links." }
+    if hq_windows() {
+        if dk_host[0] == 0 { give back "This build of Sortie can't open a browser." }
+        dk_open.push(url)
+        dk_open.push("")
+        give back ""
+    }
+    give back deck_xdg_open(url)
+}
+
+-- xdg-open may leave the program it starts behind, in its own process
+-- group, which is closed when xdg-open ends. setsid gives that program a
+-- group of its own.
+task deck_xdg_open(what: word) -> word {
+    pilot opener = deck_which("xdg-open")
+    if opener == "" { give back "Couldn't find xdg-open, which opens files and links here." }
+    pilot apart = deck_which("setsid")
+    pilot mut program = opener
+    if apart != "" { program = apart }
+    pilot t = process::command_new(program)
+    if apart != "" {
+        process::command_arg(t, "--fork")
+        process::command_arg(t, opener)
+    }
+    process::command_arg(t, what)
     pilot started = process::command_spawn(t, 0, DK_LIMIT, DK_LIMIT)
     dk_loose.push(t)
-    give back true
+    give back ""
 }
 
 -- ── names and paths ─────────────────────────────────────────────────────

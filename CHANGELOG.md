@@ -14,13 +14,41 @@ Speed
 
 Look
 - Sortie has a logo, made by Akumarin: the icon of the Windows exe, its
-  window and its taskbar button.
+  window and its taskbar button, and on the start page.
+- Zoom: Ctrl+wheel, Ctrl and + or -, or View > Zoom In / Zoom Out make the
+  whole window bigger or smaller, 88 to 200 %, output panel included.
+  View > Actual Size goes back. The size is kept (`zoom` in settings.txt).
+
+Templates (kamishibai's `.koma` files)
+- `.koma` files have colours: directives, tags, cues, `{holes}` and the
+  FREAK in them.
+- Mistakes show while you type: a name nothing declares in a `{hole}`
+  ("Did you mean count?"), an unknown cue, hold, koma or gift, a tag or
+  block that is never closed.
+- Saving a template presses it (`KS_PRESS=1 freak run`), and a build, run
+  or test presses templates that changed first. What the press refuses
+  shows in Problems at its line, and then the old program isn't started.
+  `press_on_save = off` waits for the next run. This is for projects whose
+  main() calls `press_dir` when `KS_PRESS` is set.
+
+Hangar
+- Sign in and publish from the Hangar view. Sign in opens the browser and
+  shows the code. Publish... does a dry run, then asks before it uploads;
+  when the changelog has no entry for the version, it opens.
+
+Files, links and the terminal
+- Reveal in File Explorer works on Windows again.
+- Ctrl+click opens web links in the output and the terminal.
+- Tab in the terminal finishes file and folder names and the commands of
+  freak, hangar and git; `cd` offers folders only.
 
 Autocomplete
 - A finished word stays as typed: Enter after `task` no longer turns it into
   `tls_handshake`. Names that only contain the typed letters somewhere show
   up only when no name starts with them, and need an arrow key before Enter
   or Tab takes them.
+- Completing a task types its `()` too, with the caret inside when it takes
+  arguments.
 - No suggestions in string text or comments; `{interpolation}` still gets
   them.
 

@@ -10,6 +10,9 @@
 --   sync <project> <mirror> <rel>...        ->  M ok, or M <what went wrong>
 --                                               (rel: files in the mirror that
 --                                               hold unsaved text)
+--   list <folder>                           ->  E <kind> <name> for each entry
+--                                               (kind 2: a folder), then L ok,
+--                                               or L gone when it can't be read
 --
 -- Paths go through disk_field, so one with a tab or a newline stays one
 -- field on one line.
@@ -17,6 +20,7 @@
 -- A host that can't be started as a worker never calls disk_use, and the
 -- window then does the looks itself.
 
+use self::tree::{tree_join, tree_kind_of}
 use self::live::{lv_sync, lv_adopt, lv_error, lv_mirror, lv_take_unsaved}
 
 fixed pilot DISK_WORKER_ARG = "--disk-worker"
@@ -39,6 +43,11 @@ pilot mut dk_path: List<word> = []
 pilot mut dk_stamp: List<word> = []
 -- [project being synced ("" = none), its answer ("" = not yet)]
 pilot mut dk_sync: List<word> = ["", ""]
+
+-- [folder being listed ("" = none), its answer ("" = not yet)]
+pilot mut dk_list: List<word> = ["", ""]
+pilot mut dk_entry: List<word> = []
+pilot mut dk_entry_kind: List<int> = []
 
 -- A path as one field of a line, and back.
 task disk_field(p: word) -> word { give back p.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D") }
@@ -86,7 +95,25 @@ task disk_answer(request: word) -> word {
         if lv_adopt(proj, disk_unfield(parts[2]), unsaved) and lv_sync(proj) != "" { give back "M\tok" }
         give back "M\t" + lv_error().replace("\n", " ").replace("\r", " ").replace("\t", " ")
     }
+    if what == "list" and parts.length() == 2 { give back disk_list_answer(disk_unfield(parts[1])) }
     give back "?"
+}
+
+task disk_list_answer(dir: word) -> word {
+    pilot t = fs::list_dir_checked(dir)
+    pilot mut out: List<word> = []
+    pilot found = fs::result_ok(t)
+    if found {
+        for each i in 0..fs::result_count(t) {
+            pilot name = fs::result_entry(t, i)
+            pilot mut kind = "1"
+            if tree_kind_of(tree_join(dir, name)) == 2 { kind = "2" }
+            out.push("E\t" + kind + "\t" + disk_field(name))
+        }
+    }
+    fs::result_release(t)
+    if found { out.push("L\tok") } else { out.push("L\tgone") }
+    give back out.join("\n")
 }
 
 -- Answers requests until the window closes the pipe (or goes away).
@@ -139,6 +166,7 @@ task disk_lost() -> void {
     disk_drop()
     dk[4] = dk[4] + 1
     if dk_sync[0] != "" and dk_sync[1] == "" { dk_sync[1] = "the disk helper stopped" }
+    if dk_list[0] != "" and dk_list[1] == "" { dk_list[1] = "gone" }
 }
 
 -- Stops the worker (when the window closes).
@@ -147,6 +175,50 @@ task disk_end() -> void {
     dk_exe[0] = ""
     dk_sync[0] = ""
     dk_sync[1] = ""
+    dk_list[0] = ""
+    dk_list[1] = ""
+}
+
+-- Asks for a folder's entries; disk_list_take says when they are here. False
+-- while another folder is being listed.
+task disk_list(dir: word) -> bool {
+    if dk_list[0] != "" or dir == "" { give back false }
+    dk_entry.clear()
+    dk_entry_kind.clear()
+    dk_list[0] = dir
+    dk_list[1] = ""
+    if not disk_up() {
+        disk_take_list(disk_list_answer(dir).split("\n"))
+        give back true
+    }
+    if process::command_write(dk[1], "list\t" + disk_field(dir) + "\n") != 0 { disk_lost() }
+    give back true
+}
+
+-- "" until the listing is here, then once "ok" (disk_entry_*) or "gone".
+task disk_list_take() -> word {
+    pilot out: word = dk_list[1]
+    if out != "" {
+        dk_list[0] = ""
+        dk_list[1] = ""
+    }
+    give back out
+}
+
+task disk_entry_names() -> List<word> { give back dk_entry }
+task disk_entry_kinds() -> List<int> { give back dk_entry_kind }
+
+-- Takes in the lines of a listing's answer.
+task disk_take_list(lines: List<word>) -> void {
+    for each i in 0..lines.length() {
+        pilot f = lines[i].split("\t")
+        pilot tag: word = f[0]
+        if tag == "E" and f.length() == 3 {
+            pilot kind: word = f[1]
+            dk_entry_kind.push(kind.to_int())
+            dk_entry.push(disk_unfield(f[2]))
+        } else if tag == "L" and f.length() == 2 { dk_list[1] = f[1] }
+    }
 }
 
 -- Asks which of these files differ from the stamps the window has. False
@@ -201,10 +273,13 @@ task disk_sync_take() -> word {
     give back out
 }
 
+-- Whether [what was asked, its answer] still has no answer.
+task disk_waiting(q: List<word>) -> bool { give back q[0] != "" and q[1] == "" }
+
 -- Takes in answers that came. True when a look just finished: its
 -- differing files are disk_found_*.
 task disk_poll() -> bool {
-    if dk[0] == 0 or (dk[3] == 0 and (dk_sync[0] == "" or dk_sync[1] != "")) { give back false }
+    if dk[0] == 0 or (dk[3] == 0 and not disk_waiting(dk_sync) and not disk_waiting(dk_list)) { give back false }
     pilot ended = process::command_poll(dk[1]) != 1
     pilot buf = process::command_stdout_bytes(dk[1])
     pilot size = buf.length()
@@ -221,6 +296,7 @@ task disk_poll() -> bool {
         pilot lines = part.to_word().replace("\r", "").split("\n")
         part.release()
         dk[2] = upto
+        disk_take_list(lines)
         for each i in 0..lines.length() {
             pilot f = lines[i].split("\t")
             pilot tag: word = f[0]
@@ -236,7 +312,7 @@ task disk_poll() -> bool {
     buf.release()
     if ended {
         disk_lost()
-    } else if size > DISK_MAX_OUT and dk[3] == 0 and (dk_sync[0] == "" or dk_sync[1] != "") { disk_drop() }
+    } else if size > DISK_MAX_OUT and dk[3] == 0 and not disk_waiting(dk_sync) and not disk_waiting(dk_list) { disk_drop() }
     give back looked
 }
 

@@ -1,0 +1,77 @@
+use std::test::{test_assert, test_assert_word}
+use self::press::{press_folder, press_stale}
+use self::tree::{tree_join}
+
+fixed pilot MADE = "-- Pressed by kamishibai\ntask press_stage(k: Koma) -> bool \{ give back true }\n"
+
+task project(call: word) -> word {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-press-test-")
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+    fs::make_dir(tree_join(root, "src"))
+    fs::make_dir(tree_join(root, "komas"))
+    fs::write(tree_join(root, "main.fk"), "task main() \{\n    if process::env(\"KS_PRESS\") == \"1\" \{\n        " + call + "\n    }\n}\n")
+    give back root
+}
+
+-- what counts as a module Sortie may write over
+task t1() -> void {
+    pilot p = project("press_dir(\"komas\", \"src/komas.fk\")")
+    test_assert_word("no module yet", tree_join(p, "komas"), press_folder(p, "main.fk"))
+    fs::write(tree_join(p, "src/komas.fk"), "task mine() \{ }\n")
+    test_assert_word("someone's own file", "", press_folder(p, "main.fk"))
+    fs::write(tree_join(p, "src/komas.fk"), MADE)
+    test_assert_word("a pressed one", tree_join(p, "komas"), press_folder(p, "main.fk"))
+    pilot up = project("press_dir(\"komas\", \"src/../../x.fk\")")
+    test_assert_word("outside the project", "", press_folder(up, "main.fk"))
+    pilot far = project("press_dir(\"komas\", \"/tmp/x.fk\")")
+    test_assert_word("somewhere else", "", press_folder(far, "main.fk"))
+}
+
+-- when a press is due
+task t2() -> void {
+    pilot p = project("press_dir(\"komas\", \"src/komas.fk\")")
+    pilot a = tree_join(p, "komas/a.koma")
+    fs::write(a, "@koma a\n")
+    fs::write(tree_join(p, "komas/b.koma"), "@koma b\n")
+    test_assert("never pressed", press_stale(p, "main.fk"))
+    time::sleep(30)
+    fs::write(tree_join(p, "src/komas.fk"), MADE)
+    test_assert("pressed", not press_stale(p, "main.fk"))
+    time::sleep(30)
+    pilot gone = fs::delete(tree_join(p, "komas/b.koma"))
+    test_assert("one was deleted", press_stale(p, "main.fk"))
+    time::sleep(30)
+    fs::write(tree_join(p, "src/komas.fk"), MADE)
+    test_assert("pressed again", not press_stale(p, "main.fk"))
+    time::sleep(30)
+    fs::write(a, "@koma a\n<p></p>\n")
+    test_assert("one was edited", press_stale(p, "main.fk"))
+    fs::write(tree_join(p, "src/komas.fk"), "use kamishibai::\{Koma}\ntask press_stage(k: Koma) -> bool \{ give back false }\n")
+    test_assert("left empty by a press that never ended", press_stale(p, "main.fk"))
+}
+
+-- the module among the templates
+task t3() -> void {
+    pilot p = project("press_dir(\"komas\", \"komas/made.fk\")")
+    fs::write(tree_join(p, "komas/a.koma"), "@koma a\n")
+    fs::write(tree_join(p, "komas/b.koma"), "@koma b\n")
+    pilot a = "task a_koma(k: Koma) -> void \{\n}\n"
+    time::sleep(30)
+    fs::write(tree_join(p, "komas/made.fk"), MADE + a + "task b_koma(k: Koma) -> void \{\n}\n")
+    test_assert("both are in it", not press_stale(p, "main.fk"))
+    pilot gone_b = fs::delete(tree_join(p, "komas/b.koma"))
+    test_assert("one was deleted", press_stale(p, "main.fk"))
+    fs::write(tree_join(p, "komas/made.fk"), MADE + a)
+    test_assert("pressed again", not press_stale(p, "main.fk"))
+    pilot gone_a = fs::delete(tree_join(p, "komas/a.koma"))
+    test_assert("the last one was deleted", press_stale(p, "main.fk"))
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}
