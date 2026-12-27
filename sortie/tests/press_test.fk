@@ -53,7 +53,25 @@ task t2() -> void {
     test_assert("left empty by a press that never ended", press_stale(p, "main.fk"))
 }
 
+-- the module among the templates
+task t3() -> void {
+    pilot p = project("press_dir(\"komas\", \"komas/made.fk\")")
+    fs::write(tree_join(p, "komas/a.koma"), "@koma a\n")
+    fs::write(tree_join(p, "komas/b.koma"), "@koma b\n")
+    pilot a = "task a_koma(k: Koma) -> void \{\n}\n"
+    time::sleep(30)
+    fs::write(tree_join(p, "komas/made.fk"), MADE + a + "task b_koma(k: Koma) -> void \{\n}\n")
+    test_assert("both are in it", not press_stale(p, "main.fk"))
+    pilot gone_b = fs::delete(tree_join(p, "komas/b.koma"))
+    test_assert("one was deleted", press_stale(p, "main.fk"))
+    fs::write(tree_join(p, "komas/made.fk"), MADE + a)
+    test_assert("pressed again", not press_stale(p, "main.fk"))
+    pilot gone_a = fs::delete(tree_join(p, "komas/a.koma"))
+    test_assert("the last one was deleted", press_stale(p, "main.fk"))
+}
+
 task main() {
     t1()
     t2()
+    t3()
 }
