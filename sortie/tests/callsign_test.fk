@@ -1,0 +1,122 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::callsign::{cl_activity, cl_cut, cl_quote, cl_show, cl_turn, cl_opened, cl_take, cl_gone, cl_heard}
+
+-- what cl_turn asks for
+fixed pilot NOTHING = 0
+fixed pilot OPEN = 1
+fixed pilot SEND = 2
+fixed pilot LISTEN = 3
+fixed pilot CLOSE = 4
+
+task frame(op: int, text: word) -> List<int> {
+    pilot mut out: List<int> = [op, 0, 0, 0, text.length() % 256, text.length() / 256, 0, 0]
+    for each i in 0..text.length() { out.push(text.byte_at(i)) }
+    give back out
+}
+
+task body(bytes: List<int>) -> word {
+    pilot mut out = ""
+    for each i in 8..bytes.length() { out = out + char_to_word(bytes[i]) }
+    give back out
+}
+
+-- what the profile says
+task t1() -> void {
+    pilot quiet = cl_activity("on", "secret.fk", "hush", 77)
+    test_assert("the kind of file", quiet.contains("\"details\":\"Writing FREAK\""))
+    test_assert("no file name", not quiet.contains("secret"))
+    test_assert("no project name", not quiet.contains("hush"))
+    test_assert("since when", quiet.contains("\"timestamps\":\{\"start\":77\}"))
+    pilot other = cl_activity("on", "passwords.txt", "hush", 77)
+    test_assert("another file", other.contains("\"Editing a file\"") and not other.contains("passwords"))
+    pilot named = cl_activity("names", "main.fk", "skyhook", 77)
+    test_assert("the file", named.contains("\"details\":\"Editing main.fk\""))
+    test_assert("the project", named.contains("\"state\":\"In skyhook\""))
+    test_assert("no file open", cl_activity("names", "", "", 77).contains("\"Looking around\""))
+    test_assert("no project, no line", not cl_activity("names", "", "", 77).contains("state"))
+}
+
+-- names that JSON or Discord wouldn't take
+task t2() -> void {
+    test_assert_word("quotes", "\"a\\\"b\\\\c d\"", cl_quote("a\"b\\c\nd"))
+    test_assert_word("short stays", "main.fk", cl_cut("main.fk"))
+    pilot mut long = "x"
+    repeat 100 times { long = long + "é" }
+    pilot cut = cl_cut(long)
+    test_assert("fits", cut.length() <= 128)
+    test_assert_int("whole characters", 1, cut.replace("é", "").replace("...", "").length())
+}
+
+-- a whole talk with Discord
+task t3() -> void {
+    process::set_env("SORTIE_DISCORD_APP", "123")
+    test_assert_int("nothing to show", NOTHING, cl_turn(1000))
+    cl_show("\{\"details\":\"one\"\}")
+    test_assert_int("looks for Discord", OPEN, cl_turn(1000))
+    test_assert_int("not running: waits", NOTHING, cl_turn(2000))
+    test_assert_int("looks again", OPEN, cl_turn(16000))
+    cl_opened(16000)
+    test_assert_int("hello", SEND, cl_turn(16000))
+    pilot hello = cl_take()
+    test_assert_int("opcode", 0, hello[0])
+    test_assert_int("length", hello.length() - 8, hello[4])
+    test_assert_word("the id", "\{\"v\":1,\"client_id\":\"123\"\}", body(hello))
+    test_assert_int("listens", LISTEN, cl_turn(16001))
+    test_assert_int("not all the time", NOTHING, cl_turn(16002))
+    -- the answer comes in two pieces
+    pilot ready = frame(1, "\{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"\}")
+    pilot mut a: List<int> = []
+    pilot mut b: List<int> = []
+    for each i in 0..ready.length() { if i < 11 { a.push(ready[i]) } else { b.push(ready[i]) } }
+    cl_heard(a, 16010)
+    test_assert_int("half an answer", NOTHING, cl_turn(16010))
+    cl_heard(b, 16020)
+    test_assert_int("ready", SEND, cl_turn(16020))
+    pilot said = body(cl_take())
+    test_assert("the activity", said.contains("\"SET_ACTIVITY\"") and said.contains("\"activity\":\{\"details\":\"one\"\}"))
+    -- changes: not too fast, and only the last one
+    cl_show("\{\"details\":\"two\"\}")
+    test_assert("too soon", cl_turn(17000) != SEND)
+    cl_show("\{\"details\":\"three\"\}")
+    test_assert_int("later", SEND, cl_turn(20020))
+    test_assert("the newest", body(cl_take()).contains("three"))
+    test_assert("said once", cl_turn(30000) != SEND)
+    -- ping
+    cl_heard(frame(3, "hi"), 30001)
+    test_assert_int("pong", SEND, cl_turn(30001))
+    test_assert_int("its opcode", 4, cl_take()[0])
+    -- turned off
+    cl_show("")
+    test_assert_int("off", CLOSE, cl_turn(30002))
+    cl_gone()
+    test_assert_int("stays off", NOTHING, cl_turn(90000))
+}
+
+-- a Discord that says no, one that says nothing, and nonsense
+task t4() -> void {
+    cl_show("\{\"details\":\"one\"\}")
+    test_assert_int("on again", OPEN, cl_turn(100000))
+    cl_opened(100000)
+    pilot hello = cl_take()
+    cl_heard(frame(2, "\{\"code\":4000,\"message\":\"Invalid Client ID\"\}"), 100100)
+    test_assert_int("hangs up", CLOSE, cl_turn(100100))
+    cl_gone()
+    test_assert_int("leaves it alone", NOTHING, cl_turn(200000))
+    test_assert_int("for a while", OPEN, cl_turn(400200))
+    cl_opened(400200)
+    pilot again = cl_take()
+    test_assert_int("silence", CLOSE, cl_turn(411000))
+    cl_gone()
+    cl_opened(500000)
+    pilot more = cl_take()
+    cl_heard([1, 0, 0, 0, 255, 255, 255, 255], 500001)
+    test_assert_int("nonsense", CLOSE, cl_turn(500001))
+    cl_gone()
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+    t4()
+}
