@@ -1,0 +1,73 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::hq::{hq_windows}
+use self::tanker::{tk_begin, tk_root_of, tk_setup, tk_installed, tk_newer, tk_error, tk_note, tk_due, tk_take, tk_look, tk_busy, tk_update}
+
+fixed pilot DAY = 86400000
+
+-- what Setup says
+task t1() -> void {
+    tk_begin("/nowhere/sortie", "0.1.0")
+    test_assert("a copy of your own", not tk_installed())
+    tk_look(false)
+    test_assert("never looks", not tk_busy())
+    test_assert("nor updates", tk_update("") != "")
+    tk_take(true, "update 0.2.0\r\n", "")
+    test_assert_word("newer", "0.2.0", tk_newer())
+    tk_take(false, "", "Sortie Setup: couldn't reach api.github.com\nmore\n")
+    test_assert_word("why", "couldn't reach api.github.com", tk_error())
+    test_assert_word("a failure forgets nothing", "0.2.0", tk_newer())
+    tk_take(true, "current 0.2.0\n", "")
+    test_assert_word("nothing newer", "", tk_newer())
+    test_assert_word("no error", "", tk_error())
+    tk_take(true, "update ../../evil\n", "")
+    test_assert_word("only versions", "", tk_newer())
+    test_assert("said so", tk_error() != "")
+}
+
+-- update.txt
+task t2() -> void {
+    tk_begin("/nowhere/sortie", "0.2.0")
+    test_assert("never looked", tk_due("", DAY))
+    test_assert("a broken note", tk_due("hello", DAY))
+    test_assert("an hour ago", not tk_due("1000 -\n", 3601000))
+    test_assert("a day ago", tk_due("1000 -\n", DAY + 1000))
+    test_assert("the clock went back", tk_due("5000 -\n", 1000))
+    test_assert_word("found nothing", "", tk_newer())
+    test_assert("remembered", not tk_due("1000 0.3.0\n", 2000))
+    test_assert_word("what it found", "0.3.0", tk_newer())
+    test_assert_word("written down again", "7 0.3.0\n", tk_note(7))
+    -- updated since: the old find is no news
+    tk_begin("/nowhere/sortie", "0.3.0")
+    test_assert("still rested", not tk_due("1000 0.3.0\n", 2000))
+    test_assert_word("have it already", "", tk_newer())
+    test_assert_word("nothing", "7 -\n", tk_note(7))
+}
+
+-- only a copy Setup put there counts as installed
+task t3() -> void {
+    pilot mut base = process::env("TMPDIR")
+    if base == "" { base = "/tmp" }
+    pilot made = fs::temp_dir(base, "sortie-tanker-test-")
+    test_assert("temp folder", fs::result_ok(made))
+    pilot root = fs::result_word(made)
+    fs::result_release(made)
+    pilot mut exe = root + "/app/sortie"
+    if hq_windows() { exe = root + "\\app\\Sortie.exe" }
+    test_assert_word("empty folder", "", tk_root_of(exe))
+    pilot a = fs::write_checked(tk_setup(root), "x")
+    test_assert_word("no list of files", "", tk_root_of(exe))
+    pilot b = fs::write_checked(root + "/installed.txt", "something else\n")
+    test_assert_word("someone else's list", "", tk_root_of(exe))
+    pilot c = fs::write_checked(root + "/installed.txt", "sortie-setup 1\nversion 0.1.0\n")
+    test_assert_word("installed", root, tk_root_of(exe))
+    test_assert_word("another folder name", "", tk_root_of(exe.replace("app", "bin")))
+    pilot d = fs::delete(tk_setup(root))
+    pilot e = fs::delete(root + "/installed.txt")
+    pilot f = fs::rmdir_checked(root)
+}
+
+task main() {
+    t1()
+    t2()
+    t3()
+}
