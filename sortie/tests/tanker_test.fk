@@ -10,7 +10,7 @@ task t1() -> void {
     test_assert("a copy of your own", not tk_installed())
     tk_look(false)
     test_assert("never looks", not tk_busy())
-    test_assert("nor updates", tk_update("") != "")
+    test_assert("nor updates", tk_update("0.2.0", "") != "")
     tk_take(true, "update 0.2.0\r\n", "")
     test_assert_word("newer", "0.2.0", tk_newer())
     tk_take(false, "", "Sortie Setup: couldn't reach api.github.com\nmore\n")

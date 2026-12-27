@@ -126,15 +126,15 @@ task tk_poll() -> bool {
     give back true
 }
 
--- Starts Setup's window to update Sortie and open `folder` again after it.
+-- Starts Setup's window to update Sortie to `version` (the one the question
+-- named: a newer one may have come out since) and open `folder` again after.
 -- Sortie has to close now. "" or why it couldn't start.
-task tk_update(folder: word) -> word {
+task tk_update(version: word, folder: word) -> word {
     if tk_w[0] == "" { give back "this copy wasn't installed by Sortie Setup" }
     pilot mut args: List<word> = ["--update", "--dir", tk_w[0]]
-    -- the version the question named, even when a newer one just came out
-    if tk_w[1] != "" {
+    if version != "" {
         args.push("--version")
-        args.push(tk_w[1])
+        args.push(version)
     }
     if folder != "" {
         args.push("--open")
