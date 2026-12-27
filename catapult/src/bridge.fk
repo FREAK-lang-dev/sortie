@@ -650,7 +650,9 @@ task br_paint_removed() -> void {
 
 pilot mut br_found: List<word> = []
 
--- Where freak is ("" = not on this computer), looked up once.
+-- Where freak is ("" = not on this computer), looked up once: PATH, then
+-- the usual folders (as in Sortie's hq.fk), since a program started from
+-- the desktop often has a PATH without them.
 task br_freak() -> word {
     if br_found.length() > 0 { give back br_found[0] }
     pilot mut name = "/freak"
@@ -658,6 +660,16 @@ task br_freak() -> word {
     if by_windows() { name = "\\freak.exe" sep = ";" }
     pilot mut dirs = process::env("PATH").split(sep)
     if process::env("FREAK_HOME") != "" { dirs.push(process::env("FREAK_HOME") + "/bin") }
+    if by_windows() {
+        dirs.push(process::env("APPDATA") + "\\freak\\bin")
+        dirs.push(process::env("USERPROFILE") + "\\scoop\\shims")
+        dirs.push(process::env("LOCALAPPDATA") + "\\Microsoft\\WinGet\\Links")
+    } else {
+        dirs.push(process::env("HOME") + "/.freak/bin")
+        dirs.push(process::env("HOME") + "/.local/bin")
+        dirs.push("/usr/local/bin")
+        dirs.push("/home/linuxbrew/.linuxbrew/bin")
+    }
     pilot mut found = ""
     for each i in 0..dirs.length() {
         if found == "" and dirs[i] != "" and fs::exists(dirs[i] + name) { found = dirs[i] + name }
