@@ -1,0 +1,175 @@
+-- catapult::crew: what Setup was asked to do (its command line), and the
+-- second copy of itself that does the slow work while the window stays
+-- smooth. That copy prints one line per piece of news, fields split by tabs:
+--
+--   R <version> <bytes> <installed version> <where it comes from>   found
+--   N <line>            a line of the release notes
+--   S <step>            find, get, check, unpack, wait, place, links
+--   P <bytes> <bytes>   how much of the download is here, and of how much
+--   D <version>         done
+--   E <what went wrong>
+
+use self::bay::{by_default_root, by_root_fits, by_state, by_version, by_preview, by_desktop, by_windows}
+
+-- What a worker's output may grow to. Progress lines are short.
+fixed pilot CW_KEEP = 4194304
+
+-- [folder, --from folder, one version, folder to open after, wrong option]
+pilot mut cw_w: List<word> = ["", "", "", "", ""]
+-- [preview, desktop shortcut, quiet, worker lines, start at once]
+pilot mut cw_on: List<int> = [0, 0, 0, 0, 0]
+pilot mut cw_mode: List<word> = ["window"]
+
+task cw_root() -> word { give back cw_w[0] }
+task cw_from() -> word { give back cw_w[1] }
+task cw_only() -> word { give back cw_w[2] }
+task cw_open() -> word { give back cw_w[3] }
+task cw_wrong() -> word { give back cw_w[4] }
+task cw_wants_preview() -> bool { give back cw_on[0] == 1 }
+task cw_wants_desktop() -> bool { give back cw_on[1] == 1 }
+task cw_set_desktop(on: bool) -> void { if on { cw_on[1] = 1 } else { cw_on[1] = 0 } }
+task cw_is_quiet() -> bool { give back cw_on[2] == 1 }
+task cw_is_worker() -> bool { give back cw_on[3] == 1 }
+task cw_starts() -> bool { give back cw_on[4] == 1 }
+-- window, install, uninstall, find, check, help or wrong.
+task cw_what() -> word { give back cw_mode[0] }
+
+-- Reads the arguments. Choices made at an earlier install hold unless the
+-- command line says otherwise.
+task cw_parse(args: List<word>) -> void {
+    pilot mut desktop = 0 - 1
+    pilot mut preview = 0 - 1
+    pilot mut what = ""
+    pilot mut i = 0
+    repeat while i < args.length() {
+        pilot a: word = args[i]
+        pilot mut next = ""
+        if i + 1 < args.length() { next = args[i + 1] }
+        if a == "--dir" or a == "--from" or a == "--version" or a == "--open" {
+            if next == "" { cw_w[4] = a + " needs a value" }
+            if a == "--dir" { cw_w[0] = next }
+            if a == "--from" { cw_w[1] = next }
+            if a == "--version" { cw_w[2] = next }
+            if a == "--open" { cw_w[3] = next }
+            i += 1
+        }
+        else if a == "--preview" { preview = 1 }
+        else if a == "--stable" { preview = 0 }
+        else if a == "--desktop" { desktop = 1 }
+        else if a == "--no-desktop" { desktop = 0 }
+        else if a == "--quiet" { cw_on[2] = 1 }
+        else if a == "--worker" { cw_on[3] = 1 }
+        else if a == "--update" { cw_on[4] = 1 }
+        else if a == "--uninstall" { what = "uninstall" }
+        else if a == "--install" { what = "install" }
+        else if a == "--find" { what = "find" }
+        else if a == "--check" { what = "check" }
+        else if a == "--help" or a == "-h" or a == "/?" { what = "help" }
+        else { cw_w[4] = "no such option: " + a }
+        i += 1
+    }
+    if cw_w[0] == "" { cw_w[0] = by_default_root() }
+    else {
+        -- one spelling of a folder: no slash at the end
+        repeat while cw_w[0].length() > 3 and (cw_w[0].ends_with("/") or (by_windows() and cw_w[0].ends_with("\\"))) { cw_w[0] = cw_w[0].substring(0, cw_w[0].length() - 1) }
+        if by_windows() { cw_w[0] = cw_w[0].replace("/", "\\") }
+    }
+    if not by_root_fits(cw_w[0]) { cw_w[4] = "--dir needs a full path to a folder" }
+    if by_state(cw_w[0]) == "sortie" {
+        if desktop < 0 and by_desktop() { desktop = 1 }
+        if preview < 0 and by_preview() { preview = 1 }
+    }
+    if desktop == 1 { cw_on[1] = 1 }
+    if preview == 1 { cw_on[0] = 1 }
+    cw_mode[0] = "window"
+    if cw_on[2] == 1 or cw_on[3] == 1 { cw_mode[0] = "install" }
+    if what == "uninstall" and cw_on[2] == 0 and cw_on[3] == 0 { cw_mode[0] = "farewell" }
+    else if what != "" { cw_mode[0] = what }
+    if cw_w[4] != "" { cw_mode[0] = "wrong" }
+}
+
+task cw_help() -> word {
+    pilot mut out: List<word> = ["Sortie Setup: installs and updates Sortie from its GitHub releases.", ""]
+    out.push("  (nothing)        open the Setup window")
+    out.push("  --quiet          install or update without a window")
+    out.push("  --check          say whether there is a newer Sortie")
+    out.push("  --uninstall      remove Sortie (with --quiet: without asking)")
+    out.push("")
+    out.push("  --dir FOLDER     where Sortie goes")
+    out.push("  --version X.Y.Z  that version instead of the newest")
+    out.push("  --preview        pre-releases too (--stable: not any more)")
+    out.push("  --desktop        a shortcut on the desktop (Windows; --no-desktop: none)")
+    out.push("  --from FOLDER    use the release files in a folder, no internet")
+    give back out.join("\n")
+}
+
+-- ── the working copy ────────────────────────────────────────────────────
+
+-- [running, ticket, output bytes read, has said an E line]
+pilot mut cw_job: List<int> = [0, 0, 0, 0]
+pilot mut cw_news: List<word> = []
+
+task cw_busy() -> bool { give back cw_job[0] == 1 }
+
+-- Starts the working copy on "find", "install" or "uninstall".
+task cw_start(what: word) -> void {
+    cw_stop()
+    pilot t = process::command_new(process::executable_path())
+    process::command_arg(t, "--worker")
+    process::command_arg(t, "--" + what)
+    process::command_arg(t, "--dir")
+    process::command_arg(t, cw_w[0])
+    if cw_w[1] != "" { process::command_arg(t, "--from") process::command_arg(t, cw_w[1]) }
+    if cw_w[2] != "" { process::command_arg(t, "--version") process::command_arg(t, cw_w[2]) }
+    if cw_on[0] == 1 { process::command_arg(t, "--preview") } else { process::command_arg(t, "--stable") }
+    if cw_on[1] == 1 { process::command_arg(t, "--desktop") } else { process::command_arg(t, "--no-desktop") }
+    pilot started = process::command_spawn(t, 0, CW_KEEP, CW_KEEP)
+    cw_job[0] = 1
+    cw_job[1] = t
+    cw_job[2] = 0
+    cw_job[3] = 0
+}
+
+task cw_stop() -> void {
+    if cw_job[0] == 0 { give back }
+    cw_job[0] = 0
+    process::command_terminate(cw_job[1])
+    pilot mut rounds = 0
+    repeat while process::command_poll(cw_job[1]) == 1 and rounds < 200 {
+        time::sleep(5)
+        rounds += 1
+    }
+    process::command_release(cw_job[1])
+}
+
+-- The lines that came since the last call. A copy that ended without a D, R
+-- or E line gives an E line.
+task cw_lines() -> List<word> {
+    cw_news.clear()
+    if cw_job[0] == 0 { give back cw_news }
+    pilot ended = process::command_poll(cw_job[1]) != 1
+    pilot buf = process::command_stdout_bytes(cw_job[1])
+    pilot mut upto = buf.length()
+    repeat while upto > cw_job[2] and buf.byte_at(upto - 1) != 10 { upto -= 1 }
+    if upto > cw_job[2] {
+        pilot part = buf.slice(cw_job[2], upto - cw_job[2])
+        pilot lines = part.to_word().replace("\r", "").split("\n")
+        part.release()
+        cw_job[2] = upto
+        for each i in 0..lines.length() {
+            if lines[i] != "" { cw_news.push(lines[i]) }
+            if lines[i].starts_with("E\t") { cw_job[3] = 1 }
+        }
+    }
+    buf.release()
+    if ended {
+        pilot st = process::command_status(cw_job[1])
+        pilot code = process::command_exit_code(cw_job[1])
+        if st != 2 or code != 0 {
+            if cw_job[3] == 0 { cw_news.push("E\tSetup's helper stopped early (" + word_from_int(st) + ", " + word_from_int(code) + "). " + process::command_error(cw_job[1])) }
+        }
+        process::command_release(cw_job[1])
+        cw_job[0] = 0
+    }
+    give back cw_news
+}

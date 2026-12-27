@@ -1,0 +1,281 @@
+-- catapult::deckhand: the work itself, start to finish: find the release,
+-- download it, check it, unpack it, put it in place. Runs in the working
+-- copy (crew.fk) or for --quiet, and says how it goes on stdout.
+
+use std::crypto::{crypto_sha256}
+use self::wire::{wr_get, wr_error, wr_report}
+use self::manifest::{mf_load, mf_pick, mf_error, mf_version, mf_archive_name, mf_archive_url, mf_archive_size, mf_digest, mf_sums_url, mf_notes, mf_sum_for, mf_newer, mf_archive_for}
+use self::unpack::{up_open, up_error}
+use self::crew::{cw_root, cw_from, cw_only, cw_wants_preview, cw_wants_desktop, cw_is_worker}
+use self::bay::{BY_BUSY, by_state, by_version, by_place, by_swap, by_remove, by_platform, by_link_linux, by_unlink_linux, by_windows, by_join, by_entries}
+use self::logo::{icon_hex}
+
+fixed pilot DH_RELEASES = "https://api.github.com/repos/FREAK-lang-dev/sortie/releases?per_page=30"
+-- Upper bounds for what GitHub may send: a list of releases, a checksum
+-- file, an archive. Sortie's archives are a few MB.
+fixed pilot DH_MAX_LIST = 8388608
+fixed pilot DH_MAX_SUMS = 65536
+fixed pilot DH_MAX_ARCHIVE = 134217728
+-- How often an update looks whether Sortie has been closed.
+fixed pilot DH_WAIT_MS = 400
+
+pilot mut dh_code: List<int> = [0]
+pilot mut dh_said: List<word> = [""]
+
+-- What the program ends with: 0 fine, 1 failed.
+task dh_exit_code() -> int { give back dh_code[0] }
+
+task dh_field(text: word) -> word { give back text.replace("\t", " ").replace("\r", " ").replace("\n", " ") }
+
+task dh_fail(why: word) -> bool {
+    dh_code[0] = 1
+    if cw_is_worker() { say "E\t" + dh_field(why) } else { say_err("Sortie Setup: " + why) }
+    give back false
+}
+
+task dh_step(step: word) -> void {
+    if dh_said[0] == step { give back }
+    dh_said[0] = step
+    if cw_is_worker() {
+        say "S\t" + step
+        give back
+    }
+    if step == "get" { say "Downloading Sortie " + mf_version() + "..." }
+    if step == "check" { say "Checking it..." }
+    if step == "wait" { say "Sortie is still open. Close it, and Setup goes on." }
+    if step == "place" { say "Putting it in place..." }
+    if step == "remove" { say "Removing Sortie..." }
+}
+
+-- The releases' address. SORTIE_SETUP_RELEASES points tests at their own.
+task dh_address() -> word {
+    pilot other = process::env("SORTIE_SETUP_RELEASES")
+    if other != "" { give back other }
+    give back DH_RELEASES
+}
+
+-- ── finding ─────────────────────────────────────────────────────────────
+
+-- [version, archive file] of the newest (or asked for) archive in --from.
+task dh_look_in(dir: word) -> List<word> {
+    pilot mut out: List<word> = ["", ""]
+    pilot names = by_entries(dir)
+    for each i in 0..names.length() {
+        pilot name: word = names[i]
+        pilot parts = name.split("-")
+        if parts.length() >= 4 and parts[0] == "sortie" {
+            -- sortie-<version>-<system>-x64...; a version may have a - too
+            pilot v = name.substring(7, name.length() - 7 - parts[parts.length() - 1].length() - parts[parts.length() - 2].length() - 2)
+            if name == mf_archive_for(v, by_platform()) and (cw_only() == "" or cw_only() == v) and (out[0] == "" or mf_newer(v, out[0])) {
+                out[0] = v
+                out[1] = name
+            }
+        }
+    }
+    give back out
+}
+
+-- Finds the release to install. False once it has said why not.
+task dh_find() -> bool {
+    pilot text_type = "application/vnd.github+json"
+    pilot mut page = ByteBuffer::new()
+    if not wr_get(dh_address(), text_type, page, DH_MAX_LIST) {
+        page.release()
+        give back dh_fail(wr_error())
+    }
+    pilot good = mf_load(page.to_word()) and mf_pick(by_platform(), cw_wants_preview(), cw_only())
+    page.release()
+    if not good { give back dh_fail(mf_error()) }
+    give back true
+}
+
+-- find: what there is, for the window.
+task dh_tell() -> void {
+    pilot state = by_state(cw_root())
+    pilot have = by_version()
+    if state == "other" {
+        pilot bad = dh_fail("There is already something else in " + cw_root() + ". Pick another folder with --dir.")
+        give back
+    }
+    if cw_from() != "" {
+        pilot come = dh_look_in(cw_from())
+        if come[0] == "" { pilot bad = dh_fail("There is no Sortie archive for this computer in " + cw_from()) }
+        else { say "R\t" + come[0] + "\t0\t" + have + "\tfolder" }
+        give back
+    }
+    if not dh_find() { give back }
+    pilot size = mf_archive_size()
+    say "R\t" + mf_version() + "\t{size}\t" + have + "\tgithub"
+    pilot notes = mf_notes().replace("\r", "").split("\n")
+    for each i in 0..notes.length() { say "N\t" + dh_field(notes[i]) }
+}
+
+-- check: one line for people and scripts.
+task dh_check() -> void {
+    pilot state = by_state(cw_root())
+    pilot have = by_version()
+    if not dh_find() { give back }
+    if state != "sortie" { say "available " + mf_version() }
+    else if mf_newer(mf_version(), have) { say "update " + mf_version() }
+    else { say "current " + have }
+}
+
+-- ── installing ──────────────────────────────────────────────────────────
+
+task dh_hex(b: ByteBuffer) -> word {
+    pilot digits = "0123456789abcdef"
+    pilot mut out: List<word> = []
+    for each i in 0..b.length() {
+        out.push(digits.substring(b.byte_at(i) / 16, 1))
+        out.push(digits.substring(b.byte_at(i) % 16, 1))
+    }
+    give back out.join("")
+}
+
+task dh_sha256(data: ByteBuffer) -> word {
+    pilot mut sum = ByteBuffer::new()
+    pilot made = crypto_sha256(data, sum)
+    pilot out = dh_hex(sum)
+    sum.release()
+    if not made { give back "" }
+    give back out
+}
+
+task dh_read(path: word, into: ByteBuffer) -> word {
+    pilot t = fs::read_bytes_ticket(path)
+    pilot mut why = ""
+    pilot mut out = into
+    if fs::result_ok(t) {
+        pilot b = fs::result_bytes(t)
+        for each i in 0..b.length() { out.write_byte(b.byte_at(i)) }
+        b.release()
+    } else { why = "couldn't read " + path + ": " + fs::result_error(t) }
+    fs::result_release(t)
+    give back why
+}
+
+-- The archive's bytes, checked. [version] or [] once it has said why not.
+task dh_fetch(into: ByteBuffer) -> word {
+    pilot mut sums = ByteBuffer::new()
+    pilot mut version = ""
+    pilot mut name = ""
+    pilot mut digest = ""
+    pilot mut why = ""
+    if cw_from() != "" {
+        pilot come = dh_look_in(cw_from())
+        version = come[0]
+        name = come[1]
+        if version == "" { why = "There is no Sortie archive for this computer in " + cw_from() }
+        dh_step("get")
+        if why == "" { why = dh_read(by_join(cw_from(), name), into) }
+        if why == "" { why = dh_read(by_join(cw_from(), "SHA256SUMS"), sums) }
+    } else {
+        dh_step("find")
+        if not dh_find() {
+            sums.release()
+            give back ""
+        }
+        version = mf_version()
+        name = mf_archive_name()
+        digest = mf_digest()
+        if mf_sums_url() == "" { why = "Sortie " + version + " has no SHA256SUMS file, so its download can't be checked." }
+        else if not wr_get(mf_sums_url(), "*/*", sums, DH_MAX_SUMS) { why = wr_error() }
+        dh_step("get")
+        if why == "" {
+            wr_report(cw_is_worker())
+            if not wr_get(mf_archive_url(), "*/*", into, DH_MAX_ARCHIVE) { why = wr_error() }
+            wr_report(false)
+        }
+    }
+    pilot want = mf_sum_for(sums.to_word(), name)
+    sums.release()
+    if why == "" {
+        dh_step("check")
+        pilot have = dh_sha256(into)
+        if want == "" { why = "SHA256SUMS doesn't list " + name + ", so it can't be checked." }
+        else if have == "" or have != want or (digest != "" and have != digest) { why = "The download doesn't match its checksum, so it wasn't installed. Try again." }
+    }
+    if why != "" {
+        pilot bad = dh_fail(why)
+        give back ""
+    }
+    give back version
+}
+
+task dh_logo_png() -> ByteBuffer {
+    pilot hex = icon_hex()
+    pilot mut out = ByteBuffer::with_capacity(hex.length() / 2)
+    for each i in 0..hex.length() / 2 {
+        pilot mut hi = hex.byte_at(i * 2) - 48
+        pilot mut lo = hex.byte_at(i * 2 + 1) - 48
+        if hi > 9 { hi -= 39 }
+        if lo > 9 { lo -= 39 }
+        out.write_byte(hi * 16 + lo)
+    }
+    give back out
+}
+
+-- Installs or updates. True when Sortie is in place; the program then adds
+-- the Windows shortcuts and calls dh_installed.
+task dh_install() -> bool {
+    pilot root = cw_root()
+    if by_state(root) == "other" { give back dh_fail("There is already something else in " + root + ". Pick another folder with --dir.") }
+    pilot data = ByteBuffer::with_capacity(8388608)
+    pilot version = dh_fetch(data)
+    if version == "" {
+        data.release()
+        give back false
+    }
+    dh_step("unpack")
+    pilot opened = up_open(data)
+    data.release()
+    if not opened { give back dh_fail("Sortie " + version + " can't be unpacked: " + up_error()) }
+    pilot mut why = by_place(root)
+    if why != "" { give back dh_fail(why) }
+    dh_step("place")
+    why = by_swap(root, version, cw_wants_preview(), cw_wants_desktop())
+    repeat while why == BY_BUSY {
+        dh_step("wait")
+        time::sleep(DH_WAIT_MS)
+        why = by_swap(root, version, cw_wants_preview(), cw_wants_desktop())
+    }
+    if why != "" { give back dh_fail(why) }
+    dh_step("links")
+    if not by_windows() {
+        pilot png = dh_logo_png()
+        why = by_link_linux(root, png)
+        png.release()
+        if why != "" { give back dh_fail("Sortie is installed, but its menu entry isn't: " + why) }
+    }
+    dh_code[0] = 0
+    give back true
+}
+
+-- `why`: what went wrong with the shortcuts ("" = nothing).
+task dh_installed(why: word) -> void {
+    if why != "" {
+        pilot bad = dh_fail("Sortie is installed, but its shortcuts aren't: " + why)
+        give back
+    }
+    pilot told = by_state(cw_root())
+    if cw_is_worker() { say "D\t" + by_version() } else { say "Sortie " + by_version() + " is in " + cw_root() }
+}
+
+-- Uninstalls. True when it is gone (on Windows but for Setup itself).
+task dh_uninstall() -> bool {
+    pilot root = cw_root()
+    dh_step("remove")
+    pilot mut why = by_remove(root)
+    repeat while why == BY_BUSY {
+        dh_step("wait")
+        time::sleep(DH_WAIT_MS)
+        why = by_remove(root)
+    }
+    if why != "" { give back dh_fail(why) }
+    if not by_windows() { by_unlink_linux(root) }
+    give back true
+}
+
+task dh_uninstalled() -> void {
+    if cw_is_worker() { say "D\t" } else { say "Sortie is uninstalled. Your projects and settings are still there." }
+}
