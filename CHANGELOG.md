@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Setup and updates
+- Sortie Setup: one program (`SortieSetup.exe`, `sortie-setup-linux-x64`)
+  that installs Sortie from its GitHub releases, updates it and uninstalls
+  it. No administrator needed. It checks each download's SHA-256 before
+  touching anything, and an update that fails leaves the old Sortie running.
+- An installed Sortie looks for a newer release once a day. A green "Update
+  to ..." appears in the status bar; click it and Setup updates Sortie and
+  opens your folder again. Help > Check for Updates looks right away, and
+  `check_updates = off` in settings.txt stops the daily look.
+
 Speed
 - Typing no longer waits on the disk. The explorer asked the disk for the
   real path of every visible file on every frame, which took seconds per
