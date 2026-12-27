@@ -8,7 +8,7 @@ under your eye.
 
 Plan: https://claude.ai/artifact/BpVEdawPsNrYamioZzkNgY
 
-## Status: 0.1.0 Developer Preview
+## Status: 0.1.1 Developer Preview
 
 - Editor (**shiranui**) with FREAK highlighting (**iro**), several cursors,
   folding, completion, signature help, rename and quick fixes.
@@ -40,8 +40,8 @@ The easy way is Sortie Setup, one file from the
 and Sortie then tells you about updates. How it works:
 [catapult/README.md](catapult/README.md).
 
-Or without Setup: Sortie 0.1.0 Developer Preview, `sortie-0.1.0-windows-x64.zip` and
-`sortie-0.1.0-linux-x64.tar.gz` (or build them, BUILD.md). Run `Sortie.exe`
+Or without Setup: Sortie 0.1.1 Developer Preview, `sortie-0.1.1-windows-x64.zip` and
+`sortie-0.1.1-linux-x64.tar.gz` (or build them, BUILD.md). Run `Sortie.exe`
 or `./sortie/sortie` for the start page (Open Folder, recent folders), or
 pass a folder: `Sortie.exe C:\path\to\project`. FREAK 0.16
 must be installed; [docs/quick-start.md](docs/quick-start.md) is the

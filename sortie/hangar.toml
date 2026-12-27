@@ -1,6 +1,6 @@
 [project]
 name = "sortie"
-version = "0.1.0"
+version = "0.1.1"
 kind = "lib"
 description = "Sortie: an IDE for FREAK, written in FREAK. Shiranui edits, cockpit and sumi draw."
 readme = "README.md"

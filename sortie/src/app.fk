@@ -4831,7 +4831,7 @@ task paint_editor() -> void {
 -- The release shown on the welcome screen. Keep it equal to `version` in
 -- sortie/hangar.toml: the pack scripts name the zip and tarball from that.
 task sortie_version() -> word {
-    give back "0.1.0"
+    give back "0.1.1"
 }
 
 task paint_welcome(x0: int, y0: int, w: int, h: int) -> void {
