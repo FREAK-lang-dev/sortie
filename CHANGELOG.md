@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- Discord rich presence: while Sortie is open, your Discord profile shows it,
-  and for how long. It says "Writing FREAK", never the names of your files or
-  projects, unless you set `discord = names` in settings.txt. `discord = off`
-  turns it off. Needs the Discord desktop app on the same computer.
+- Discord rich presence: while Sortie is open, your Discord profile shows
+  the open file, the line and column, the project, and for how long. In
+  settings.txt, `discord = private` keeps those to yourself and only says
+  "Writing FREAK", and `discord = off` turns it off. Needs the Discord
+  desktop app on the same computer.
 
 ## 0.1.0 Developer Preview
 

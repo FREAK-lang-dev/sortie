@@ -59,19 +59,24 @@ task cl_app() -> word {
     give back CL_APP
 }
 
--- What the profile shows. mode is the `discord` setting: "names" says which
--- file and project, anything else only what kind of file. file is "" when
--- none is open, project "" on the start page. since is in seconds.
-task cl_activity(mode: word, file: word, project: word, since: int) -> word {
+-- What the profile shows. mode is the `discord` setting: "on" says which
+-- file, the line and column, and the project; anything else only what kind
+-- of file. file is "" when none is open, spot ("Ln 4, Col 2") when it has no
+-- cursor, project on the start page. since is in seconds.
+task cl_activity(mode: word, file: word, spot: word, project: word, since: int) -> word {
     pilot mut doing = "Looking around"
     pilot mut place = ""
     if file != "" {
-        if mode == "names" { doing = "Editing " + file }
+        if mode == "on" { doing = "Editing " + file }
         else if file.ends_with(".fk") { doing = "Writing FREAK" }
         else if file.ends_with(".koma") { doing = "Writing a .koma template" }
         else { doing = "Editing a file" }
     }
-    if mode == "names" and project != "" { place = "In " + project }
+    if mode == "on" {
+        place = spot
+        if project != "" and spot != "" { place = spot + " in " + project }
+        else if project != "" { place = "In " + project }
+    }
     pilot mut out = "\{\"details\":" + cl_quote(cl_cut(doing))
     if place != "" { out = out + ",\"state\":" + cl_quote(cl_cut(place)) }
     out = out + ",\"timestamps\":\{\"start\":" + word_from_int(since) + "\}"

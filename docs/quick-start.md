@@ -119,9 +119,10 @@ starts a task in the output panel.
 
 ## Discord
 
-With the Discord desktop app running, your profile shows that you're using
-Sortie. In settings.txt (File > Settings and Keys), `discord = names` also
-shows the open file and project, and `discord = off` shows nothing.
+With the Discord desktop app running, your profile shows the open file, the
+line and column, and the project. In settings.txt (File > Settings and Keys),
+`discord = private` only says that you're writing FREAK, and `discord = off`
+shows nothing.
 
 ## kamishibai templates
 

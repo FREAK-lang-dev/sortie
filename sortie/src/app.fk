@@ -4908,9 +4908,7 @@ task paint_status() -> void {
         zoom_text(w - 16 - zoom_text_width(iw, 12, 0), y + 16, iw, 12, 0, C_DIM, 255)
         give back
     }
-    pilot l = sh_cursor_line() + 1
-    pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
-    pilot mut right = "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
+    pilot mut right = cursor_spot()
     if sh_has_selection() { right = right + " (" + word_from_int(sh_selected_text().length()) + " selected)" }
     pilot mut eol = "LF"
     if tb_crlf[ap[1]] == 1 { eol = "CRLF" }
@@ -11615,6 +11613,14 @@ task sortie_run(target: word) -> void {
 -- then sortie_end.
 task sortie_step() -> bool { give back sortie_frame(ap_cockpit[0]) }
 
+-- "Ln 4, Col 2", or "" when no text is open.
+task cursor_spot() -> word {
+    if ap[1] < 0 or tab_is_image() { give back "" }
+    pilot l = sh_cursor_line() + 1
+    pilot c = sh_cells(sh_line(sh_cursor_line()), sh_cursor_col()) + 1
+    give back "Ln " + word_from_int(l) + ", Col " + word_from_int(c)
+}
+
 -- What the host does about Discord now (callsign.fk): 0 nothing, 1 open its
 -- pipe, 2 send sortie_discord_take(), 3 listen, 4 close the pipe.
 task sortie_discord_turn(at: int) -> int {
@@ -11622,12 +11628,12 @@ task sortie_discord_turn(at: int) -> int {
         dc[1] = at
         if dc[0] == 0 { dc[0] = now() / 1000 }
         pilot mode = prefs_get("discord")
-        if mode == "on" or mode == "names" {
+        if mode == "on" or mode == "private" {
             pilot mut file = ""
             if ap[1] >= 0 { file = tb_name[ap[1]] }
             pilot mut project = ""
             if tree_root() != "" { project = tree_base(root_canon()) }
-            cl_show(cl_activity(mode, file, project, dc[0]))
+            cl_show(cl_activity(mode, file, cursor_spot(), project, dc[0]))
         } else { cl_show("") }
     }
     give back cl_turn(at)

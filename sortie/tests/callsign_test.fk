@@ -22,18 +22,20 @@ task body(bytes: List<int>) -> word {
 
 -- what the profile says
 task t1() -> void {
-    pilot quiet = cl_activity("on", "secret.fk", "hush", 77)
+    pilot quiet = cl_activity("private", "secret.fk", "Ln 4, Col 2", "hush", 77)
     test_assert("the kind of file", quiet.contains("\"details\":\"Writing FREAK\""))
     test_assert("no file name", not quiet.contains("secret"))
+    test_assert("no line", not quiet.contains("Ln "))
     test_assert("no project name", not quiet.contains("hush"))
     test_assert("since when", quiet.contains("\"timestamps\":\{\"start\":77\}"))
-    pilot other = cl_activity("on", "passwords.txt", "hush", 77)
+    pilot other = cl_activity("private", "passwords.txt", "", "hush", 77)
     test_assert("another file", other.contains("\"Editing a file\"") and not other.contains("passwords"))
-    pilot named = cl_activity("names", "main.fk", "skyhook", 77)
+    pilot named = cl_activity("on", "main.fk", "Ln 42, Col 7", "skyhook", 77)
     test_assert("the file", named.contains("\"details\":\"Editing main.fk\""))
-    test_assert("the project", named.contains("\"state\":\"In skyhook\""))
-    test_assert("no file open", cl_activity("names", "", "", 77).contains("\"Looking around\""))
-    test_assert("no project, no line", not cl_activity("names", "", "", 77).contains("state"))
+    test_assert("where", named.contains("\"state\":\"Ln 42, Col 7 in skyhook\""))
+    test_assert("a picture has no line", cl_activity("on", "logo.png", "", "skyhook", 77).contains("\"state\":\"In skyhook\""))
+    test_assert("no file open", cl_activity("on", "", "", "", 77).contains("\"Looking around\""))
+    test_assert("no project, no line", not cl_activity("on", "", "", "", 77).contains("state"))
 }
 
 -- names that JSON or Discord wouldn't take
