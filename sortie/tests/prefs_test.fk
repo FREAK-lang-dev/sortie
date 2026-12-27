@@ -47,6 +47,14 @@ task t3() -> void {
     test_assert_word("no equals", "line 5: no \"=\" in \"just words\"", prefs_error(3))
 }
 
+-- = is a key as well
+task t23() -> void {
+    prefs_parse("key ctrl+= = save\nkey = = save\nkey ctrl+plus=goto_file\n", actions())
+    test_assert_int("no errors", 0, prefs_error_count())
+    test_assert_word("the later line wins", "goto_file", prefs_action_for("ctrl+="))
+    test_assert_word("on its own", "save", prefs_action_for("="))
+}
+
 -- the template parses clean
 task t4() -> void {
     prefs_parse(prefs_template(), actions())
@@ -70,6 +78,7 @@ task main() {
     t1()
     t2()
     t3()
+    t23()
     t4()
     t22()
 }

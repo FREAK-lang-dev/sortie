@@ -47,6 +47,7 @@ task t3() -> void {
         test_assert_int("the mouse lands within one unit", 0, lost)
         -- the code font: a hundred letters are a hundred 8-unit cells
         test_assert_int("cells stay 8 units wide", zoom_px(8), zoom_px(808) - zoom_px(800))
+        test_assert_int("and measure so", 160, zoom_text_width("abcdefghijklmnopqrst", 13, 3))
     }
     zoom_set(100)
     test_assert_int("100% is pixels", 0 - 13, zoom_px(0 - 13))

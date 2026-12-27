@@ -4,7 +4,7 @@
 Writes sortie/src/logo.fk, a small PNG as hex that the start page decodes,
 and docs/sortie-logo.png for the README.
 
-Usage: tools/bake_logo.py <sortie-logo-original.png>   (needs Pillow)
+Usage: python3 tools/bake_logo.py <sortie-logo-original.png>   (needs Pillow)
 """
 import io
 import os

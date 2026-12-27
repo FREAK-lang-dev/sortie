@@ -7,7 +7,7 @@
 --
 -- The steps are eighths because the code font's cell is 8 units wide: every
 -- step gives whole-pixel letters (sumi has a JetBrains Mono size for each).
-use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width, sumi_clip, sumi_scroll_layer}
+use sumi::{sumi_rect, sumi_stroke, sumi_line_fine, sumi_arc_fine, sumi_text_snapped, sumi_text_width_snapped, sumi_clip, sumi_scroll_layer}
 
 -- eighths per unit
 pilot mut zm: List<int> = [8]
@@ -90,7 +90,7 @@ task zoom_text(x: int, y: int, text: word, size: int, weight: int, color: int, a
 }
 
 task zoom_text_width(text: word, size: int, weight: int) -> int {
-    give back zoom_units_up(sumi_text_width(text, zoom_px(size), weight))
+    give back zoom_units_up(sumi_text_width_snapped(text, zoom_px(size), weight))
 }
 
 task zoom_clip(x: int, y: int, w: int, h: int) -> void {

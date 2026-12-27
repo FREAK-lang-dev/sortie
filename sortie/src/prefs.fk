@@ -160,7 +160,7 @@ task prefs_parse(text: word, actions: List<word>) -> void {
         line = line.trim()
         if line != "" {
             pilot where_at = "line " + word_from_int(i + 1) + ": "
-            pilot eq = prefs_find(line, "=")
+            pilot eq = prefs_split_at(line)
             if eq < 0 { pf_errors.push(where_at + "no \"=\" in \"" + line + "\"") }
             else {
                 pilot left = line.substring(0, eq).trim()
@@ -181,6 +181,18 @@ task prefs_parse(text: word, actions: List<word>) -> void {
             }
         }
     }
+}
+
+-- The = between a name and its value. In "key ctrl+= = zoom_in" the first
+-- one is a key.
+task prefs_split_at(line: word) -> int {
+    pilot first = prefs_find(line, "=")
+    if first < 0 or not line.starts_with("key ") { give back first }
+    pilot before = line.substring(0, first).trim()
+    if before != "key" and not before.ends_with("+") { give back first }
+    pilot more = prefs_find(line.substring(first + 1, line.length() - first - 1), "=")
+    if more < 0 { give back first }
+    give back first + 1 + more
 }
 
 task prefs_has(list: List<word>, w: word) -> bool {

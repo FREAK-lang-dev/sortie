@@ -453,6 +453,8 @@ task t19() -> void {
     test_assert_word("the full stop isn't part", "https://freaklang.dev/docs", url_in("See https://freaklang.dev/docs."))
     test_assert_word("in brackets", "https://a.dev/x", url_in("(https://a.dev/x)"))
     test_assert_word("its own brackets stay", "https://a.dev/x_(y)", url_in("see https://a.dev/x_(y), then"))
+    test_assert_word("an IPv6 host", "http://[::1]", url_in("on http://[::1]."))
+    test_assert_word("in square brackets", "http://a.dev", url_in("[http://a.dev]"))
     test_assert_word("in quotes", "https://a.dev/?q=1&r=2", url_in("\"https://a.dev/?q=1&r=2\""))
     test_assert_word("only web addresses", "", url_in("file:///etc/passwd ftp://a.dev"))
     test_assert_word("nothing after the slashes", "", url_in("https:// or http://"))

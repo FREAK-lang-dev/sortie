@@ -1386,7 +1386,7 @@ task hq_urls(line: word) -> List<int> {
                     b += 1
                 }
             }
-            repeat while b > a and hq_url_tail(line.byte_at(b - 1)) { b -= 1 }
+            repeat while b > a and hq_url_tail(line.byte_at(b - 1)) and not hq_url_host_end(line.substring(a, b - a)) { b -= 1 }
             if b > a + 8 or (http and b > a + 7) {
                 out.push(a)
                 out.push(b)
@@ -1397,6 +1397,9 @@ task hq_urls(line: word) -> List<int> {
     }
     give back out
 }
+
+-- http://[::1] ends in a bracket of its own
+task hq_url_host_end(url: word) -> bool { give back url.ends_with("]") and url.split("[").length() == url.split("]").length() }
 
 -- , . : ; ! ? ] } end the sentence, not the address
 task hq_url_tail(b: int) -> bool {
