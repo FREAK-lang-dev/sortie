@@ -184,7 +184,12 @@ task cl_heard(bytes: List<int>, at: int) -> void {
         for each i in 0..n { text = text + char_to_word(cl_in[from + 8 + i]) }
         from += 8 + n
         if op == OP_CLOSE { cl_refused(at) }
-        else if op == OP_PING { cl_say(OP_PONG, text) }
+        else if op == OP_PING {
+            -- the same bytes back; text isn't them past ASCII
+            cl_u32(cl_out, OP_PONG)
+            cl_u32(cl_out, n)
+            for each i in 0..n { cl_out.push(cl_in[from - n + i]) }
+        }
         else if cl[0] == 1 and text.replace(" ", "").contains("\"evt\":\"READY\"") { cl[0] = 2 }
     }
     if from == 0 { give back }

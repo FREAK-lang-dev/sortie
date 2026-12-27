@@ -84,9 +84,12 @@ task t3() -> void {
     test_assert("the newest", body(cl_take()).contains("three"))
     test_assert("said once", cl_turn(30000) != SEND)
     -- ping
-    cl_heard(frame(3, "hi"), 30001)
+    cl_heard(frame(3, "hé"), 30001)
     test_assert_int("pong", SEND, cl_turn(30001))
-    test_assert_int("its opcode", 4, cl_take()[0])
+    pilot pong = cl_take()
+    pilot same = frame(4, "hé")
+    test_assert_int("as long", same.length(), pong.length())
+    for each i in 0..same.length() { test_assert_int("the same bytes back", same[i], pong[i]) }
     -- turned off
     cl_show("")
     test_assert_int("off", CLOSE, cl_turn(30002))
