@@ -3542,6 +3542,9 @@ pilot mut kj: List<int> = [0]
 -- [its project, run configuration, sortie.toml's folder, test's name, test's
 --  file], as they were when it was asked for
 pilot mut kj_w: List<word> = ["", "", "", "", ""]
+-- templates whose projects are pressed next, and 1 while Save All writes
+pilot mut kj_next: List<word> = []
+pilot mut kj_all: List<int> = [0]
 -- the folder whose komas and gifts are noted (koma_offers)
 pilot mut ko_dir: List<word> = [""]
 fixed pilot KOMA_CHECK_MS = 300
@@ -3645,8 +3648,15 @@ task press_saved(path: word) -> void {
     pilot folder = press_folder(proj, entry)
     if folder == "" or not same_path(canon_or(folder), dir_of(canon(path))) { give back }
     -- nor in the middle of another project's press that a run waits for
-    if hq_busy(0) or (kj[0] > 0 and press_busy() and not same_path(press_project(), proj)) {
+    if hq_busy(0) {
         status("Saved " + tree_base(path) + "; it is pressed at the next run.")
+        give back
+    }
+    -- one press at a time, and none before every file of a Save All is written
+    if kj_all[0] == 1 or (press_busy() and not same_path(press_project(), proj)) {
+        -- a press takes the whole project, so one template stands for it
+        for each i in 0..kj_next.length() { if same_path(project_of(kj_next[i]), proj) { give back } }
+        kj_next.push(path)
         give back
     }
     if press_start(proj, entry) { status("Saved " + tree_base(path) + ", pressing...") } else { press_told(proj) }
@@ -3718,6 +3728,18 @@ task press_told(proj: word) -> void {
 }
 
 -- Follows the press; what waited for it starts once it is done.
+-- Starts the presses that saves asked for, one after another. A project
+-- that has been pressed since is skipped.
+task press_queued() -> void {
+    pilot waiting = kj_next
+    kj_next = []
+    for each i in 0..waiting.length() {
+        pilot proj = project_of(waiting[i])
+        if press_busy() { kj_next.push(waiting[i]) }
+        else if press_stale(proj, entry_of(proj)) { press_saved(waiting[i]) }
+    }
+}
+
 task press_tick() -> void {
     pilot ended = press_poll()
     if ended == 0 { give back }
@@ -3727,6 +3749,7 @@ task press_tick() -> void {
     if ended == 1 {
         status("Pressed the templates.")
         if next > 0 { press_go_on(next) }
+        press_queued()
         give back
     }
     pilot mut msg = "The templates didn't press; see Problems."
@@ -3737,6 +3760,7 @@ task press_tick() -> void {
         ap[33] = 0
     }
     status(msg)
+    press_queued()
 }
 
 -- ── bracket matching ────────────────────────────────────────────────────
@@ -4976,7 +5000,7 @@ task project_look(path: word) -> word {
 -- Auto save (auto) skips files that changed on disk since (tb_clash).
 task save_all(auto: bool) -> word {
     pilot mut failed = ""
-    pilot mut templates: List<word> = []
+    kj_all[0] = 1
     for each i in 0..tb_path.length() {
         if auto and not auto_save_ok(i) {
             -- the user decides about the other version
@@ -4996,7 +5020,7 @@ task save_all(auto: bool) -> word {
                 tb_clash[i] = 0
                 pilot was_prefs = prefs_saved(tb_path[i])
                 plan_saved(tb_path[i])
-                if tb_path[i].ends_with(".koma") { templates.push(tb_path[i]) }
+                if tb_path[i].ends_with(".koma") { press_saved(tb_path[i]) }
                 -- F12 from another tab must see the saved lines
                 if tb_path[i].ends_with(".fk") { radar_note(tb_canon[i], tb_text[i]) }
             }
@@ -5004,18 +5028,15 @@ task save_all(auto: bool) -> word {
             fs::result_release(t)
         }
     }
-    -- once everything is written; one press takes a whole folder
-    for each i in 0..templates.length() {
-        pilot mut first = true
-        for each j in 0..i { if dir_of(templates[j]) == dir_of(templates[i]) { first = false } }
-        if first { press_saved(templates[i]) }
-    }
+    kj_all[0] = 0
+    press_queued()
     give back failed
 }
 
 -- Stops the running job and the press.
 task stop_job() -> void {
     kj[0] = 0
+    kj_next = []
     if press_busy() {
         press_stop()
         status("Stopped.")
