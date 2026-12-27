@@ -1,0 +1,146 @@
+-- sortie::tanker: looks for a newer Sortie and hands the update to Sortie
+-- Setup (../catapult), which was left next to the app folder:
+--
+--   <root>/app/Sortie.exe      this program
+--   <root>/SortieSetup.exe     (sortie-setup on Linux)
+--   <root>/installed.txt       "sortie-setup 1", "version 0.1.0", ...
+--
+-- A copy without these (an unpacked zip, a build of your own) never looks.
+
+use std::version::{ver_parse, ver_compare, ver_valid_strict}
+use self::hq::{hq_windows}
+use self::deck::{deck_parent, deck_start_apart}
+use self::tree::{tree_join, tree_kind_of}
+
+-- A day between looks of its own accord.
+fixed pilot TK_REST_MS = 86400000
+-- Setup's answer is one line.
+fixed pilot TK_LIMIT = 65536
+-- Setup gives up on a silent server by itself; this is for a stuck one.
+fixed pilot TK_PATIENCE_MS = 90000
+
+-- [running, ticket, asked for by hand, started at]
+pilot mut tk: List<int> = [0, 0, 0, 0]
+-- [install folder, newer version, what went wrong, this version]
+pilot mut tk_w: List<word> = ["", "", "", ""]
+
+-- The install folder of the program at `exe` ("" when Setup didn't put it
+-- there).
+task tk_root_of(exe: word) -> word {
+    pilot app = deck_parent(exe)
+    if not app.replace("\\", "/").ends_with("/app") { give back "" }
+    pilot root = deck_parent(app)
+    if root == "" or tree_kind_of(tk_setup(root)) != 1 { give back "" }
+    pilot t = fs::read_ticket(tree_join(root, "installed.txt"))
+    pilot mut ours = false
+    if fs::result_ok(t) { ours = fs::result_word(t).starts_with("sortie-setup 1") }
+    fs::result_release(t)
+    if ours { give back root }
+    give back ""
+}
+
+task tk_setup(root: word) -> word {
+    if hq_windows() { give back tree_join(root, "SortieSetup.exe") }
+    give back tree_join(root, "sortie-setup")
+}
+
+-- Once at the start: which program this is, and its version.
+task tk_begin(exe: word, version: word) -> void {
+    tk_w[0] = tk_root_of(exe)
+    tk_w[1] = ""
+    tk_w[3] = version
+}
+
+task tk_installed() -> bool { give back tk_w[0] != "" }
+
+-- The newer version there is, or "".
+task tk_newer() -> word { give back tk_w[1] }
+
+task tk_error() -> word { give back tk_w[2] }
+
+task tk_busy() -> bool { give back tk[0] == 1 }
+
+-- Whether the finished look was asked for by hand.
+task tk_by_hand() -> bool { give back tk[2] == 1 }
+
+-- update.txt: when Sortie last looked, and what it found ("-" = nothing).
+task tk_note(at: int) -> word {
+    pilot mut found = tk_w[1]
+    if found == "" { found = "-" }
+    give back word_from_int(at) + " " + found + "\n"
+}
+
+-- Takes in update.txt. True when it is time to look again.
+task tk_due(note: word, at: int) -> bool {
+    pilot parts = note.trim().split(" ")
+    if parts.length() != 2 { give back true }
+    pilot seen: word = parts[1]
+    if ver_valid_strict(seen) and ver_compare(ver_parse(seen), ver_parse(tk_w[3])) > 0 { tk_w[1] = seen }
+    pilot last = parts[0].to_int()
+    -- a clock that was set back must not stop the looks
+    give back last > at or at - last >= TK_REST_MS
+}
+
+-- Starts a look; tk_poll says when it is done.
+task tk_look(by_hand: bool) -> void {
+    if by_hand { tk[2] = 1 }
+    if tk[0] == 1 or tk_w[0] == "" { give back }
+    if not by_hand { tk[2] = 0 }
+    pilot t = process::command_new(tk_setup(tk_w[0]))
+    process::command_arg(t, "--check")
+    process::command_arg(t, "--dir")
+    process::command_arg(t, tk_w[0])
+    pilot started = process::command_spawn(t, 0, TK_LIMIT, TK_LIMIT)
+    tk[0] = 1
+    tk[1] = t
+    tk[3] = time::monotonic_ns() / 1000000
+}
+
+-- Takes in Setup's answer: "update 0.2.0", "current 0.1.0", or a failure
+-- with its reason on stderr.
+task tk_take(good: bool, out: word, said: word) -> void {
+    tk_w[2] = ""
+    pilot parts = out.trim().split(" ")
+    if good and parts.length() == 2 and parts[0] == "current" { tk_w[1] = "" }
+    else if good and parts.length() == 2 and parts[0] == "update" and ver_valid_strict(parts[1]) { tk_w[1] = parts[1] }
+    else {
+        pilot mut why = said.trim()
+        if why.contains("\n") { why = why.split("\n")[0].trim() }
+        if why.starts_with("Sortie Setup: ") { why = why.substring(14, why.length() - 14) }
+        if why == "" { why = "Sortie Setup gave no answer" }
+        tk_w[2] = why
+    }
+}
+
+-- True once, when a look has ended.
+task tk_poll() -> bool {
+    if tk[0] == 0 { give back false }
+    if process::command_poll(tk[1]) == 1 {
+        if time::monotonic_ns() / 1000000 - tk[3] > TK_PATIENCE_MS { process::command_terminate(tk[1]) }
+        give back false
+    }
+    pilot good = process::command_status(tk[1]) == 2 and process::command_exit_code(tk[1]) == 0
+    tk_take(good, process::command_stdout(tk[1]), process::command_stderr(tk[1]))
+    process::command_release(tk[1])
+    tk[0] = 0
+    give back true
+}
+
+-- Starts Setup's window to update Sortie and open `folder` again after it.
+-- Sortie has to close now. "" or why it couldn't start.
+task tk_update(folder: word) -> word {
+    if tk_w[0] == "" { give back "this copy wasn't installed by Sortie Setup" }
+    pilot mut args: List<word> = ["--update", "--dir", tk_w[0]]
+    if folder != "" {
+        args.push("--open")
+        args.push(folder)
+    }
+    give back deck_start_apart(tk_setup(tk_w[0]), args)
+}
+
+-- Drops a look that is still going (Sortie closes).
+task tk_end() -> void {
+    if tk[0] == 0 { give back }
+    process::command_terminate(tk[1])
+    tk[0] = 0
+}
