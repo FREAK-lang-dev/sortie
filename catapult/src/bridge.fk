@@ -1,0 +1,778 @@
+-- catapult::bridge: Setup's window. A panel with the logo on the left, one
+-- page of what is going on at the right, rounded and dark like Sortie. The
+-- work happens in a second copy of the program (crew.fk), so the window
+-- never stutters.
+
+use cockpit::{Cockpit, cockpit_theme_dark}
+use cockpit_sumi::{sortie_sumi, sumi_landed, sumi_ink_begin, sumi_ink_cockpit, sumi_over_picture, sumi_land, sumi_window, sumi_event_count, sumi_event_field, sumi_scrolled}
+use sumi::{sumi_rect, sumi_stroke, sumi_shadow, sumi_vgradient, sumi_text, sumi_text_width, sumi_line, sumi_line_fine, sumi_arc_fine, sumi_clip, sumi_unclip}
+use kagami::{Kagami, gaze_bytes, kagami_ok, width_of, height_of}
+use self::logo::{logo_hex}
+use self::crew::{cw_root, cw_from, cw_open, cw_start, cw_stop, cw_busy, cw_lines, cw_starts, cw_what, cw_wants_desktop, cw_set_desktop}
+use self::bay::{by_state, by_version, by_windows, by_main}
+use self::manifest::{mf_newer}
+
+fixed pilot BR_W = 800
+fixed pilot BR_H = 500
+fixed pilot BR_PANEL = 264
+fixed pilot BR_X = 304
+-- the picture at the top of the panel; words go below it
+fixed pilot BR_ART = 318
+fixed pilot BR_LOGO = 168
+fixed pilot BR_BUTTON_H = 38
+fixed pilot BR_NOTE_LH = 21
+-- How long a page takes to slide in.
+fixed pilot BR_FADE_MS = 180
+
+fixed pilot K_ENTER = 37
+fixed pilot K_ESCAPE = 38
+fixed pilot K_SPACE = 39
+fixed pilot K_TAB = 40
+fixed pilot K_SHIFT = 47
+
+-- Sortie's colours (app.fk), and the green of its logo
+fixed pilot BR_BACK = 0x15161E
+fixed pilot BR_SIDE = 0x0E0F16
+fixed pilot BR_CARD = 0x1B1C28
+fixed pilot BR_CARD_HI = 0x26283A
+fixed pilot BR_LINE = 0x2A2C44
+fixed pilot BR_TEXT = 0xE4E6F2
+fixed pilot BR_DIM = 0x9297B2
+fixed pilot BR_FAINT = 0x5C6080
+fixed pilot BR_PINK = 0xFF64C8
+fixed pilot BR_PINK_HI = 0xFF85D5
+fixed pilot BR_GREEN = 0xB4F04E
+fixed pilot BR_RED = 0xFF5F7A
+fixed pilot BR_INK = 0x0B0C12
+
+-- (a list can't hold a ByteBuffer by itself)
+shape BrArt {
+    px: ByteBuffer
+}
+
+-- pages
+fixed pilot PG_LOOK = 0
+fixed pilot PG_INSTALL = 1
+fixed pilot PG_UPDATE = 2
+fixed pilot PG_CURRENT = 3
+fixed pilot PG_WORK = 4
+fixed pilot PG_DONE = 5
+fixed pilot PG_FAILED = 6
+fixed pilot PG_ASK_REMOVE = 7
+fixed pilot PG_REMOVED = 8
+
+-- [page, when it came up, mouse x, mouse y, mouse went down on button,
+--  focused button (-1 = none), leave, what the worker does (1 look,
+--  2 install, 3 uninstall), step of the work, progress shown (1/100 %),
+--  progress reached, notes scrolled by, Shift held, last frame's time]
+pilot mut br: List<int> = [0, 0, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0, 0, 0, 0, 0, 0, 0, 0]
+-- [version found, version installed, what went wrong, what to open at the
+--  end, where the release is]
+pilot mut br_w: List<word> = ["", "", "", "", ""]
+pilot mut br_size: List<int> = [0, 0, 0]
+pilot mut br_notes: List<word> = []
+pilot mut br_kinds: List<int> = []
+pilot mut br_box: List<int> = []
+pilot mut br_act: List<word> = []
+pilot mut br_pic: List<BrArt> = []
+pilot mut br_plane: List<Cockpit> = []
+
+task br_now() -> int { give back time::monotonic_ns() / 1000000 }
+
+task br_page(page: int) -> void {
+    if br[0] == page { give back }
+    br[0] = page
+    br[1] = br_now()
+    br[5] = 0 - 1
+    br[11] = 0
+}
+
+task br_mb(bytes: int) -> word {
+    if bytes <= 0 { give back "" }
+    pilot tenths = (bytes * 10 + 524288) / 1048576
+    pilot whole = tenths / 10
+    pilot part = tenths % 10
+    give back "{whole}.{part} MB"
+}
+
+-- ── the panel's picture ─────────────────────────────────────────────────
+
+task br_mix(a: int, b: int, t: int) -> int { give back (a * (255 - t) + b * t) / 255 }
+
+-- How much of a glow of radius r is at (dx, dy) from its middle, 0..255.
+task br_glow(dx: int, dy: int, r: int) -> int {
+    pilot d = dx * dx + dy * dy
+    if d >= r * r { give back 0 }
+    pilot t = 255 - d * 255 / (r * r)
+    give back t * t / 255
+}
+
+-- Green light behind the logo, a little pink above, thin shards, and the
+-- logo; it fades into the panel's colour at the bottom.
+task br_paint_art() -> void {
+    pilot hex = logo_hex()
+    pilot mut png = ByteBuffer::with_capacity(hex.length() / 2)
+    for each i in 0..hex.length() / 2 {
+        pilot mut hi = hex.byte_at(i * 2) - 48
+        pilot mut lo = hex.byte_at(i * 2 + 1) - 48
+        if hi > 9 { hi -= 39 }
+        if lo > 9 { lo -= 39 }
+        png.write_byte(hi * 16 + lo)
+    }
+    pilot logo = gaze_bytes(png)
+    png.release()
+    pilot mut lw = 0
+    pilot mut lh = 0
+    if kagami_ok(logo) { lw = width_of(logo) lh = height_of(logo) }
+    pilot lx = (BR_PANEL - lw) / 2
+    pilot ly = 86
+    pilot mut out = ByteBuffer::with_capacity(BR_PANEL * BR_ART * 4)
+    for each y in 0..BR_ART {
+        for each x in 0..BR_PANEL {
+            pilot mut r = BR_SIDE / 65536
+            pilot mut g = BR_SIDE / 256 % 256
+            pilot mut b = BR_SIDE % 256
+            pilot green = br_glow(x - BR_PANEL / 2, y - 170, 175) * 56 / 255
+            pilot pink = br_glow(x - BR_PANEL, y - 0, 230) * 60 / 255
+            r = br_mix(br_mix(r, 180, green), 255, pink)
+            g = br_mix(br_mix(g, 240, green), 100, pink)
+            b = br_mix(br_mix(b, 78, green), 200, pink)
+            -- shards: slanted bands, a shade lighter, that end in a sharp edge
+            pilot slant = (x * 2 + y * 3 + 40) % 260
+            if slant < 90 {
+                pilot lift = (90 - slant) * (BR_ART - y) / BR_ART / 9
+                r += lift
+                g += lift
+                b += lift + lift / 3
+            }
+            -- a pixel of noise keeps the soft light from showing steps
+            pilot grain = (x * 7919 + y * 104729 + x * y * 31) % 3 - 1
+            pilot fade = (BR_ART - y) * 4
+            if fade > 6 { r += grain g += grain b += grain }
+            if fade < 255 {
+                r = br_mix(BR_SIDE / 65536, r, fade)
+                g = br_mix(BR_SIDE / 256 % 256, g, fade)
+                b = br_mix(BR_SIDE % 256, b, fade)
+            }
+            if x >= lx and x < lx + lw and y >= ly and y < ly + lh {
+                pilot at = ((y - ly) * lw + x - lx) * 4
+                pilot a = logo.px.byte_at(at + 3)
+                if a > 0 {
+                    r = br_mix(r, logo.px.byte_at(at), a)
+                    g = br_mix(g, logo.px.byte_at(at + 1), a)
+                    b = br_mix(b, logo.px.byte_at(at + 2), a)
+                }
+            }
+            out.write_byte(br_byte(r))
+            out.write_byte(br_byte(g))
+            out.write_byte(br_byte(b))
+            out.write_byte(255)
+        }
+    }
+    br_pic.push(BrArt { px: out })
+}
+
+task br_byte(v: int) -> int {
+    if v < 0 { give back 0 }
+    if v > 255 { give back 255 }
+    give back v
+}
+
+-- ── words ───────────────────────────────────────────────────────────────
+
+-- Text cut to a width, with ... at the end when something is missing.
+task br_fit(text: word, size: int, weight: int, room: int) -> word {
+    if sumi_text_width(text, size, weight) <= room { give back text }
+    pilot mut n = text.length()
+    repeat while n > 0 {
+        n -= 1
+        -- never inside a character
+        if text.byte_at(n) < 128 or text.byte_at(n) >= 192 {
+            pilot short = text.substring(0, n) + "..."
+            if sumi_text_width(short, size, weight) <= room { give back short }
+        }
+    }
+    give back ""
+}
+
+-- A path keeps its end, which says the most.
+task br_fit_path(text: word, size: int, room: int) -> word {
+    if sumi_text_width(text, size, 0) <= room { give back text }
+    pilot n = text.length()
+    for each i in 1..n {
+        if text.byte_at(i) < 128 or text.byte_at(i) >= 192 {
+            pilot short = "..." + text.substring(i, n - i)
+            if sumi_text_width(short, size, 0) <= room { give back short }
+        }
+    }
+    give back ""
+}
+
+-- Text in lines no wider than room.
+task br_wrap(text: word, size: int, weight: int, room: int) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot parts = text.split(" ")
+    pilot mut line = ""
+    for each i in 0..parts.length() {
+        pilot p: word = parts[i]
+        pilot mut longer = p
+        if line != "" { longer = line + " " + p }
+        if line != "" and sumi_text_width(longer, size, weight) > room {
+            out.push(line)
+            line = p
+        } else { line = longer }
+    }
+    if line != "" { out.push(line) }
+    for each i in 0..out.length() { out[i] = br_fit(out[i], size, weight, room) }
+    give back out
+}
+
+-- A line of the release notes: Markdown's marks go, headings and points
+-- keep a look of their own. (kinds: 0 text, 1 heading, 2 point)
+task br_note(raw: word) -> void {
+    pilot mut t = raw.replace("**", "").replace("`", "")
+    pilot mut kind = 0
+    pilot plain = t.trim()
+    if plain.starts_with("#") {
+        t = plain
+        repeat while t.starts_with("#") { t = t.substring(1, t.length() - 1) }
+        t = t.trim()
+        kind = 1
+        -- "Sortie 0.2.0" on top only repeats the page's own title
+        if br_notes.length() == 0 and t.contains(br_w[0]) { give back }
+    } else if plain.starts_with("- ") or plain.starts_with("* ") {
+        t = plain.substring(2, plain.length() - 2)
+        kind = 2
+    } else { t = plain }
+    if t == "" {
+        if br_notes.length() > 0 and br_notes[br_notes.length() - 1] != "" { br_notes.push("") br_kinds.push(0) }
+        give back
+    }
+    pilot mut weight = 0
+    if kind == 1 { weight = 1 }
+    -- a wrapped line of a point goes on where its text began
+    if kind == 0 and raw.starts_with("  ") { kind = 3 }
+    pilot lines = br_wrap(t, 13, weight, BR_W - BR_X - 40 - 60)
+    for each i in 0..lines.length() {
+        br_notes.push(lines[i])
+        if kind == 2 and i > 0 { br_kinds.push(3) } else { br_kinds.push(kind) }
+    }
+}
+
+-- ── the worker's news ───────────────────────────────────────────────────
+
+task br_begin_look() -> void {
+    br_page(PG_LOOK)
+    br[7] = 1
+    br_notes.clear()
+    br_kinds.clear()
+    cw_start("find")
+}
+
+task br_begin_work() -> void {
+    br_page(PG_WORK)
+    br[7] = 2
+    br[8] = 0
+    br[9] = 0
+    br[10] = 0
+    br_size[1] = 0
+    cw_start("install")
+}
+
+task br_begin_remove() -> void {
+    br_page(PG_WORK)
+    br[7] = 3
+    br[8] = 4
+    br[9] = 0
+    br[10] = 0
+    cw_start("uninstall")
+}
+
+task br_step_of(name: word) -> int {
+    if name == "check" { give back 1 }
+    if name == "unpack" { give back 2 }
+    if name == "wait" { give back 3 }
+    if name == "place" or name == "links" or name == "remove" { give back 4 }
+    give back 0
+}
+
+task br_number(w: word) -> int { give back w.to_int() }
+
+task br_listen() -> void {
+    if not cw_busy() { give back }
+    pilot lines = cw_lines()
+    for each i in 0..lines.length() {
+        pilot f = lines[i].split("\t")
+        pilot tag: word = f[0]
+        if tag == "R" and f.length() >= 5 {
+            br_w[0] = f[1]
+            br_size[0] = br_number(f[2])
+            br_w[1] = f[3]
+            br_w[4] = f[4]
+            if br_w[1] == "" { br_page(PG_INSTALL) }
+            else if mf_newer(br_w[0], br_w[1]) { br_page(PG_UPDATE) }
+            else { br_page(PG_CURRENT) }
+            if cw_starts() and br[0] == PG_UPDATE and br[13] == 0 {
+                -- Sortie asked for this update: no need to ask again
+                br[13] = 1
+                br_begin_work()
+                give back
+            }
+        } else if tag == "N" and f.length() >= 2 { br_note(f[1]) }
+        else if tag == "S" and f.length() >= 2 {
+            br[8] = br_step_of(f[1])
+            if br[8] > 0 and br[10] < 7000 { br[10] = 7000 }
+            if br[8] == 2 { br[10] = 8000 }
+            if br[8] >= 3 { br[10] = 9000 }
+        } else if tag == "P" and f.length() >= 3 {
+            br_size[1] = br_number(f[1])
+            br_size[2] = br_number(f[2])
+            if br_size[2] > 0 { br[10] = br_size[1] * 7000 / br_size[2] }
+        } else if tag == "D" {
+            br[10] = 10000
+            if br[7] == 3 { br_page(PG_REMOVED) } else {
+                br_w[1] = f[1]
+                br_page(PG_DONE)
+                -- an update Sortie asked for goes straight back to it
+                if cw_starts() { br_do("open") }
+            }
+        } else if tag == "E" and f.length() >= 2 {
+            pilot why: word = f[1]
+            br_w[2] = why.substring(0, 1).to_upper() + why.substring(1, why.length() - 1)
+            if not br_w[2].ends_with(".") { br_w[2] = br_w[2] + "." }
+            br_page(PG_FAILED)
+        }
+    }
+}
+
+task br_do(act: word) -> void {
+    if act == "close" { br[6] = 1 }
+    if act == "install" { br_begin_work() }
+    if act == "again" {
+        if br[7] == 2 { br_begin_work() } else if br[7] == 3 { br_begin_remove() } else { br_begin_look() }
+    }
+    if act == "ask_remove" { br_page(PG_ASK_REMOVE) }
+    if act == "remove" { br_begin_remove() }
+    if act == "keep" {
+        if br_w[0] != "" { br_page(PG_CURRENT) } else { br[6] = 1 }
+    }
+    if act == "desktop" { cw_set_desktop(not cw_wants_desktop()) }
+    if act == "open" {
+        br_w[3] = by_main(cw_root())
+        br[6] = 1
+    }
+}
+
+-- ── drawing ─────────────────────────────────────────────────────────────
+
+-- The page's own see-through and its slide, while it comes up.
+task br_alpha() -> int {
+    pilot t = br_now() - br[1]
+    if t >= BR_FADE_MS { give back 255 }
+    give back t * 255 / BR_FADE_MS
+}
+
+task br_slide() -> int { give back (255 - br_alpha()) * 14 / 255 }
+
+task br_hot(x: int, y: int, w: int, h: int) -> bool {
+    give back br[2] >= x and br[2] < x + w and br[3] >= y and br[3] < y + h
+}
+
+task br_hit(x: int, y: int, w: int, h: int, act: word) -> int {
+    br_box.push(x)
+    br_box.push(y)
+    br_box.push(w)
+    br_box.push(h)
+    br_act.push(act)
+    give back br_act.length() - 1
+}
+
+-- kind: 0 plain, 1 the main one, 2 the dangerous one. Gives back its width;
+-- right is where it ends.
+task br_button(right: int, y: int, label: word, act: word, kind: int) -> int {
+    pilot w = sumi_text_width(label, 14, 1) + 44
+    pilot x = right - w
+    pilot n = br_hit(x, y, w, BR_BUTTON_H, act)
+    pilot hot = br_hot(x, y, w, BR_BUTTON_H)
+    pilot down = hot and br[4] == n
+    pilot a = br_alpha()
+    if kind == 0 {
+        if hot { sumi_rect(x, y, w, BR_BUTTON_H, 10, BR_CARD_HI, a) } else { sumi_rect(x, y, w, BR_BUTTON_H, 10, BR_CARD, a) }
+        sumi_stroke(x, y, w, BR_BUTTON_H, 10, 1, BR_LINE, a)
+        sumi_text(x + 22, y + 24, label, 14, 1, BR_TEXT, a)
+    } else {
+        pilot mut top = BR_PINK_HI
+        pilot mut low = BR_PINK
+        if kind == 2 { top = 0xFF8095 low = BR_RED }
+        if hot { low = top }
+        if down { top = low }
+        sumi_shadow(x, y + 3, w, BR_BUTTON_H, 10, 14, low, a * 70 / 255)
+        sumi_vgradient(x, y, w, BR_BUTTON_H, 10, top, low, a)
+        sumi_text(x + 22, y + 24, label, 14, 1, BR_INK, a)
+    }
+    if br[5] == n { sumi_stroke(x - 4, y - 4, w + 8, BR_BUTTON_H + 8, 13, 2, BR_GREEN, a) }
+    give back w
+}
+
+-- Buttons from the right, the main one last in the row and first for Tab.
+task br_buttons(labels: List<word>, acts: List<word>, kind: int) -> void {
+    pilot mut right = BR_W - 40
+    for each i in 0..labels.length() {
+        pilot mut k = 0
+        if i == 0 { k = kind }
+        right -= br_button(right, BR_H - 40 - BR_BUTTON_H, labels[i], acts[i], k) + 12
+    }
+}
+
+task br_title(title: word, under: word) -> void {
+    pilot x = BR_X + br_slide()
+    sumi_text(x, 76, br_fit(title, 24, 1, BR_W - BR_X - 40), 24, 1, BR_TEXT, br_alpha())
+    sumi_text(x, 104, br_fit(under, 14, 0, BR_W - BR_X - 40), 14, 0, BR_DIM, br_alpha())
+}
+
+task br_card(y: int, h: int) -> void {
+    pilot x = BR_X + br_slide()
+    pilot w = BR_W - 40 - BR_X
+    sumi_shadow(x, y + 4, w, h, 14, 18, 0, br_alpha() * 90 / 255)
+    sumi_rect(x, y, w, h, 14, BR_CARD, br_alpha())
+    sumi_stroke(x, y, w, h, 14, 1, BR_LINE, br_alpha())
+}
+
+task br_row(y: int, label: word, value: word) -> void {
+    pilot x = BR_X + br_slide()
+    sumi_text(x + 20, y, label, 13, 0, BR_DIM, br_alpha())
+    pilot shown = br_fit_path(value, 13, BR_W - 40 - BR_X - 140)
+    sumi_text(x + 120, y, shown, 13, 0, BR_TEXT, br_alpha())
+}
+
+task br_rule(y: int) -> void { sumi_rect(BR_X + br_slide() + 20, y, BR_W - 80 - BR_X, 1, 0, BR_LINE, br_alpha()) }
+
+-- A check mark, 1/16 px so it scales cleanly; s = its size in px.
+task br_mark(cx: int, cy: int, s: int, color: int, alpha: int, thick: int) -> void {
+    pilot x = cx * 16
+    pilot y = cy * 16
+    sumi_line_fine(x - s * 7, y, x - s * 2, y + s * 5, thick, color, alpha)
+    sumi_line_fine(x - s * 2, y + s * 5, x + s * 7, y - s * 5, thick, color, alpha)
+}
+
+task br_spinner(cx: int, cy: int, radius: int, thick: int) -> void {
+    pilot a = br_now() * 360 / 1100 % 360
+    sumi_arc_fine(cx * 16, cy * 16, radius * 16, 0, 360, thick, BR_LINE, br_alpha())
+    sumi_arc_fine(cx * 16, cy * 16, radius * 16, a, a + 90, thick, BR_GREEN, br_alpha())
+}
+
+task br_check_box(y: int, label: word, on: bool, act: word) -> void {
+    pilot x = BR_X + br_slide()
+    pilot w = 30 + sumi_text_width(label, 13, 0)
+    pilot n = br_hit(x, y, w, 20, act)
+    pilot a = br_alpha()
+    if on {
+        sumi_rect(x, y, 20, 20, 6, BR_GREEN, a)
+        br_mark(x + 10, y + 10, 10, BR_INK, a, 32)
+    } else {
+        sumi_rect(x, y, 20, 20, 6, BR_CARD, a)
+        if br_hot(x, y, w, 20) { sumi_stroke(x, y, 20, 20, 6, 1, BR_DIM, a) } else { sumi_stroke(x, y, 20, 20, 6, 1, BR_FAINT, a) }
+    }
+    if br[5] == n { sumi_stroke(x - 3, y - 3, 26, 26, 8, 2, BR_GREEN, a) }
+    sumi_text(x + 30, y + 15, label, 13, 0, BR_TEXT, a)
+}
+
+task br_paint_look() -> void {
+    if cw_from() != "" { br_title("One moment", "Reading the release files.") } else { br_title("One moment", "Asking GitHub for the newest Sortie.") }
+    br_spinner((BR_X + BR_W - 40) / 2, 250, 22, 64)
+}
+
+task br_paint_install() -> void {
+    br_title("Install Sortie", "The IDE for FREAK, written in FREAK.")
+    br_card(136, 132)
+    br_row(168, "Version", br_w[0])
+    br_rule(182)
+    if br_w[4] == "folder" { br_row(210, "From", cw_from()) } else { br_row(210, "Download", br_mb(br_size[0]) + " from GitHub") }
+    br_rule(224)
+    br_row(251, "Folder", cw_root())
+    pilot mut y = 292
+    if by_windows() {
+        br_check_box(y, "Shortcut on the desktop", cw_wants_desktop(), "desktop")
+        y += 34
+    }
+    if br_freak() == "" {
+        pilot x = BR_X + br_slide()
+        sumi_rect(x, y, 3, 36, 1, 0xF9C97C, br_alpha())
+        sumi_text(x + 14, y + 14, "FREAK isn't on this computer yet. Sortie runs without it,", 13, 0, BR_DIM, br_alpha())
+        sumi_text(x + 14, y + 33, "but building programs needs it: freaklang.dev", 13, 0, BR_DIM, br_alpha())
+    }
+    br_buttons(["Install", "Not now"], ["install", "close"], 1)
+}
+
+task br_paint_update() -> void {
+    pilot size = br_mb(br_size[0])
+    pilot mut under = "You have " + br_w[1] + "."
+    if size != "" { under = under + " The download is " + size + "." }
+    br_title("Sortie " + br_w[0] + " is here", under)
+    pilot top = 130
+    pilot h = 262
+    br_card(top, h)
+    pilot x = BR_X + br_slide()
+    pilot all = br_notes.length() * BR_NOTE_LH + 24
+    pilot mut most = all - h + 8
+    if most < 0 { most = 0 }
+    if br[11] > most { br[11] = most }
+    if br[11] < 0 { br[11] = 0 }
+    sumi_clip(x, top + 6, BR_W - 40 - BR_X, h - 12)
+    if br_notes.length() == 0 { sumi_text(x + 20, top + 34, "This release has no notes.", 13, 0, BR_DIM, br_alpha()) }
+    for each i in 0..br_notes.length() {
+        pilot y = top + 32 + i * BR_NOTE_LH - br[11]
+        if y > top - 10 and y < top + h + 20 {
+            pilot kind = br_kinds[i]
+            if kind == 1 { sumi_text(x + 20, y, br_notes[i], 13, 1, BR_TEXT, br_alpha()) }
+            else if kind == 0 { sumi_text(x + 20, y, br_notes[i], 13, 0, BR_DIM, br_alpha()) }
+            else {
+                if kind == 2 { sumi_rect(x + 22, y - 7, 5, 5, 2, BR_GREEN, br_alpha()) }
+                sumi_text(x + 36, y, br_notes[i], 13, 0, BR_DIM, br_alpha())
+            }
+        }
+    }
+    if most > 0 {
+        pilot bar = (h - 24) * h / all
+        sumi_rect(BR_W - 40 - 10 + br_slide(), top + 12 + (h - 24 - bar) * br[11] / most, 4, bar, 2, 0x3A3D5C, br_alpha())
+    }
+    sumi_unclip()
+    br_buttons(["Update", "Not now"], ["install", "close"], 1)
+}
+
+task br_paint_current() -> void {
+    br_title("Sortie is up to date", "There is nothing newer than " + br_w[1] + ".")
+    br_card(136, 90)
+    br_row(168, "Version", br_w[1])
+    br_rule(182)
+    br_row(209, "Folder", cw_root())
+    br_buttons(["Open Sortie", "Install again", "Uninstall"], ["open", "install", "ask_remove"], 1)
+}
+
+task br_step_row(y: int, n: int, label: word, more: word) -> void {
+    pilot x = BR_X + br_slide()
+    pilot mut c = BR_FAINT
+    if br[8] > n {
+        c = BR_DIM
+        sumi_rect(x + 20, y - 14, 18, 18, 9, BR_GREEN, br_alpha())
+        br_mark(x + 29, y - 5, 8, BR_INK, br_alpha(), 30)
+    } else if br[8] == n {
+        c = BR_TEXT
+        br_spinner(x + 29, y - 5, 8, 34)
+    } else { sumi_stroke(x + 20, y - 14, 18, 18, 9, 1, BR_FAINT, br_alpha()) }
+    sumi_text(x + 52, y, label, 14, 0, c, br_alpha())
+    if more != "" { sumi_text(BR_W - 60 - sumi_text_width(more, 13, 0) + br_slide(), y, more, 13, 0, BR_DIM, br_alpha()) }
+}
+
+task br_bar(y: int) -> void {
+    pilot x = BR_X + br_slide()
+    pilot w = BR_W - 40 - BR_X
+    pilot mut fill = w * br[9] / 10000
+    sumi_rect(x, y, w, 10, 5, 0x24263A, br_alpha())
+    if fill >= 10 {
+        sumi_shadow(x, y, fill, 10, 5, 12, BR_GREEN, br_alpha() * 60 / 255)
+        sumi_vgradient(x, y, fill, 10, 5, 0xD2FF7A, 0x8FD42E, br_alpha())
+        -- a glint runs along while the work goes on
+        pilot at = br_now() / 3 % (w + 160) - 80
+        sumi_clip(x + 4, y, fill - 8, 10)
+        sumi_rect(x + at, y, 60, 10, 5, 0xFFFFFF, br_alpha() * 50 / 255)
+        sumi_unclip()
+    }
+}
+
+task br_paint_work() -> void {
+    -- the bar glides to where the work is
+    pilot gap = br[10] - br[9]
+    if gap > 0 { br[9] = br[9] + (gap + 11) / 12 }
+    if br[7] == 3 {
+        if br[8] == 3 { br_title("Sortie is still open", "Close it, and Setup goes on by itself.") }
+        else { br_title("Uninstalling Sortie", "Your projects and settings stay.") }
+        br_spinner((BR_X + BR_W - 40) / 2, 250, 22, 64)
+        give back
+    }
+    if br[8] == 3 { br_title("Sortie is still open", "Save your work and close it. Setup goes on by itself.") }
+    else if br_w[1] != "" and br_w[1] != br_w[0] { br_title("Updating to Sortie " + br_w[0], "This takes a moment.") }
+    else { br_title("Installing Sortie " + br_w[0], "This takes a moment.") }
+    br_bar(136)
+    br_card(172, 190)
+    pilot mut come = ""
+    if br_size[1] > 0 and br[8] == 0 { come = br_mb(br_size[1]) + " of " + br_mb(br_size[2]) }
+    br_step_row(210, 0, "Download", come)
+    br_step_row(248, 1, "Check the download", "")
+    br_step_row(286, 2, "Unpack", "")
+    if br[8] == 3 { br_step_row(324, 3, "Waiting for Sortie to close", "") } else { br_step_row(324, 4, "Put it in place", "") }
+}
+
+task br_paint_done() -> void {
+    pilot cx = (BR_X + BR_W - 40) / 2
+    pilot t = br_now() - br[1]
+    -- the circle pops: a bit too big, then right
+    pilot mut r = 44
+    if t < 220 { r = 48 * t / 220 } else if t < 340 { r = 48 - 4 * (t - 220) / 120 }
+    sumi_shadow(cx - r, 190 - r, r * 2, r * 2, r, 34, BR_GREEN, 70)
+    sumi_vgradient(cx - r, 190 - r, r * 2, r * 2, r, 0xD2FF7A, 0x8FD42E, 255)
+    if t > 160 { br_mark(cx, 190, r * 2 / 3, BR_INK, 255, 130) }
+    pilot title = "Sortie " + br_w[1] + " is ready"
+    sumi_text(cx - sumi_text_width(title, 24, 1) / 2, 286, title, 24, 1, BR_TEXT, br_alpha())
+    pilot mut under = "Find it in the applications menu, or run: sortie"
+    if by_windows() { under = "Find it in the Start menu." }
+    sumi_text(cx - sumi_text_width(under, 14, 0) / 2, 316, under, 14, 0, BR_DIM, br_alpha())
+    br_buttons(["Open Sortie", "Close"], ["open", "close"], 1)
+}
+
+task br_paint_failed() -> void {
+    br_title("That didn't work", "Here is what went wrong:")
+    pilot lines = br_wrap(br_w[2], 14, 0, BR_W - BR_X - 80)
+    br_card(136, 36 + lines.length() * 22)
+    for each i in 0..lines.length() { sumi_text(BR_X + 20 + br_slide(), 166 + i * 22, lines[i], 14, 0, BR_TEXT, br_alpha()) }
+    br_buttons(["Try again", "Close"], ["again", "close"], 1)
+}
+
+task br_paint_ask_remove() -> void {
+    br_title("Uninstall Sortie?", "Your projects and settings stay where they are.")
+    br_card(136, 90)
+    br_row(168, "Version", br_w[1])
+    br_rule(182)
+    br_row(209, "Folder", cw_root())
+    br_buttons(["Uninstall", "Keep it"], ["remove", "keep"], 2)
+}
+
+task br_paint_removed() -> void {
+    br_title("Sortie is uninstalled", "Your projects and settings are still there.")
+    br_buttons(["Close"], ["close"], 1)
+}
+
+pilot mut br_found: List<word> = []
+
+-- Where freak is ("" = not on this computer), looked up once.
+task br_freak() -> word {
+    if br_found.length() > 0 { give back br_found[0] }
+    pilot mut name = "/freak"
+    pilot mut sep = ":"
+    if by_windows() { name = "\\freak.exe" sep = ";" }
+    pilot mut dirs = process::env("PATH").split(sep)
+    if process::env("FREAK_HOME") != "" { dirs.push(process::env("FREAK_HOME") + "/bin") }
+    pilot mut found = ""
+    for each i in 0..dirs.length() {
+        if found == "" and dirs[i] != "" and fs::exists(dirs[i] + name) { found = dirs[i] + name }
+    }
+    br_found.push(found)
+    give back found
+}
+
+task br_paint() -> void {
+    sumi_ink_begin()
+    br_box.clear()
+    br_act.clear()
+    pilot window = sumi_window()
+    pilot w = ui::get_width(window)
+    pilot h = ui::get_height(window)
+    sumi_rect(0, 0, w, h, 0, BR_BACK, 255)
+    sumi_rect(0, 0, BR_PANEL, h, 0, BR_SIDE, 255)
+    sumi_rect(BR_PANEL, 0, 1, h, 0, 0x22243A, 255)
+    sumi_text((BR_PANEL - sumi_text_width("Sortie", 32, 1)) / 2, 352, "Sortie", 32, 1, BR_TEXT, 255)
+    sumi_text((BR_PANEL - sumi_text_width("The FREAK IDE", 14, 0)) / 2, 380, "The FREAK IDE", 14, 0, BR_DIM, 255)
+    sumi_text((BR_PANEL - sumi_text_width("Logo by Akumarin", 11, 0)) / 2, BR_H - 22, "Logo by Akumarin", 11, 0, BR_FAINT, 255)
+    pilot page = br[0]
+    if page == PG_LOOK { br_paint_look() }
+    else if page == PG_INSTALL { br_paint_install() }
+    else if page == PG_UPDATE { br_paint_update() }
+    else if page == PG_CURRENT { br_paint_current() }
+    else if page == PG_WORK { br_paint_work() }
+    else if page == PG_DONE { br_paint_done() }
+    else if page == PG_FAILED { br_paint_failed() }
+    else if page == PG_ASK_REMOVE { br_paint_ask_remove() }
+    else { br_paint_removed() }
+    sumi_ink_cockpit(false)
+    sumi_over_picture(0, 0, BR_PANEL, BR_ART, br_pic[0].px, 0, 0, BR_PANEL, BR_ART, 1, true)
+}
+
+-- ── keys and mouse ──────────────────────────────────────────────────────
+
+task br_under(x: int, y: int) -> int {
+    for each i in 0..br_act.length() {
+        if x >= br_box[i * 4] and x < br_box[i * 4] + br_box[i * 4 + 2] and y >= br_box[i * 4 + 1] and y < br_box[i * 4 + 1] + br_box[i * 4 + 3] { give back i }
+    }
+    give back 0 - 1
+}
+
+-- What Enter does with no button picked: the page's main button.
+task br_main_act() -> word {
+    for each i in 0..br_act.length() {
+        if br_act[i] != "desktop" { give back br_act[i] }
+    }
+    give back ""
+}
+
+task br_key(key: int) -> void {
+    if key == K_ESCAPE and br[0] != PG_WORK { br_do("close") }
+    if key == K_TAB and br_act.length() > 0 {
+        if br[12] == 1 { br[5] = br[5] - 1 } else { br[5] = br[5] + 1 }
+        if br[5] >= br_act.length() { br[5] = 0 }
+        if br[5] < 0 { br[5] = br_act.length() - 1 }
+    }
+    if key == K_ENTER or key == K_SPACE {
+        if br[5] >= 0 and br[5] < br_act.length() { br_do(br_act[br[5]]) }
+        -- uninstalling takes a picked button or a click
+        else if key == K_ENTER and br[0] != PG_ASK_REMOVE { br_do(br_main_act()) }
+    }
+}
+
+task br_events() -> void {
+    for each i in 0..sumi_event_count() {
+        pilot kind = sumi_event_field(i, 0)
+        pilot key = sumi_event_field(i, 1)
+        pilot pressed = sumi_event_field(i, 4)
+        if kind == 2 and key == K_SHIFT { br[12] = pressed }
+        else if kind == 2 and pressed != 0 { br_key(key) }
+        else if kind == 4 {
+            br[2] = sumi_event_field(i, 5)
+            br[3] = sumi_event_field(i, 6)
+            if sumi_event_field(i, 3) == 1 {
+                pilot n = br_under(br[2], br[3])
+                if pressed != 0 { br[4] = n br[5] = 0 - 1 }
+                else {
+                    -- a click counts when it ends on the button it began on
+                    if n >= 0 and n == br[4] { br_do(br_act[n]) }
+                    br[4] = 0 - 1
+                }
+            }
+        }
+    }
+    br[11] = br[11] - sumi_scrolled() * 48
+}
+
+-- Opens the window and starts looking for the release.
+task br_open() -> void {
+    br_paint_art()
+    br_plane.push(sortie_sumi("Sortie Setup", BR_W, BR_H, cockpit_theme_dark()))
+    br[1] = br_now()
+    if cw_what() == "farewell" {
+        if by_state(cw_root()) == "sortie" {
+            br_w[1] = by_version()
+            br_page(PG_ASK_REMOVE)
+        } else {
+            br_w[2] = "There is no Sortie in " + cw_root() + "."
+            br_page(PG_FAILED)
+        }
+    } else { br_begin_look() }
+}
+
+-- One frame. False when the window is done.
+task br_fly() -> bool {
+    if sumi_landed(br_plane[0]) or br[6] == 1 { give back false }
+    br_listen()
+    br_events()
+    br_paint()
+    give back true
+}
+
+-- Closes the window; what to start now ("" = nothing).
+task br_close() -> word {
+    cw_stop()
+    sumi_land(br_plane[0])
+    give back br_w[3]
+}
+
+-- The folder or file Sortie should open with.
+task br_open_with() -> word { give back cw_open() }
