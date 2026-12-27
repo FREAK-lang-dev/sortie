@@ -318,6 +318,43 @@ task deck_xdg_open(what: word) -> word {
     give back ""
 }
 
+-- One word of a Windows command line. A path can't hold a quote; a \ right
+-- before the closing quote has to be doubled.
+task deck_quoted(a: word) -> word {
+    if a.ends_with("\\") { give back "\"" + a + "\\\"" }
+    give back "\"" + a + "\""
+}
+
+-- Starts a program that outlives Sortie; "" or why it can't.
+task deck_start_apart(program: word, args: List<word>) -> word {
+    if hq_windows() {
+        if dk_host[0] == 0 { give back "This build of Sortie can't start other programs." }
+        pilot mut line: List<word> = []
+        for each i in 0..args.length() { line.push(deck_quoted(args[i])) }
+        dk_open.push(program)
+        dk_open.push(line.join(" "))
+        give back ""
+    }
+    pilot apart = deck_which("setsid")
+    pilot env = deck_which("env")
+    if apart == "" or env == "" { give back "Couldn't find setsid, which starts it." }
+    pilot t = process::command_new(apart)
+    process::command_arg(t, "--fork")
+    -- FREAK's runtime ties a program to the one that started it through this
+    -- variable, and refuses its child processes once that one has ended
+    process::command_arg(t, env)
+    process::command_arg(t, "-u")
+    process::command_arg(t, "FREAK_INTERNAL_COMMAND_FAMILY")
+    process::command_arg(t, program)
+    for each i in 0..args.length() { process::command_arg(t, args[i]) }
+    -- setsid itself ends at once
+    pilot going = process::command_run_inherit(t, 5000)
+    pilot code = process::command_exit_code(t)
+    process::command_release(t)
+    if code != 0 { give back "Couldn't start " + program + "." }
+    give back ""
+}
+
 -- ── names and paths ─────────────────────────────────────────────────────
 
 -- The folder a path is in ("" for a bare name).
