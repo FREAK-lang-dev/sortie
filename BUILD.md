@@ -89,6 +89,11 @@ start Setup with the two variables it prints.
 
 ## What a release needs
 
+GitHub makes it: raise the version, write `docs/releases/v<version>.md` (the
+first line is the title), merge, then run Actions > Release > Run workflow
+with "publish" ticked. Without the tick it only builds and checks. The same
+build on your own Linux machine is `tools/build-release.sh`.
+
 Setup finds its files by name, so a release tagged `v<version>` has to have
 all five:
 
