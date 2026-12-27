@@ -32,6 +32,10 @@ task main() {
     same("chunks", unchunk("4\r\nSort\r\n2;note=1\r\nie\r\n0\r\n\r\n"), "Sortie")
     same("a chunk cut short", unchunk("9\r\nSort"), "broken")
     same("no last chunk", unchunk("4\r\nSort\r\n"), "broken")
+    same("a last chunk cut short", unchunk("2\r\n[]\r\n0"), "broken")
+    same("no empty line at the end", unchunk("2\r\n[]\r\n0\r\n"), "broken")
+    same("no line end after a chunk", unchunk("2\r\n[]xx0\r\n\r\n"), "broken")
+    same("headers after the last chunk", unchunk("2\r\n[]\r\n0\r\nA: b\r\n\r\n"), "[]")
     same("no size", unchunk("zz\r\nSort\r\n0\r\n\r\n"), "broken")
     if bad[0] > 0 { process::exit(1) }
     say "wire ok"

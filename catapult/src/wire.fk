@@ -114,11 +114,25 @@ task wr_dechunk(b: ByteBuffer, from: int, into: ByteBuffer) -> bool {
         }
         if digits == 0 { give back false }
         repeat while i < n and b.byte_at(i) != 10 { i += 1 }
+        if i >= n { give back false }
         i += 1
-        if size == 0 { give back true }
-        if i + size + 2 > n { give back false }
+        if size == 0 { give back wr_trailers_end(b, i) }
+        if i + size + 2 > n or b.byte_at(i + size) != 13 or b.byte_at(i + size + 1) != 10 { give back false }
         wr_add(into, b, i, size)
         i += size + 2
+    }
+    give back false
+}
+
+-- After the last chunk come headers, mostly none, and an empty line.
+task wr_trailers_end(b: ByteBuffer, from: int) -> bool {
+    pilot n = b.length()
+    pilot mut start = from
+    for each i in from..n {
+        if b.byte_at(i) == 10 {
+            if i == start or (i == start + 1 and b.byte_at(start) == 13) { give back true }
+            start = i + 1
+        }
     }
     give back false
 }
@@ -262,7 +276,10 @@ task wr_read(session: int, host: word, into: ByteBuffer, limit: int) -> word {
     pilot mut open = why == ""
     if total >= 0 and raw.length() - start >= total { open = false }
     repeat while open {
-        open = tls_receive(session, raw, WR_CHUNK) > 0
+        pilot came = tls_receive(session, raw, WR_CHUNK)
+        open = came > 0
+        -- without a length, only a proper goodbye says that this was all
+        if total < 0 and not chunked and (came < 0 or (came == 0 and tls_error(session).contains("without close_notify"))) { why = "the download from " + host + " broke off" }
         pilot have = raw.length() - start
         if total > 0 { wr_progress(have, total) }
         if have > limit + WR_CHUNK {
